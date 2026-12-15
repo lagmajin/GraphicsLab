@@ -11,6 +11,23 @@ To check motion, pour sand across the crest and follow the pale grains
 down the slope. With the scene settled, vary the horizontal light offset
 (`iTweakB.x`) across +0.36 to check that the brighter face switches sides.
 
+### Slope lighting comparison
+
+The desert splat pass samples distance to air on both sides of a point
+inside the pile. Probe spacing increases with depth to smooth out small
+surface irregularities. The center sample estimates shelter in hollows.
+This keeps isolated airborne grains out of the slope calculation.
+
+The same 333,420-grain initial scene was rendered offscreen at 1280×720
+with SwiftShader Vulkan and reduced to 640×360. The rightmost test changes
+only the sand light offset, leaving the background unchanged.
+
+| Previous (76a6873) | Default light | Light from right (D, offset +0.72) |
+| --- | --- | --- |
+| ![Previous](docs/sand/before.png) | ![Left light](docs/sand/after.png) | ![Right light](docs/sand/right.png) |
+
+### References
+
 1. **Desert grains are frosted/matte** — wind-polished quartz, uniform in size,
    softer specular than beach sand.
    Source: https://www.microscopeworld.com/blog/sand-under-a-microscope-what-it-really-looks-like/

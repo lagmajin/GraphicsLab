@@ -166,16 +166,6 @@ float2 advBilinear(float2 g, uint2 dim) {
   return lerp(lerp(advAtC(c0, dim), advAtC(c0 + int2(1, 0), dim), ff.x),
               lerp(advAtC(c0 + int2(0, 1), dim), advAtC(c0 + int2(1, 1), dim), ff.x), ff.y);
 }
-int topHAt(int x, uint2 dim) {
-  x = clamp(x, 0, (int)dim.x - 1);
-  uint h = SandGrid[dim.x * dim.y + (uint)x];
-  return h == 0xFFFFFFFFu ? -1 : (int)h;
-}
-float topSmoothAt(int x, uint2 dim) {
-  return ((float)topHAt(x - 2, dim) + 2.0 * (float)topHAt(x - 1, dim) + 3.0 * (float)topHAt(x, dim)
-        + 2.0 * (float)topHAt(x + 1, dim) + (float)topHAt(x + 2, dim)) / 9.0;
-}
-
 float4 PSMain(VIn i) : SV_TARGET {
   float d = length(i.erel);
   float fw = max(fwidth(d), 1e-4);
@@ -252,16 +242,27 @@ float4 PSMain(VIn i) : SV_TARGET {
 
     // Only settled grains inherit the dune normal. Keep airborne grains
     // independent of the height field directly below them.
-    int hx = clamp((int)i.gridF.x, 0, (int)dim.x - 1);
-    float slopeRaw = (topSmoothAt(hx + 20, dim) - topSmoothAt(hx - 20, dim)) * (1.0 / 40.0);
+    // Sample the distance field inside the pile. A column maximum would
+    // let a single falling grain cast a stripe down the entire dune.
+    // Chamfer distances are stored in half cells.
+    float depth = distA * 0.5;
+    float radius = 14.0 + min(depth * 0.72, 128.0);
+    float2 probe = i.gridF - float2(0, radius * 0.65);
+    float2 dx = float2(radius, 0);
+    float left = distBilinear(probe - dx, dim) * 0.5;
+    float right = distBilinear(probe + dx, dim) * 0.5;
+    float slope = clamp((right - left) / (2.0 * radius), -1.0, 1.0);
     float settled = smoothstep(0.25, 0.75, i.occ);
-    float band = settled * (1.0 - smoothstep(0.0, 70.0, distA));
-    float3 face = normalize(float3(-clamp(slopeRaw, -1.0, 1.0), 1.0, 0.0));
-    float sun = lerp(1.0, saturate(dot(face, L)), band);
-    float sky = lerp(0.42, 1.0, exposure);
-    float3 bounce = float3(0.29, 0.175, 0.090) * (1.0 - 0.45 * n.y);
-    float3 skylight = float3(0.25, 0.32, 0.46) * (0.70 + 0.30 * n.y) * sky;
-    float3 direct = float3(1.02, 0.88, 0.68) * wrap * sun;
+    float band = settled * exp(-depth * 0.006);
+    float3 face = normalize(float3(-1.35 * slope, 1.0, 0.0));
+    float sun = lerp(0.58, saturate(dot(face, L)), band);
+    // Estimate how much sky the two sides of a hollow block together.
+    float center = distBilinear(probe, dim) * 0.5;
+    float hollow = saturate((min(left, right) - center) / radius);
+    float sky = lerp(0.32, 1.0, exp(-depth * 0.012)) * (1.0 - 0.65 * hollow * band);
+    float3 bounce = float3(0.255, 0.155, 0.10) * (1.0 - 0.45 * n.y);
+    float3 skylight = float3(0.22, 0.315, 0.48) * (0.70 + 0.30 * n.y) * sky;
+    float3 direct = float3(1.20, 1.05, 0.82) * wrap * sun * (1.0 - 0.45 * hollow * band);
     lit = albedo * (bounce + skylight + direct);
 
     // Broad frosted highlights with a tighter lobe on pale quartz.
