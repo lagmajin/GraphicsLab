@@ -1,9 +1,14 @@
-param([string]$Shader = "shaders\examples\03_sand.hlsl", [switch]$Pour, [switch]$Showcase, [switch]$CloseUp, [switch]$FixedLight, [switch]$Studio)
+param([string]$Shader = "shaders\examples\03_sand.hlsl", [switch]$Pour, [switch]$Showcase, [switch]$CloseUp, [switch]$FixedLight, [switch]$Studio, [switch]$Mpm)
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 $exe = Join-Path $PSScriptRoot "build\Release\shaderlab.exe"
 if (-not (Test-Path $exe)) { & .\build.ps1 }
 $pourArgs = @()
+if ($Mpm) {
+    if ($Pour) { throw "MPM playback uses the baked pour." }
+    $Studio = $true
+    $pourArgs += '--mpm'
+}
 if ($Studio) { $pourArgs += '--studio' }
 if ($Showcase -or ($Studio -and !$Pour)) { $pourArgs += '--showcase' }
 elseif ($Pour) { $pourArgs += '--pour' }

@@ -1,0 +1,48 @@
+#include "../src/mpm_clip.h"
+#include <sstream>
+#include <stdexcept>
+#include <limits>
+
+static void check(bool ok) {
+  if (!ok) throw std::runtime_error("MPM replay check failed");
+}
+
+int main() {
+  MpmClip clip;
+  std::string bytes = "MPM1";
+  uint32_t count = 2;
+  // Two different material points in one display cell.
+  float points[] = {120, 3, 0, 0, 120.25f, 3, -0.25f, 0};
+  for (int t = 1; t <= MpmClip::duration; ++t) {
+    bytes.append(reinterpret_cast<char*>(&count), 4);
+    bytes.append(reinterpret_cast<char*>(points), sizeof(points));
+  }
+  auto load = [&](std::string s) {
+    std::istringstream stream(s);
+    return clip.load(stream);
+  };
+  check(load(bytes));
+  check(!load(bytes.substr(0, bytes.size()-1)));
+  check(!load(bytes+"x"));
+  float nan = std::numeric_limits<float>::quiet_NaN();
+  bytes.replace(8, 4, reinterpret_cast<char*>(&nan), 4);
+  check(!load(bytes));
+  count = 10001;
+  bytes.replace(4, 4, reinterpret_cast<char*>(&count), 4);
+  check(!load(bytes));
+
+  SandSim bed;
+  bed.initStudio();
+  SandFrame frame;
+  clip.build(720, bed, frame);
+  check(frame.instances.size() == 8);
+  check(frame.instances[0] != frame.instances[4]);
+  check((frame.instances[0]&65535) == 640*64);
+  check(((frame.instances[1]>>16)&255) == 254);
+  check(int16_t(frame.instances[7]) == -320);
+  auto last = frame.instances;
+  clip.build(0, bed, frame);
+  check(frame.instances.empty() && frame.crestY == 35);
+  clip.build(1, bed, frame);
+  check(frame.instances == last);
+}

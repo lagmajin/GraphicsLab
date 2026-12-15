@@ -158,8 +158,9 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   // x = float render pos packed /16, y = seed|vel+128<<16|occ255<<24,
   // z = material (spawn) coords, w = velocity-integrated tex offset packed.
   uint4 iv = InstBuf[iid];
+  bool mpm = iTime.z > 0 && ((iv.y >> 16) & 255u) == 254u;
   bool single = iTime.z > 0 && ((iv.y >> 16) & 255u) == 255u;
-  if (single && vid >= 6) {
+  if ((single && vid >= 6) || (mpm && vid >= 54)) {
     VOut hidden = (VOut)0;
     hidden.pos = float4(-2,-2,0,1);
     return hidden;
@@ -196,13 +197,21 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   int rpy = (int)((iv.x >> 16) & 0xFFFFu); if (rpy >= 32768) rpy -= 65536;
   float2 center = float2((float)rpx, (float)rpy) / 16.0;
   float2 motion = 0;
+  if (mpm) {
+    center = float2(iv.x & 65535u, iv.x >> 16) / 64.0;
+    motion = o.texOff / 64.0;
+    o.texOff = 0;
+    o.vel = 0;
+  }
   o.stretch = 1.0;
   if (iTweakA.w <= 0.5 && !single) {
     // Accumulated displacement plus spawn coordinates recovers the exact
     // simulation cell even when the rendered grain trails it in free fall.
-    int2 cell = int2(o.adv + o.texOff);
+    int2 cell = mpm ? int2(center) : int2(o.adv + o.texOff);
     float fall = smoothstep(0.38, 1.65, center.y - (cell.y + 0.5));
-    if (iTime.z > 0) {
+    if (mpm) {
+      fall = smoothstep(0.7, 3.0, -motion.y);
+    } else if (iTime.z > 0) {
       // Recover the last render displacement from SandSim's 35% approach
       // to the jittered cell center. Subtract the same persistent jitter so
       // even a long exposure leaves resting grains completely sharp.
@@ -242,7 +251,7 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     // Carry loose grains along the slope at slightly different rates.
     // Rotate by traveled distance, freezing orientation when motion stops.
     float dx = -motion.x * (0.65 / 0.35);
-    float slide = smoothstep(0.18, 1.65, abs(dx)) * (1 - o.shading.y);
+    float slide = mpm ? 0.0 : smoothstep(0.18, 1.65, abs(dx)) * (1 - o.shading.y);
     // Avoid rotating the long axis of the falling packet into the pile.
     float spin = (center.x - o.adv.x) * (0.22 + 0.35 * hashf(seed + 5u));
     float2 flight = float2(cos(a), sin(a));
@@ -255,8 +264,13 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float gap = clamp(center.y - h, 0.0, 4.0);
     center.y += slide * (hashf(seed + 53u) * 0.55 - 0.84 * gap);
     float radius = sqrt((child + hashf(seed + 69u)) / 36.0);
+    if (mpm) radius *= 2.0;
     float2 bed = 1.02 * float2(cos(a), sin(a));
-    center += radius * lerp(bed, flight * float2(1.8, 5.5), o.shading.y);
+    if (mpm) {
+      center += radius * flight * lerp(float2(0.95,0.95), float2(1.15,1.65), o.shading.y);
+    } else {
+      center += radius * lerp(bed, flight * float2(1.8, 5.5), o.shading.y);
+    }
     center.y = max(center.y, iTime.z + 0.04);
   }
   float2 radii = grainRadii(seed, o.occ);

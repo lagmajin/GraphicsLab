@@ -11,7 +11,30 @@ To check motion, pour sand across the crest and follow the pale grains
 down the slope. With the scene settled, vary the horizontal light offset
 (`iTweakB.x`) across +0.36 to check that the brighter face switches sides.
 
-## Studio surface contacts and quartz
+## 2D MLS-MPM replay (`-Mpm`)
+
+The offline WGSL solver uses a 240 × 112 background grid and eight substeps
+per 60 Hz frame. Unit-mass material points carry position, velocity, an
+affine velocity field and elastic deformation. The quadratic B-spline
+stencil transfers mass and stress-corrected momentum to nine nodes per
+point. Atomic sums use 16 fractional bits. Grid velocities receive gravity
+and frictional floor contact before transfer back to the material points.
+
+The contact model uses a cohesionless pressure-dependent yield limit in
+principal logarithmic strain space. This is an illustrative material with
+a compression cap, a speed bound and no hardening. It has no calibrated
+physical scale. The grid spacing maps to 1.25 display cells. For background
+on the transfer see [Hu et al., 2018](https://yuanming.taichi.graphics/publication/2018-mlsmpm/).
+
+The little-endian cache begins with ASCII MPM1. Each of 720 frames contains
+a uint32 count and a float32 (x, y, vx, vy) tuple per point in grid units
+and frames. Array order preserves identity. The playback code builds a
+height proxy for shading and draws nine grains per point from unrounded
+simulation data packed at 1/64 display-cell precision. Instance byte 254
+selects this path. The final word stores signed velocity at 1/1024 cell
+per frame. No cache is needed for the default CA scene.
+
+## Studio surface contacts and quartz (`-Studio`)
 
 The bulk is a falling-sand cellular automaton. Each grid packet still
 renders as 36 grains. There is no particle-to-grid stress or momentum

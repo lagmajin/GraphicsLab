@@ -78,6 +78,33 @@ cbuffer Params : register(b0) {
 - `C` で着地点を拡大、`R` で空の床から再生します。`-Studio -Pour` なら供給を続けます。砂山が画面を越える前に `P` で止められます。
 - 床の高さは `iTime.z` で渡します。平地以外ではゼロです。自動再生では光を固定し、`A/D` と `W/S` で位置を調整できます。
 
+### 2D MLS-MPM 版を再生する
+
+![投入開始から5秒後の接写。左が従来のCA版、右がMLS-MPM版](docs/sand/mpm-comparison.png)
+
+左が従来の CA 版、右が MLS-MPM 版です。どちらも投入開始から 5 秒後の着地点を切り出しています。
+
+Windows のリポジトリ直下で実行します。Python 3.11 以降と WebGPU の計算シェーダーを実行できる環境が必要です。
+
+```powershell
+.\build.ps1
+python -m pip install -r tools/mpm/requirements.txt
+python tools/mpm/bake.py
+python tools/mpm/check.py
+.\run_sand_vulkan.ps1 -Mpm
+# DX12 の場合
+.\run_sand_dx12.ps1 -Mpm
+```
+
+`bake.py` は 12 秒分の軌道を `build/studio.mpm`（約 74 MiB）に保存します。
+計算条件を変更したら再生成してください。アダプタ名が冒頭に表示されます。
+ソフトウェアアダプタでも動作します。再生時の Python は不要です。
+
+`-Studio` と同じカメラ、照明、注ぎ口の移動で比較できます。乱数と流量には差があります。
+`C` で接写、`L` で光源切り替え、`Space` で停止、`.` でコマ送り、`R` で再生し直します。
+MPM 版では事前計算した砂山を再生するため、マウス編集、連続投入、追加の砂煙や飛散粒子は無効です。
+通常の `-Studio` は従来どおりセルオートマトンで動作します。
+
 ### 砂丘に注ぐ
 
 ![砂丘の夕景](docs/sand/dusk.png)

@@ -11,7 +11,7 @@ inline constexpr unsigned studioGrains = 36;
 // matches in both DXIL and SPIR-V:
 //   cbuffer Params : register(b0) { float4 iTime; float4 iResolution; float4 iMouse; float4 iTweakA; float4 iTweakB; float4 iSandGrid; };
 struct Uniforms {
-  float iTime;        float sandDust; float sandFloor; float _p0;
+  float iTime;        float sandDust; float sandFloor; float mpmPlayback;
   float iResolutionX; float iResolutionY; float viewWidth; float viewHeight;
   float iMouseX;      float iMouseY;      float viewX; float viewY;
   float iTweakAX;     float iTweakAY;     float iTweakAZ; float iTweakAW;
@@ -19,6 +19,9 @@ struct Uniforms {
   float iSandGridX;   float iSandGridY;   float iSandGridZ; float iSandGridW; // xy: grid dims, zw: cone center x / peak y
 };
 static_assert(sizeof(Uniforms) == 96, "uniform block must be 6x float4");
+inline unsigned splatVertices(const Uniforms& u) {
+  return 6 * (u.sandFloor <= 0 ? 1u : u.mpmPlayback > 0 ? 9u : studioGrains);
+}
 
 struct IRenderer {
   virtual ~IRenderer() = default;

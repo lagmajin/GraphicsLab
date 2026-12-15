@@ -2,6 +2,7 @@
 #include "dx12.h"
 #include "vulkan_backend.h"
 #include "sand_frame.h"
+#include "mpm_clip.h"
 #include "sand_showcase.h"
 #include <filesystem>
 #include <fstream>
@@ -141,6 +142,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
   bool sandMode = false;
   bool startPaused = false;
   bool pourMode = false;
+  bool mpm = false;
   bool studio = false;
   bool rightKey = false;
   bool showcase = false;
@@ -160,7 +162,8 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     sandMode = cmd.find("--sand") != std::string::npos;
     startPaused = cmd.find("--pause") != std::string::npos;
     pourMode = cmd.find("--pour") != std::string::npos;
-    studio = sandMode && cmd.find("--studio") != std::string::npos;
+    mpm = cmd.find("--mpm") != std::string::npos;
+    studio = sandMode && (mpm || cmd.find("--studio") != std::string::npos);
     closeUp = sandMode && cmd.find("--closeup") != std::string::npos;
     showcase = sandMode && cmd.find("--showcase") != std::string::npos;
     fixedLight = cmd.find("--fixedlight") != std::string::npos;
@@ -233,6 +236,14 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
   }
 
   studio = studio && fs::path(shaderPath).filename() == "03_sand.hlsl";
+  MpmClip clip;
+  if (mpm) {
+    std::ifstream input("build/studio.mpm", std::ios::binary);
+    if (!studio || pourMode || !clip.load(input)) {
+      MessageBoxA(g_hwnd, "Use -Mpm with 03_sand.hlsl and run python tools/mpm/bake.py first.", "Studio", MB_ICONERROR);
+      return 1;
+    }
+  }
   if (studio && !pourMode) showcase = true;
   SandSim sand;
   SandFrame frame;
@@ -333,7 +344,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     }
     if (sandMode && !heightfieldMode && !underwaterMode) {
       std::string title = useVulkan ? "ShaderLab [Vulkan]" : "ShaderLab [DX12]";
-      title += " - P: pour   C: close-up   Space: pause   .: step   R: restart   WASD: sun";
+      title += mpm ? " - MLS-MPM   C: close-up   Space: pause   .: step   R: restart" : " - P: pour   C: close-up   Space: pause   .: step   R: restart   WASD: sun";
       if (studio) title += "   L: switch key light";
       SetWindowTextA(g_hwnd, title.c_str());
     } else SetWindowTextA(g_hwnd, useVulkan ? "ShaderLab [Vulkan] OK - drag=mouse, WASD/QE=tweakB, R=reset, F=fullscreen, Esc=quit"
@@ -375,7 +386,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     previous = tick;
     bool focused = !headless && GetForegroundWindow() == g_hwnd;
     auto key = [focused](int code) { return focused ? GetAsyncKeyState(code) : 0; };
-    if (sandMode && (key('P') & 1)) {
+    if (!mpm && sandMode && (key('P') & 1)) {
       if (showcase) {
         auto light = SandShowcase::light(sceneStep, fixedLight || studio);
         g_tweakBX += light.first;
@@ -431,6 +442,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
         if (key('L') & 1) rightKey = !rightKey;
         if (rightKey) u.iTweakBX += 1.66f;
         u.sandFloor = SandSim::studioFloor;
+        u.mpmPlayback = mpm ? 1.0f : 0.0f;
         u.viewWidth = detail ? 128.0f : 224.0f;
         u.viewHeight = u.viewWidth * 9 / 16;
         u.viewX = (SandSim::W - u.viewWidth) * 0.5f;
@@ -442,11 +454,11 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
       int gx = int(u.viewX + g_mouseX * ((studio || detail) ? u.viewWidth : float(SandSim::W)));
       int gy = int(u.viewY + g_mouseY * ((studio || detail) ? u.viewHeight : float(SandSim::H)));
       bool shift = (key(VK_SHIFT) & 0x8000) != 0;
-      if (key(VK_LBUTTON) & 0x8000) {
+      if (!mpm && (key(VK_LBUTTON) & 0x8000)) {
         sand.stamp(gx, gy, studio ? (detail ? 1 : 2) : detail ? 6 : 13, 1, shift);
         frameDirty = true;
       }
-      if (key(VK_RBUTTON) & 0x8000) {
+      if (!mpm && (key(VK_RBUTTON) & 0x8000)) {
         sand.stamp(gx, gy, studio ? 1 : detail ? 4 : 10, 2, shift);
         frameDirty = true;
       }
@@ -462,6 +474,12 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
           if (simAcc > 0.25) simAcc = 0.0;
         }
         for (int s = 0; s < steps; ++s) {
+          if (mpm) {
+            if (sceneStep == MpmClip::duration) break;
+            ++sceneStep;
+            frameDirty = true;
+            continue;
+          }
           if (showcase ? sceneStep < SandShowcase::pourSteps : pourMode) sand.pourStep();
           sand.step(!underwaterMode && !heightfieldMode);
           frameDirty = true;
@@ -477,7 +495,8 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
       }
       if (!underwaterMode && !heightfieldMode) u.iTime = sceneStep / 60.0f;
       if (frameDirty) {
-        frame.build(sand, underwaterMode, heightfieldMode);
+        if (mpm) clip.build(sceneStep, sand, frame);
+        else frame.build(sand, underwaterMode, heightfieldMode);
         renderer->setSandData(frame.grid.data(), int(frame.grid.size()), 1);
         renderer->setSplatInstances(frame.instances.empty() ? nullptr : frame.instances.data(),
                                     int(frame.instances.size() / 4));
