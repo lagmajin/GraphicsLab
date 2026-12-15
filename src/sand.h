@@ -45,7 +45,7 @@ struct SandSim {
   void initStudio();
   static constexpr int studioFloor = 36, studioNozzle = 145;
   bool studio = false;
-  bool airborne(size_t i) const { return freeFall[i] >= 4; }
+  bool airborne(size_t i) const { return freeFall[i] >= 7 && velx[i] == 0 && texOX[i] == 0; }
   bool falling(int x, int y) const { return freeFall[y * W + x] != 0; }
   void pourStep(); // emit once per simulation tick, before step()
   static constexpr int nozzleY = H - 2;
@@ -54,6 +54,10 @@ struct SandSim {
   static constexpr int DustScale = 4;
   static constexpr int DustW = W / DustScale, DustH = H / DustScale;
   std::vector<float> dust;
+  // Loose surface detail only. These do not support the simulated bed.
+  struct Ejecta { float x, y, vx, vy; uint32_t seed; int age; };
+  static constexpr int ejectaLife = 160;
+  std::vector<Ejecta> ejecta;
   static float grainSize(uint32_t seed);
   void step(bool dry = true);
   void stepRange(int x0, int x1, int y0, int y1, bool dry = false); // bounded step (used by pour-growth)
@@ -71,4 +75,5 @@ private:
   std::vector<uint8_t> freeFall;
   void impact(int x, int y, uint32_t seed, int distance);
   void advanceDust();
+  void advanceEjecta();
 };

@@ -87,18 +87,36 @@ int main() {
     require(s.typeOf(s.at(x, 84)) == 1, "Fast grain crossed a one-cell shelf");
   s.initStudio();
   int emitted = 0;
+  bool sawBounce = false, sawRunout = false;
   for (int t = 0; t < 720; ++t) {
     if (t < 350) {
       s.pourStep();
       for (int x = 0; x < s.W; ++x) emitted += s.typeOf(s.at(x, s.studioNozzle)) == 1;
     }
     s.step();
+    require(s.ejecta.size() <= 256, "Unbounded secondary particles");
+    for (const auto& e : s.ejecta) {
+      require(e.x >= 0 && e.x < s.W && e.y >= s.studioFloor && e.y < s.H,
+              "Loose grain escaped the tabletop");
+      sawBounce |= e.age > 2 && e.vy > 0;
+      sawRunout |= e.y < s.studioFloor + 0.2f && std::abs(e.vx) > 0.05f;
+    }
+    if (t == 149 || t == 299) {
+      frame.build(s);
+      require(frame.instances.size() == (emitted + s.ejecta.size()) * 4,
+              "Primary and secondary counts disagree");
+      for (size_t i = emitted; i < frame.instances.size() / 4; ++i)
+        require(((frame.instances[i*4+1] >> 16) & 255u) == 255u, "Loose grain lost its render flag");
+    }
     if (t == 29) {
       frame.build(s);
       require(!frame.hasDust && frame.crestY == s.studioFloor - 1, "Airborne grains cast a floor shadow");
     }
   }
   frame.build(s);
+  require(sawBounce && sawRunout, "Missing airborne or rolling detail");
+  require(s.ejecta.empty() && !frame.hasDust, "Transient detail persisted after settling");
+  require(frame.crestX > s.W / 2 + 2, "Studio crest remained centered");
   require(emitted > 0 && frame.instances.size() == size_t(emitted) * 4, "Studio lost sand");
   require(frame.crestY > s.studioFloor + 20 && frame.crestY < s.studioNozzle, "Unexpected pile height");
   for (int x = 0; x < s.W; ++x) {

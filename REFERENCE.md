@@ -11,13 +11,32 @@ To check motion, pour sand across the crest and follow the pale grains
 down the slope. With the scene settled, vary the horizontal light offset
 (`iTweakB.x`) across +0.36 to check that the brighter face switches sides.
 
-## Tabletop lighting study
+## Studio motion
+
+| Step 220, close-up | Step 300, full view |
+| --- | --- |
+| ![Loose grains](docs/sand/studio-roll.png) | ![Feed sweep](docs/sand/studio-sweep.png) |
+
+Use `-Studio` and press **C** to inspect the leading edge. The source
+sweeps from the initial shoulder to the taller peak, then eases back.
+Replaying with **R** reproduces the same feed. In `SandSim::pourStep`,
+adjust the sweep distances and durations to change the deposition path.
+
+Sliding packets keep their downslope direction and lose momentum on the
+floor. Strong impacts also spawn up to 256 individual secondary grains.
+These collide with the supported bed and floor in four substeps per tick.
+They fade or disappear when buried and do not add mass to the grid.
+The velocity byte 255 marks these single-grain instances. Ordinary packets
+still draw 36 grains. The studio dust plume stays low. Squaring the energy term
+reduces dust from weak impacts.
+
+## Earlier tabletop lighting study (c4c843c)
 
 | Left key | Right key |
 | --- | --- |
 | ![Left key](docs/sand/studio-left.png) | ![Right key](docs/sand/studio-right.png) |
 
-Use `-Studio` and pause at step 300 (5 seconds). Toggle **L** without
+These earlier captures used the centered feed at step 300 (5 seconds). Toggle **L** without
 advancing the simulation. Both images use the same camera, feed, grain
 seeds and dust. The key moves across the pile and the projected shadow
 should move to the opposite side of the floor.
@@ -30,7 +49,7 @@ should move to the opposite side of the floor.
 
 Both views show step 300. The fine feed is narrower and falls faster, so the
 two piles differ in mass. In studio mode the vertex shader draws 36 small
-grains per simulated cell. Only the parent participates in collisions.
+grains per simulated cell. The parent handles collisions for that packet.
 The low bit of the occupancy byte marks sustained free fall. Sliding grains
 keep a compact footprint while falling grains spread along their trajectory.
 Keep `studioGrains` in `src/renderer.h` and the radial divisor in

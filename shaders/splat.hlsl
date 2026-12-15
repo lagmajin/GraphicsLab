@@ -147,6 +147,12 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   // x = float render pos packed /16, y = seed|vel+128<<16|occ255<<24,
   // z = material (spawn) coords, w = velocity-integrated tex offset packed.
   uint4 iv = InstBuf[iid];
+  bool single = iTime.z > 0 && ((iv.y >> 16) & 255u) == 255u;
+  if (single && vid >= 6) {
+    VOut hidden = (VOut)0;
+    hidden.pos = float4(-2,-2,0,1);
+    return hidden;
+  }
   uint seed = iv.y & 0xFFFFu;
   // Rotate a low-discrepancy packet with the material, never screen space.
   uint child = vid / 6;
@@ -188,16 +194,30 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
                 + blocker(cell + int2(1, 1), dim, center, layer, dir);
     o.shading = float3(saturate(shade), fall, ridgeVisibility(center, dim, L));
   }
+  if (single) {
+    o.vel = 0;
+    o.texOff = 0;
+    o.shading = float3(0.25, 0.12, 0.75);
+  }
   float ang = hashf(seed * 974634u + 13u) * 6.2831;
   float ca = cos(ang), sa = sin(ang);
-  if (iTime.z > 0) {
+  if (iTime.z > 0 && !single) {
     float a = child * 2.39996323 + 6.2831853 * phase + 0.24 * hashf(seed + 33u);
+    // Carry loose grains along the slope at slightly different rates.
+    // Rotate by traveled distance, freezing orientation when motion stops.
+    float dx = center.x - (o.adv.x + o.texOff.x + 0.5);
+    float slide = smoothstep(0.18, 1.65, abs(dx)) * (1 - o.shading.y);
+    a -= (center.x - o.adv.x) * (0.40 + 0.48 * hashf(seed + 5u));
+    float slip = slide * (hashf(seed + 47u) - 0.5);
+    center += float2(-dx, -abs(dx) * 0.64) * slip;
+    center.y += slide * hashf(seed + 53u) * 0.65;
     float radius = sqrt((child + hashf(seed + 69u)) / 36.0);
     float2 spread = lerp(float2(1.02, 1.02), float2(1.8, 7.2), o.shading.y);
     center += float2(cos(a), sin(a)) * radius * spread;
     center.y = max(center.y, iTime.z + 0.04);
   }
   float2 radii = grainRadii(seed, o.occ);
+  if (single) radii *= 1.50 * (float(iv.w) / 24.0);
   if (iTweakA.w > 0.5 && o.occ <= 0.5) radii *= 0.72;
   radii *= 1.0 - 0.20 * o.shading.y;
   float2 local = float2(corner.x * radii.x * 1.6, corner.y * radii.y * 1.6);

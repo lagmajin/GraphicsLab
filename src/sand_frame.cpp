@@ -130,4 +130,13 @@ void SandFrame::build(const SandSim& sand, bool underwaterMode, bool heightfield
       inst.push_back(grid[SW * SH * 4 + SW + idx]);
     }
   }
+  if (sand.studio && !underwaterMode) {
+    // Velocity byte 255 is reserved for single-grain secondary instances.
+    for (const auto& e : sand.ejecta) {
+      instances.push_back(uint32_t(e.x * 16 + 0.5f) | (uint32_t(e.y * 16 + 0.5f) << 16));
+      instances.push_back(e.seed | (255u << 16));
+      instances.push_back(SandSim::packAdv(int(e.x), int(e.y)));
+      instances.push_back(uint32_t(std::min(24, SandSim::ejectaLife - e.age)));
+    }
+  }
 }

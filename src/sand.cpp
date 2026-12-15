@@ -15,6 +15,7 @@ void SandSim::clear() {
   freeFall.assign(cells.size(), 0);
   dust.assign(DustW * DustH, 0.0f);
   puffs.clear();
+  ejecta.clear();
   rngState = 12345;
   studio = false;
   pourTick = 0;
@@ -103,8 +104,14 @@ void SandSim::pourStep() {
   float cx = W * 0.54f + 5.0f * sinf(2.4f * t) + 1.4f * sinf(7.1f * t);
   float radius = 9.0f + 1.8f * sinf(4.1f * t) + 0.9f * sinf(11.3f * t);
   if (studio) {
-    cx = W * 0.5f + 1.6f * sinf(2.3f * t) + 0.55f * sinf(6.7f * t);
-    radius *= 0.66f;
+    // Build a low shoulder, shift the feed across it, then ease back.
+    auto ease = [t](float start, float duration) {
+      float u = std::clamp((t - start) / duration, 0.0f, 1.0f);
+      return u * u * (3.0f - 2.0f * u);
+    };
+    float sweep = -29.0f + 46.0f * ease(1.05f, 2.15f) - 5.0f * ease(4.15f, 1.25f);
+    cx = W * 0.5f + sweep + 2.3f * sinf(2.3f * t) + 0.55f * sinf(6.7f * t);
+    radius *= 0.66f + 0.09f * sinf(3.3f * t + 1.1f);
   }
   int y = studio ? studioNozzle : nozzleY;
   for (int x = int(cx) - 13; x <= int(cx) + 13; ++x) {
@@ -130,12 +137,53 @@ float SandSim::grainSize(uint32_t seed) {
 void SandSim::impact(int x, int y, uint32_t seed, int distance) {
   // Only sustained falls raise dust. Use separate hashes so this visual
   // effect cannot change the simulation's random sequence.
+  if (studio && distance >= 24 && ejecta.size() < 256 && grainHash(seed + 825u) < 0.14f) {
+    float speed = (0.49f + 0.74f * grainSize(seed)) * std::min(1.0f, distance / 60.0f);
+    float dir = grainHash(seed + 122u) < 0.5f ? -1.0f : 1.0f;
+    ejecta.push_back({x + 0.5f, y + 0.9f, dir * speed, 0.25f + 0.42f * speed, seed, 0});
+  }
   if (distance < 12 || puffs.size() >= 512 || grainHash(seed + 17u) > 0.24f) return;
   float energy = std::min(1.0f, distance / 100.0f);
   float fines = 1.0f - grainSize(seed);
   float vx = (grainHash(seed + 73u) - 0.5f) * 2.2f;
   float vy = 0.19f + 0.56f * grainHash(seed + 149u);
+  if (studio) {
+    // Close-up: only the finest fraction lingers. Keep heavier ejecta low.
+    vx *= 0.28f + 0.24f * fines;
+    vy *= 0.17f + 0.32f * fines;
+    energy *= 0.32f * energy;
+  }
   puffs.push_back({x + 0.5f, y + 1.5f, vx, vy, energy * (0.40f + fines), 0});
+}
+
+void SandSim::advanceEjecta() {
+  auto solid = [&](float x, float y) {
+    int ix = int(std::floor(x)), iy = int(std::floor(y));
+    auto type = typeOf(at(ix, iy));
+    return type == 2 || (type == 1 && !falling(ix, iy));
+  };
+  for (auto& e : ejecta) {
+    ++e.age;
+    // Substeps keep a fast grain from tunnelling through a thin shelf.
+    for (int n = 0; n < 4; ++n) {
+      e.vy -= 0.024f;
+      float nx = e.x + e.vx * 0.25f;
+      if (solid(nx, e.y)) e.vx *= -0.24f;
+      else e.x = nx;
+      float ny = e.y + e.vy * 0.25f;
+      if (solid(e.x, ny)) {
+        if (e.vy < 0) {
+          // Gravity along a local step, followed by rolling resistance.
+          int slope = int(solid(e.x - 1, ny)) - int(solid(e.x + 1, ny));
+          e.vx = std::clamp(e.vx + slope * 0.048f, -1.5f, 1.5f);
+          e.vx *= 0.96f;
+        }
+        e.vy = std::abs(e.vy) > 0.18f ? -0.32f * e.vy : 0.0f;
+      } else e.y = ny;
+    }
+    if (solid(e.x, e.y)) e.age = ejectaLife; // buried
+  }
+  std::erase_if(ejecta, [](const Ejecta& e) { return e.age >= ejectaLife; });
 }
 
 void SandSim::advanceDust() {
@@ -144,10 +192,13 @@ void SandSim::advanceDust() {
   for (Puff& p : puffs) {
     p.x += p.vx;
     p.y += p.vy;
-    p.vx += (0.55f - p.vx) * 0.026f;
+    if (studio) {
+      p.vx += (0.17f - p.vx) * 0.042f;
+      p.vy -= 0.0025f;
+    } else p.vx += (0.55f - p.vx) * 0.026f;
     p.vy *= 0.962f;
     float t = float(++p.age) / 108.0f;
-    float radius = (5.0f + 24.0f * t) / DustScale;
+    float radius = (studio ? 4.0f + 11.0f * t : 5.0f + 24.0f * t) / DustScale;
     float strength = p.strength * 0.085f * (1.0f - t) * (1.0f - t) * std::min(1.0f, t * 20.0f);
     float x = p.x / DustScale - 0.5f, y = p.y / DustScale - 0.5f;
     for (int j = std::max(0, int(y - radius)); j <= std::min(DustH - 1, int(y + radius)); ++j)
@@ -162,6 +213,7 @@ void SandSim::advanceDust() {
 void SandSim::step(bool dry) {
   stepRange(0, W - 1, 1, H - 1, dry);
   if (dry) advanceDust();
+  if (dry && studio) advanceEjecta();
 }
 
 void SandSim::stepRange(int x0, int x1, int y0, int y1, bool dry) {
@@ -229,6 +281,9 @@ void SandSim::stepRange(int x0, int x1, int y0, int y1, bool dry) {
           if (run >= 12) impact(x, y, c >> 8, run);
           run = 0;
         }
+        // A moving surface grain tends to continue down the same face.
+        int momentum = velx[y * W + x];
+        if (studio && dry && momentum) dir = momentum;
         // Unsupported corners slide freely. Inside a pile a coarse grain
         // has a higher chance of sliding over its smaller neighbors.
         bool moved = false;
@@ -264,6 +319,9 @@ void SandSim::stepRange(int x0, int x1, int y0, int y1, bool dry) {
           }
           if (moved) continue;
         }
+        // The leading edge can overshoot onto the table. Advance these
+        // grains in a separate sweep so scan direction cannot double-step.
+        if (studio && dry && y == studioFloor && momentum && !typeOf(at(x, y + 1))) continue;
         velx[(size_t)y * W + x] = 0; // supported: lose momentum
       } else { // water
         if (moveFrom(x, y, x, y - 1)) continue;
@@ -273,6 +331,18 @@ void SandSim::stepRange(int x0, int x1, int y0, int y1, bool dry) {
           if (moveFrom(x, y, x + dir * s, y)) break;
           if (moveFrom(x, y, x - dir * s, y)) break;
         }
+      }
+    }
+  }
+  if (studio && dry && y0 <= studioFloor && studioFloor <= y1) {
+    for (int d : {-1, 1}) {
+      for (int x = d > 0 ? x1 : x0; x >= x0 && x <= x1; x -= d) {
+        int i = studioFloor * W + x;
+        if (typeOf(cells[i]) != 1 || velx[i] != d) continue;
+        float carry = 0.35f + 0.55f * grainSize(cells[i] >> 8);
+        if (typeOf(at(x, studioFloor + 1)) || nextRand() % 100 >= carry * 100 ||
+            typeOf(at(x + d, studioFloor)) || !moveFrom(x, studioFloor, x + d, studioFloor))
+          velx[i] = 0;
       }
     }
   }
