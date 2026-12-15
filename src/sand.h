@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -39,11 +40,18 @@ struct SandSim {
   static uint8_t typeOf(uint32_t c) { return (uint8_t)(c & 0xFF); }
   static uint32_t make(uint8_t type, uint32_t seed) { return (uint32_t)type | (seed << 8); }
 
+  void clear();
   void initScene();
   void pourStep(); // emit once per simulation tick, before step()
+  static constexpr int nozzleY = H - 2;
   uint32_t pourTick = 0;
-  void step();
-  void stepRange(int x0, int x1, int y0, int y1); // bounded step (used by pour-growth)
+  // Dry impacts feed a low-resolution optical depth field in grid space.
+  static constexpr int DustScale = 4;
+  static constexpr int DustW = W / DustScale, DustH = H / DustScale;
+  std::vector<float> dust;
+  static float grainSize(uint32_t seed);
+  void step(bool dry = true);
+  void stepRange(int x0, int x1, int y0, int y1, bool dry = false); // bounded step (used by pour-growth)
   void stamp(int cx, int cy, int radius, uint8_t type, bool erase);
   uint32_t at(int x, int y) const {
     if (x < 0 || x >= W || y < 0 || y >= H) return make(2, 0); // out of bounds = wall
@@ -52,4 +60,10 @@ struct SandSim {
   uint32_t& atRef(int x, int y) { return cells[(size_t)y * W + x]; }
   uint32_t& advRef(int x, int y) { return adv[(size_t)y * W + x]; }
   static uint32_t packAdv(int x, int y) { return (uint32_t)(x & 0xFFFF) | ((uint32_t)(y & 0xFFFF) << 16); }
+private:
+  struct Puff { float x, y, vx, vy, strength; int age; };
+  std::vector<Puff> puffs;
+  std::vector<uint8_t> freeFall;
+  void impact(int x, int y, uint32_t seed, int distance);
+  void advanceDust();
 };

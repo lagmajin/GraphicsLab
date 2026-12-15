@@ -1,7 +1,8 @@
 #include "renderer.h"
 #include "dx12.h"
 #include "vulkan_backend.h"
-#include "sand.h"
+#include "sand_frame.h"
+#include "sand_showcase.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -10,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <memory>
+#include <utility>
 #include <shellscalingapi.h>
 
 namespace fs = std::filesystem;
@@ -61,11 +63,14 @@ bool compileShader(const std::string& dxcPath, bool vulkan,
                    const std::string& vsOut, const std::string& psOut,
                    std::string& logOut) {
   if (dxcPath.empty()) { logOut = "dxc.exe not found. Install Vulkan SDK or put dxc on PATH.\n"; return false; }
-  std::string dir = fs::path(hlslPath).parent_path().string();
+  // DXC starts in the shader directory. Resolve relative paths before
+  // changing directory, including scripts launched from the repository root.
+  const auto source = fs::absolute(hlslPath).lexically_normal();
+  std::string dir = source.parent_path().string();
   auto runOne = [&](const char* entry, const char* stage, const std::string& out) -> int {
     std::string spirv = vulkan ? " -spirv" : "";
     std::string cmd = quote(dxcPath) + " -T " + stage + " -E " + entry + spirv +
-      " -Fo " + quote(out) + " " + quote(hlslPath);
+      " -Fo " + quote(out) + " " + quote(source.string());
     // Launch dxc directly (no shell): std::system() from this GUI app proved unreliable.
     SECURITY_ATTRIBUTES sa{}; sa.nLength = sizeof(sa); sa.bInheritHandle = TRUE;
     HANDLE hLog = CreateFileA((out + ".log").c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -136,6 +141,9 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
   bool sandMode = false;
   bool startPaused = false;
   bool pourMode = false;
+  bool showcase = false;
+  bool closeUp = false;
+  bool fixedLight = false;
   bool underwaterMode = false; // drives splat-pass mode uniform (iTweakA.w)
   bool heightfieldMode = false; // 05_heightfield3d: 3D surface pass replaces splats entirely
   bool headless = false;
@@ -150,6 +158,9 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     sandMode = cmd.find("--sand") != std::string::npos;
     startPaused = cmd.find("--pause") != std::string::npos;
     pourMode = cmd.find("--pour") != std::string::npos;
+    closeUp = sandMode && cmd.find("--closeup") != std::string::npos;
+    showcase = sandMode && cmd.find("--showcase") != std::string::npos;
+    fixedLight = cmd.find("--fixedlight") != std::string::npos;
     headless = cmd.find("--headless") != std::string::npos;
     noSplat = cmd.find("--nosplat") != std::string::npos;
     {
@@ -219,7 +230,16 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
   }
 
   SandSim sand;
-  if (sandMode) sand.initScene();
+  SandFrame frame;
+  // Replaying the 2,400 growth steps on every reset stalls the UI.
+  // Keep one pristine copy only in interactive sand sessions.
+  std::unique_ptr<SandSim> initialSand;
+  if (sandMode) {
+    sand.initScene();
+    if (!headless) initialSand = std::make_unique<SandSim>(sand);
+  }
+  const bool startShowcase = showcase;
+  const bool startPour = pourMode;
   if (sandMode) {
     std::vector<uint8_t> atlasBytes;
     int aw = 0, ah = 0, am = 0;
@@ -237,6 +257,32 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
   std::string vsOut = tmpDir + (useVulkan ? "\\vs.spv" : "\\vs.dxil");
   std::string psOut = tmpDir + (useVulkan ? "\\ps.spv" : "\\ps.dxil");
 
+  bool frameDirty = true;
+  std::string splatPath;
+  if (sandMode && !noSplat) {
+    fs::path dir = fs::path(shaderPath).parent_path();
+    std::vector<fs::path> cands = {dir / "splat.hlsl", dir / ".." / "splat.hlsl", fs::path("shaders") / "splat.hlsl"};
+    char exeBuf[MAX_PATH]{};
+    GetModuleFileNameA(nullptr, exeBuf, MAX_PATH);
+    cands.push_back(fs::path(exeBuf).parent_path() / "shaders" / "splat.hlsl");
+    for (auto& c : cands) if (fs::exists(c)) { splatPath = c.lexically_normal().string(); break; }
+  }
+
+  // Watch both sand passes and their shared includes, even when a
+  // previous compile failed. Resolving timestamps independently also catches
+  // edits to an include that predates the primary shader.
+  std::vector<std::pair<std::string, int64_t>> watched;
+  auto watch = [&](const fs::path& path) {
+    auto name = path.lexically_normal().string();
+    watched.emplace_back(name, fileMtime(name));
+  };
+  watch(shaderPath);
+  if (!splatPath.empty()) {
+    watch(splatPath);
+    auto root = fs::path(splatPath).parent_path();
+    watch(root / "common.hlsl");
+    watch(root / "desert_light.hlsli");
+  }
   auto tryCompileAndSet = [&]() -> bool {
     traceLog("compile start");
     fs::remove(vsOut); fs::remove(psOut);
@@ -251,54 +297,53 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
       std::ofstream(".shader_errors.txt") << log;
       return false;
     }
+    underwaterMode = (shaderPath.find("underwater") != std::string::npos);
+    heightfieldMode = (shaderPath.find("heightfield3d") != std::string::npos);
+    // Compile both programs before replacing either pipeline. A syntax
+    // error in splat.hlsl must leave the previous background in place.
+    const bool splats = sandMode && !noSplat && !heightfieldMode;
+    std::string svs = tmpDir + (useVulkan ? "\\splat_vs.spv" : "\\splat_vs.dxil");
+    std::string sps = tmpDir + (useVulkan ? "\\splat_ps.spv" : "\\splat_ps.dxil");
+    if (splats) {
+      std::string slog;
+      if (splatPath.empty() || !compileShader(dxc, useVulkan, splatPath, svs, sps, slog)) {
+        const char* problem = splatPath.empty() ? "splat.hlsl not found" : "splat compile failed";
+        traceLog(problem);
+        std::ofstream(".shader_errors.txt") << problem << "\n" << slog;
+        SetWindowTextA(g_hwnd, (std::string("ShaderLab - ") + problem).c_str());
+        return false;
+      }
+    }
     auto vs = readFile(vsOut), ps = readFile(psOut);
     { std::string m = "setShaders blobs vs=" + std::to_string(vs.size()) + " ps=" + std::to_string(ps.size()); traceLog(m.c_str()); }
     if (!renderer->setShaders(vs, ps)) {
       SetWindowTextA(g_hwnd, "ShaderLab pipeline create failed (check log)");
       return false;
     }
-    underwaterMode = (shaderPath.find("underwater") != std::string::npos);
-    heightfieldMode = (shaderPath.find("heightfield3d") != std::string::npos);
-    // Instanced grain splats (sand mode): compile splat.hlsl alongside the main shader.
-    if (sandMode && !noSplat && !heightfieldMode) {
-      std::string splatPath;
-      {
-        fs::path dir = fs::path(shaderPath).parent_path();
-        std::vector<fs::path> cands = {dir / "splat.hlsl", dir / ".." / "splat.hlsl", fs::path("shaders") / "splat.hlsl"};
-        char exeBuf[MAX_PATH]{};
-        GetModuleFileNameA(nullptr, exeBuf, MAX_PATH);
-        cands.push_back(fs::path(exeBuf).parent_path() / "shaders" / "splat.hlsl");
-        for (auto& c : cands) if (fs::exists(c)) { splatPath = c.string(); break; }
-      }
-      if (!splatPath.empty()) {
-        std::string svs = tmpDir + (useVulkan ? "\\splat_vs.spv" : "\\splat_vs.dxil");
-        std::string sps = tmpDir + (useVulkan ? "\\splat_ps.spv" : "\\splat_ps.dxil");
-        fs::remove(svs); fs::remove(sps);
-        std::string slog;
-        bool sok = compileShader(dxc, useVulkan, splatPath, svs, sps, slog);
-        if (sok) {
-          bool applied = renderer->setSplatShaders(readFile(svs), readFile(sps), SandSim::W * SandSim::H);
-          traceLog(applied ? "splat shaders applied" : "splat pipeline create FAILED");
-          if (!applied) { std::ofstream(".shader_errors.txt") << "splat pipeline failed\n" << slog; }
-        } else {
-          traceLog(("splat compile FAILED: " + slog).c_str());
-          std::ofstream(".shader_errors.txt") << "splat compile failed\n" << slog;
-        }
-      }
+    frameDirty = true;
+    if (splats && !renderer->setSplatShaders(readFile(svs), readFile(sps), SandSim::W * SandSim::H)) {
+      std::ofstream(".shader_errors.txt") << "splat pipeline failed\n";
+      SetWindowTextA(g_hwnd, "ShaderLab - splat pipeline failed");
+      return false;
     }
-    SetWindowTextA(g_hwnd, useVulkan ? "ShaderLab [Vulkan] OK - drag=mouse, WASD/QE=tweakB, R=reset, F=fullscreen, Esc=quit"
+    if (sandMode && !heightfieldMode && !underwaterMode) {
+      std::string title = useVulkan ? "ShaderLab [Vulkan]" : "ShaderLab [DX12]";
+      title += " - P: pour   C: close-up   Space: pause   .: step   R: restart   WASD: sun";
+      SetWindowTextA(g_hwnd, title.c_str());
+    } else SetWindowTextA(g_hwnd, useVulkan ? "ShaderLab [Vulkan] OK - drag=mouse, WASD/QE=tweakB, R=reset, F=fullscreen, Esc=quit"
                                      : "ShaderLab [DX12] OK - drag=mouse, WASD/QE=tweakB, R=reset, F=fullscreen, Esc=quit");
     return true;
   };
 
-  int64_t lastMtime = 0;
-  if (fs::exists(shaderPath)) { tryCompileAndSet(); lastMtime = fileMtime(shaderPath); }
+  if (fs::exists(shaderPath)) tryCompileAndSet();
   else {
     SetWindowTextA(g_hwnd, ("Shader not found: " + shaderPath).c_str());
   }
 
-  auto t0 = std::chrono::steady_clock::now();
-  float pausedTime = 0; bool paused = startPaused; float lastFrameTime = 0;
+  bool paused = startPaused;
+  float animationTime = 0.0f;
+  int sceneStep = 0;
+  auto previous = std::chrono::steady_clock::now();
   double simAcc = 0.0; auto simLast = std::chrono::steady_clock::now();
   bool running = true;
   while (running) {
@@ -308,181 +353,123 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
       TranslateMessage(&msg); DispatchMessageA(&msg);
     }
     if (!running) break;
-    // poll shader (handles hlsl + any #include'd files roughly by hlsl mtime only)
-    int64_t mt = fileMtime(shaderPath);
-    if (mt != 0 && mt != lastMtime) { lastMtime = mt; tryCompileAndSet(); }
+    bool changed = false;
+    for (auto& [path, modified] : watched) {
+      auto now = fileMtime(path);
+      if (now != 0 && now != modified) {
+        modified = now;
+        changed = true;
+      }
+    }
+    if (changed) tryCompileAndSet();
 
     // keyboard tweaks
-    float dt = 0.016f;
-    if (GetAsyncKeyState('W') & 0x8000) g_tweakBY += dt;
-    if (GetAsyncKeyState('S') & 0x8000) g_tweakBY -= dt;
-    if (GetAsyncKeyState('A') & 0x8000) g_tweakBX -= dt;
-    if (GetAsyncKeyState('D') & 0x8000) g_tweakBX += dt;
-    if (GetAsyncKeyState('Q') & 0x8000) g_tweakBZ -= dt;
-    if (GetAsyncKeyState('E') & 0x8000) g_tweakBZ += dt;
-    if (GetAsyncKeyState('R') & 1) {
-      if (sandMode) sand.initScene();
-      pausedTime = 0; paused = false; g_tweakAX = g_tweakAY = g_tweakAZ = 0;
-      g_tweakBX = g_tweakBY = g_tweakBZ = 0; g_dragBaseX = g_dragBaseY = 0;
-      t0 = std::chrono::steady_clock::now();
+    auto tick = std::chrono::steady_clock::now();
+    float dt = std::min(0.1f, std::chrono::duration<float>(tick - previous).count());
+    previous = tick;
+    bool focused = !headless && GetForegroundWindow() == g_hwnd;
+    auto key = [focused](int code) { return focused ? GetAsyncKeyState(code) : 0; };
+    if (sandMode && (key('P') & 1)) {
+      if (showcase) {
+        auto light = SandShowcase::light(sceneStep, fixedLight);
+        g_tweakBX += light.first;
+        g_tweakBY += light.second;
+        pourMode = sceneStep < SandShowcase::pourSteps;
+        showcase = false;
+      }
+      pourMode = !pourMode;
     }
-    if (GetAsyncKeyState(VK_SPACE) & 1) paused = !paused;
-    if (GetAsyncKeyState(VK_ESCAPE) & 0x8000) break;
+    if (key('W') & 0x8000) g_tweakBY += dt;
+    if (key('S') & 0x8000) g_tweakBY -= dt;
+    if (key('A') & 0x8000) g_tweakBX -= dt;
+    if (key('D') & 0x8000) g_tweakBX += dt;
+    if (key('Q') & 0x8000) g_tweakBZ -= dt;
+    if (key('E') & 0x8000) g_tweakBZ += dt;
+    if (key('R') & 1) {
+      if (initialSand) sand = *initialSand;
+      else if (sandMode) sand.initScene();
+      showcase = startShowcase;
+      pourMode = startPour;
+      sceneStep = 0;
+      frameDirty = true;
+      simAcc = 0.0;
+      simLast = std::chrono::steady_clock::now();
+      paused = false; g_tweakAX = g_tweakAY = g_tweakAZ = 0;
+      g_tweakBX = g_tweakBY = g_tweakBZ = 0; g_dragBaseX = g_dragBaseY = 0;
+      animationTime = 0;
+      previous = simLast;
+    }
+    if (key(VK_SPACE) & 1) paused = !paused;
+    if (key(VK_ESCAPE) & 0x8000) break;
 
     RECT cur{}; GetClientRect(g_hwnd, &cur);
     uint32_t cw = (uint32_t)std::lround(std::max<LONG>(cur.right, 1) * dpiScale * ssFactor);
     uint32_t ch = (uint32_t)std::lround(std::max<LONG>(cur.bottom, 1) * dpiScale * ssFactor);
     if (cw != W || ch != H) { W = cw; H = ch; renderer->resize(W, H); }
 
-    float now = std::chrono::duration<float>(std::chrono::steady_clock::now() - t0).count();
-    float t = paused ? pausedTime : now;
-    if (paused) pausedTime = t; else pausedTime = now;
-    lastFrameTime = t; (void)lastFrameTime;
-
+    if (!paused) animationTime += dt;
     Uniforms u{};
-    u.iTime = t;
+    u.iTime = animationTime;
     u.iResolutionX = (float)W; u.iResolutionY = (float)H;
     u.iMouseX = g_mouseX; u.iMouseY = g_mouseY;
     u.iTweakAX = g_tweakAX; u.iTweakAY = g_tweakAY; u.iTweakAZ = g_tweakAZ; u.iTweakAW = underwaterMode ? 1.0f : 0.0f;
     u.iTweakBX = g_tweakBX; u.iTweakBY = g_tweakBY; u.iTweakBZ = g_tweakBZ; u.iTweakBW = paused ? 1 : 0;
     if (sandMode) {
       u.iSandGridX = (float)SandSim::W; u.iSandGridY = (float)SandSim::H;
-      int gx = (int)(g_mouseX * SandSim::W), gy = (int)(g_mouseY * SandSim::H);
-      bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-      bool focused = !headless && (GetForegroundWindow() == g_hwnd);
-      if (focused && (GetAsyncKeyState(VK_LBUTTON) & 0x8000)) sand.stamp(gx, gy, 13, 1, shift);
-      if (focused && (GetAsyncKeyState(VK_RBUTTON) & 0x8000)) sand.stamp(gx, gy, 10, 2, shift);
-      if (!paused) {
-        // Fixed 60 Hz sim timestep (render loop is unthrottled).
-        auto simNow = std::chrono::steady_clock::now();
-        simAcc += std::chrono::duration<double>(simNow - simLast).count();
-        simLast = simNow;
-        int steps = (int)(simAcc * 60.0);
-        if (steps > 3) steps = 3;
+      if (key('C') & 1) closeUp = !closeUp;
+      bool detail = closeUp && !heightfieldMode && !underwaterMode;
+      // Both passes and the brush use this same bottom-left view rectangle.
+      if (detail) {
+        u.viewX = 345.0f; u.viewY = 340.0f;
+        u.viewWidth = 560.0f; u.viewHeight = 315.0f;
+      }
+      int gx = int(u.viewX + g_mouseX * (detail ? u.viewWidth : float(SandSim::W)));
+      int gy = int(u.viewY + g_mouseY * (detail ? u.viewHeight : float(SandSim::H)));
+      bool shift = (key(VK_SHIFT) & 0x8000) != 0;
+      if (key(VK_LBUTTON) & 0x8000) {
+        sand.stamp(gx, gy, detail ? 6 : 13, 1, shift);
+        frameDirty = true;
+      }
+      if (key(VK_RBUTTON) & 0x8000) {
+        sand.stamp(gx, gy, detail ? 4 : 10, 2, shift);
+        frameDirty = true;
+      }
+      // One fixed step per offline showcase frame, independent of GPU speed.
+      auto simNow = std::chrono::steady_clock::now();
+      bool singleStep = (key(VK_OEM_PERIOD) & 1) && paused;
+      if (!paused || singleStep) {
+        int steps = 1;
+        if (!singleStep && (!headless || !showcase)) {
+          simAcc += std::chrono::duration<double>(simNow - simLast).count();
+          steps = std::min(3, int(simAcc * 60.0));
+          simAcc -= steps / 60.0;
+          if (simAcc > 0.25) simAcc = 0.0;
+        }
         for (int s = 0; s < steps; ++s) {
-          if (pourMode) sand.pourStep();
-          sand.step();
+          if (showcase ? sceneStep < SandShowcase::pourSteps : pourMode) sand.pourStep();
+          sand.step(!underwaterMode && !heightfieldMode);
+          frameDirty = true;
+          ++sceneStep;
         }
-        simAcc -= steps / 60.0;
-        if (simAcc > 0.25) simAcc = 0.0;
-      } else {
-        simLast = std::chrono::steady_clock::now();
       }
-      // Upload layout: [cells W*H][per-column top height W][distance-to-air W*H]
-      // Distance field is computed sim-side (2-pass chamfer, units of half-cells):
-      // sources = empty or water cells. The shader uses it as "exposure" so mass
-      // shading stays cohesive instead of being faked per-column in the fragment.
-      static std::vector<uint32_t> upload;
-      static std::vector<int> dist;
-      const int SW = SandSim::W, SH = SandSim::H;
-      const int INF = 1 << 28;
-      dist.assign((size_t)SW * SH, INF);
-      for (int i = 0; i < SW * SH; ++i) {
-        uint8_t tt = SandSim::typeOf(sand.cells[(size_t)i]);
-        if (tt == 0 || tt == 3) dist[(size_t)i] = 0;
+      simLast = simNow;
+      if (showcase) {
+        // A single daylight sweep over 720 simulation ticks, then hold sunset.
+        auto [lightX, lightY] = SandShowcase::light(sceneStep, fixedLight);
+        u.iTweakBX += lightX;
+        u.iTweakBY += lightY;
       }
-      auto dAt = [&](int x, int y) -> int& { return dist[(size_t)y * SW + x]; };
-      for (int y = 0; y < SH; ++y)
-        for (int x = 0; x < SW; ++x) {
-          int d = dAt(x, y);
-          if (x > 0) d = std::min(d, dAt(x - 1, y) + 2);
-          if (y > 0) d = std::min(d, dAt(x, y - 1) + 2);
-          if (x > 0 && y > 0) d = std::min(d, dAt(x - 1, y - 1) + 3);
-          if (x + 1 < SW && y > 0) d = std::min(d, dAt(x + 1, y - 1) + 3);
-          dAt(x, y) = d;
-        }
-      for (int y = SH - 1; y >= 0; --y)
-        for (int x = SW - 1; x >= 0; --x) {
-          int d = dAt(x, y);
-          if (x + 1 < SW) d = std::min(d, dAt(x + 1, y) + 2);
-          if (y + 1 < SH) d = std::min(d, dAt(x, y + 1) + 2);
-          if (x + 1 < SW && y + 1 < SH) d = std::min(d, dAt(x + 1, y + 1) + 3);
-          if (x > 0 && y + 1 < SH) d = std::min(d, dAt(x - 1, y + 1) + 3);
-          dAt(x, y) = d;
-        }
-      upload.assign(sand.cells.begin(), sand.cells.end());
-      // layout: [cells][heights W][dist][adv][velx+128][texOff packed] each SW*SH
-      upload.resize((size_t)SW * SH + SW + (size_t)SW * SH * 5, 0xFFFFFFFFu);
-      {
-        int bestX = 0, bestY = -1;
-        for (int x = 0; x < SW; ++x)
-          for (int y = SH - 1; y >= 0; --y) {
-            uint8_t tt = SandSim::typeOf(sand.atRef(x, y));
-            // A falling stream must not move the dune crest (dust and wind masks).
-            // Settled centers lie 0.2..0.8 cells above the bottom. Allow a
-            // little settling lag and require support below the candidate.
-            if (tt == 1 && !underwaterMode && !heightfieldMode && y > 0) {
-              size_t idx = (size_t)y * SW + x;
-              if (sand.rposY[idx] > y + 0.9f || SandSim::typeOf(sand.cells[idx - SW]) == 0)
-                continue;
-            }
-            if (tt == 1 || tt == 2) {
-              upload[(size_t)SW * SH + x] = (uint32_t)y;
-              if (y > bestY) { bestY = y; bestX = x; }
-              break;
-            }
-          }
-        u.iSandGridZ = (float)bestX;  // cone center x (for azimuth shading)
-        u.iSandGridW = (float)bestY;  // cone peak y
+      if (!underwaterMode && !heightfieldMode) u.iTime = sceneStep / 60.0f;
+      if (frameDirty) {
+        frame.build(sand, underwaterMode, heightfieldMode);
+        renderer->setSandData(frame.grid.data(), int(frame.grid.size()), 1);
+        renderer->setSplatInstances(frame.instances.empty() ? nullptr : frame.instances.data(),
+                                    int(frame.instances.size() / 4));
+        frameDirty = false;
       }
-      for (int i = 0; i < SW * SH; ++i)
-        upload[(size_t)SW * SH + SW + (size_t)i] = (uint32_t)std::min(dist[(size_t)i], 255);
-      for (int i = 0; i < SW * SH; ++i)
-        upload[(size_t)SW * SH + SW + (size_t)SW * SH + (size_t)i] = sand.adv[(size_t)i];
-      for (int i = 0; i < SW * SH; ++i)
-        upload[(size_t)SW * SH + SW + (size_t)SW * SH + (size_t)SW * SH + (size_t)i] =
-            (uint32_t)(sand.velx[(size_t)i] + 128);
-      for (int i = 0; i < SW * SH; ++i)
-        upload[(size_t)SW * SH + SW + (size_t)SW * SH * 3 + (size_t)i] =
-            (uint32_t)(uint16_t)sand.texOX[(size_t)i] | ((uint32_t)(uint16_t)sand.texOY[(size_t)i] << 16);
-      for (int i = 0; i < SW * SH; ++i) {
-        uint32_t rx = (uint32_t)(uint16_t)std::lround(sand.rposX[(size_t)i] * 16.0f);
-        uint32_t ry = (uint32_t)(uint16_t)std::lround(sand.rposY[(size_t)i] * 16.0f);
-        upload[(size_t)SW * SH + SW + (size_t)SW * SH * 4 + (size_t)i] = rx | (ry << 16);
-      }
-      renderer->setSandData(upload.data(), (int)upload.size(), 1);
-      // Give nearby dry grains a stable depth offset. Strict row order
-      // hides their sunlit upper edges behind the next row's lower rims.
-      {
-        static std::vector<int> order;
-        static std::vector<uint32_t> inst;
-        static std::vector<float> depthKey;
-        depthKey.resize(SW * SH);
-        order.clear();
-        order.reserve(300000);
-        for (int i = 0; i < SW * SH; ++i) {
-          if (SandSim::typeOf(sand.cells[(size_t)i]) != 1) continue;
-          uint32_t seed = (sand.cells[(size_t)i] >> 8) & 0xffffu;
-          float layer = float((seed * 2654435761u) >> 16) / 65536.0f;
-          depthKey[i] = sand.rposY[i] + (underwaterMode ? 0.0f : 12.0f * (layer - 0.5f));
-          order.push_back(i);
-        }
-        std::sort(order.begin(), order.end(),
-                  [&](int a, int b) { return depthKey[a] < depthKey[b]; });
-        inst.clear();
-        inst.reserve(order.size() * 4);
-        for (int idx : order) {
-          int cx = idx % SW, cy = idx / SW;
-          int occN = 0;
-          if (SandSim::typeOf(sand.at(cx - 1, cy)) == 1) ++occN;
-          if (SandSim::typeOf(sand.at(cx + 1, cy)) == 1) ++occN;
-          if (SandSim::typeOf(sand.at(cx, cy - 1)) == 1) ++occN;
-          if (SandSim::typeOf(sand.at(cx, cy + 1)) == 1) ++occN;
-          uint32_t rx = (uint32_t)(uint16_t)std::lround(sand.rposX[(size_t)idx] * 16.0f);
-          uint32_t ry = (uint32_t)(uint16_t)std::lround(sand.rposY[(size_t)idx] * 16.0f);
-          uint32_t seed = (sand.cells[(size_t)idx] >> 8) & 0xFFFF;
-          uint32_t w1 = seed | ((uint32_t)(sand.velx[(size_t)idx] + 128) << 16) |
-                        ((uint32_t)(occN * 63) << 24);
-          uint32_t w3 = (uint32_t)(uint16_t)sand.texOX[(size_t)idx] |
-                        ((uint32_t)(uint16_t)sand.texOY[(size_t)idx] << 16);
-          inst.push_back(rx | (ry << 16));
-          inst.push_back(w1);
-          inst.push_back(sand.adv[(size_t)idx]);
-          inst.push_back(w3);
-        }
-        renderer->setSplatInstances(heightfieldMode ? nullptr : inst.data(),
-                                    heightfieldMode ? 0 : (int)order.size());
-      }
+      u.iSandGridZ = float(frame.crestX);
+      u.iSandGridW = float(frame.crestY);
+      u.sandDust = frame.hasDust ? 1.0f : 0.0f;
     }
     renderer->draw(u);
     if (headless && --headlessFrames <= 0) break;

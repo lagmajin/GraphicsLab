@@ -40,11 +40,12 @@ cd J:\dev\ShaderLab
 
 ```hlsl
 cbuffer Params : register(b0) {
-  float4 iTime;       // x = 秒
-  float4 iResolution; // xy = 画面px
-  float4 iMouse;      // xy = 0..1
+  float4 iTime;       // x = 秒、砂漠では y = 砂煙あり
+  float4 iResolution; // xy = 画面px、zw = 接写範囲の幅と高さ
+  float4 iMouse;      // xy = 0..1、zw = 接写範囲の左下
   float4 iTweakA;     // ドラッグ量
   float4 iTweakB;     // WASD/QE, w=ポーズ中1
+  float4 iSandGrid;   // xy = グリッド寸法、zw = 砂山頂点
 };
 ```
 
@@ -58,22 +59,34 @@ cbuffer Params : register(b0) {
 
 ## 砂シミュ着色モード (`--sand`)
 
-CPU側の最小砂シミュ（`src/sand.cpp`: 砂/水/壁、1280x720）がグリッドをGPUに渡し、
-砂粒の着色は `shaders/splat.hlsl`、背景と粒の隙間は `shaders/examples/03_sand.hlsl` で調整できます。
+![砂丘の夕景](docs/sand/dusk.png)
+
+C++ の変更を取り込んだ後は、一度ビルドし直してください。
 
 ```powershell
-.\run_sand_dx12.ps1
-.\run_sand_vulkan.ps1
+.\build.ps1
+.\run_sand_vulkan.ps1 -Showcase
+.\run_sand_dx12.ps1 -Showcase -CloseUp -FixedLight
 ```
 
-どちらも `-Pour` を付けると、稜線の左に細い砂の流れを落とし続けます。例は `.\run_sand_vulkan.ps1 -Pour` です。C++ の更新後は先に `.\build.ps1` を実行してください。
+- `-Showcase` で約5.8秒間砂を落とします。太陽は12秒かけて左から右へ移動し、夕方の位置で止まります。時間はシミュレーション上の値です（60ステップ/秒）。
+- `-Showcase` に `-FixedLight` を足すと、接写動画と同じ光で落砂と着地を観察できます。
+- `-Pour` なら固定光で砂を落とし続けます。指定なしなら手動です。どちらの起動スクリプトでも砂漠の接写用に `-CloseUp` を追加できます。
+- `C` で全景と接写を切り替え、`P` で砂の供給を切り替えます。演出中に `P` を押すと、その時点の光で手動操作に移ります。
+- `Space` で一時停止、停止中に `.` で1ステップ進みます。`R` で初期の地形と照明に戻り、起動時の演出を再開します。
+- 左ドラッグで砂、右ドラッグで壁、`Shift`＋ドラッグで消去。`A/D` で太陽の左右、`W/S` で高度を調整します。
 
-- 左ドラッグ: 砂を出す / 右ドラッグ: 壁 / `Shift`+ドラッグ: 消去 / `R`: 初期シーンに戻す
-- 砂漠では `A/D` で太陽を左右に移動、`W/S` で高度を調整。初期状態から `S` を約0.7秒押すと夕方の色合いになります。
-- 着色: 高さ場の法線、谷のAO、表面からの埋没で暗く、水際のwet、左上からの高さ場シャドウ、
-  粒ごとの色ムラ(SEED)、ピクセルの微細ノイズ、キラつきグリント
-- グリッド＋列ごとの表面高さを `StructuredBuffer<uint> SandGrid : register(t1)` で受けます
-  （本番シミュがある場合は自前の密度/マテリアルテクスチャに差し替え、着色部だけ移植）
+砂漠では、1280×720の2Dグリッドで粒を動かします。`src/sand_frame.cpp` が地形と粒のデータをまとめ、`shaders/splat.hlsl` が鉱物の色や稜線の影、`shaders/examples/03_sand.hlsl` が背景、粒の隙間、衝突で舞う砂煙を描きます。[接写と調整の手引き](REFERENCE.md)
+
+### CPU テスト
+
+Windows の描画環境を使わずに、砂粒のテクスチャ、落砂、砂煙、描画用データを検証できます。
+
+```sh
+cmake -S tests -B build/tests -DCMAKE_BUILD_TYPE=Release
+cmake --build build/tests --config Release
+ctest --test-dir build/tests -C Release --output-on-failure
+```
 
 ## 本番 C++ プロジェクトへの移植
 
@@ -83,14 +96,14 @@ R&D で固まったシェーダーは、そのまま本番へ持っていけま�
 2. 本番側のビルドで `dxc` により DXIL / SPIR-V を生成（この環境の `compileShader` の引数がそのまま流用可能）
    - DX12: `dxc -T ps_6_0 -E PSMain -Fo out.dxil in.hlsl`
    - Vulkan: `dxc -spirv -T ps_6_0 -E PSMain -Fo out.spv in.hlsl`
-3. C++ 側ユニフォームは `src/renderer.h` の `Uniforms`（float4 ×5 = 80B）と同一レイアウトで渡す
+3. C++ 側ユニフォームは `src/renderer.h` の `Uniforms`（float4 ×6 = 96B）と同一レイアウトで渡す
 
 つまり「実験では PS だけ書き、本番ではその PS を自前の描画ループに差す」流れになります。
 
 ## 制限（実験用と割り切った点）
 
-- フルスクリーン固定。3Dメッシュ/テクスチャ/複数パイプラインは未対応（必要になったら拡張）
-- `#include` した他ファイルの変更は自動検知しません（main.hlsl を保存し直せば再コンパイルされます）
+- 通常モードは画面全体を覆う三角形、砂モードでは粒の描画パスも使います。汎用の3Dメッシュ描画は未対応です
+- 砂モードでは `splat.hlsl`、`common.hlsl`、`desert_light.hlsli` の変更も監視します。その他の依存ファイルを変更した場合はメインのシェーダーを保存し直してください
 - Vulkan 側は最小構成（device 1台, swapchain, UBO 1個）。旧パイプラインは `vkDeviceWaitIdle` 後に破棄します
 
 ## トラブル

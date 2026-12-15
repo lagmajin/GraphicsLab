@@ -453,7 +453,10 @@ bool Dx12Renderer::setAtlasTexture(const uint8_t* data, int w, int h, int mips,
     fp.Footprint.Height = (UINT)std::max(1, h >> lvl);
     fp.Footprint.Depth = 1;
     fp.Footprint.RowPitch = pitches[lvl];
-    D3D12_TEXTURE_COPY_LOCATION dst{tex.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, lvl};
+    D3D12_TEXTURE_COPY_LOCATION dst{};
+    dst.pResource = tex.Get();
+    dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    dst.SubresourceIndex = static_cast<UINT>(lvl);
     D3D12_TEXTURE_COPY_LOCATION src{staging.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, fp};
     cmd_->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
   }

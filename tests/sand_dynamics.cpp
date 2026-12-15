@@ -1,0 +1,72 @@
+#include "../src/sand_frame.h"
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+
+static void require(bool ok, const char* message) {
+  if (!ok) {
+    std::fprintf(stderr, "%s\n", message);
+    std::exit(1);
+  }
+}
+
+static void drop(SandSim& s, int height) {
+  s.clear();
+  // A flat stone bed and an isolated row of grains with no lateral velocity.
+  for (int x = 0; x < s.W; ++x) s.atRef(x, 20) = s.make(2, 0);
+  for (int x = 560; x < 720; ++x) {
+    s.stamp(x, 21 + height, 0, 1, false);
+    s.velx[(21 + height) * s.W + x] = 0;
+  }
+}
+
+static float peak(const SandSim& s) {
+  return *std::max_element(s.dust.begin(), s.dust.end());
+}
+
+int main() {
+  SandSim s;
+  SandFrame frame;
+  drop(s, 48);
+  for (int i = 0; i < 48; ++i) s.step();
+  require(peak(s) == 0, "Dust appeared before impact");
+  for (int i = 0; i < 6; ++i) s.step();
+  require(peak(s) > 0, "Sustained fall did not produce dust");
+  frame.build(s);
+  require(frame.hasDust && frame.crestY == 21, "Dry frame metadata mismatch");
+  require(frame.instances.size() == 160 * 4, "Lost or duplicated grains");
+  constexpr size_t pixels = s.W * s.H;
+  constexpr size_t base = pixels * 6 + s.W;
+  require(frame.grid.size() == base + s.dust.size(), "Incorrect GPU field offset");
+  for (size_t i = 0; i < s.dust.size(); ++i) {
+    float value = std::bit_cast<float>(frame.grid[base + i]);
+    require(value == s.dust[i] && std::isfinite(value) && value >= 0, "Invalid packed dust");
+    if (value > 0) {
+      int x = int(i % s.DustW) * s.DustScale;
+      require(x > 530 && x < 750, "Dust spawned away from impacts");
+    }
+  }
+  auto previous = frame.instances;
+  frame.build(s);
+  require(previous == frame.instances, "Draw order changed on a paused frame");
+  frame.build(s, true);
+  require(!frame.hasDust && !frame.instances.empty(), "Unexpected underwater frame");
+  frame.build(s, false, true);
+  require(!frame.hasDust && frame.instances.empty(), "Unexpected heightfield frame");
+  for (int i = 0; i < 110; ++i) s.step();
+  require(peak(s) == 0, "Dust survived past its lifetime");
+
+  drop(s, 5);
+  for (int i = 0; i < 15; ++i) s.step();
+  require(peak(s) == 0, "Short slide raised dust");
+  drop(s, 48);
+  for (int i = 0; i < 56; ++i) s.step(false);
+  require(peak(s) == 0, "Underwater impact raised dry dust");
+  s.clear();
+  frame.build(s);
+  require(frame.instances.empty() && frame.crestY == -1 && !frame.hasDust, "Stale empty frame");
+  require(frame.grid[pixels] == 0xffffffffu, "Stale column heights");
+  std::puts("Impact, decay, isolation and frame checks passed.");
+}

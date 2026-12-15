@@ -105,11 +105,32 @@ float blocker(int2 cell, uint2 dim, float2 center, float layer, float2 lightDir)
        * smoothstep(-0.18, 0.18, other - layer + delta.y / 12.0);
 }
 
+// Long shadows from neighboring dunes. Only evaluate at grazing angles;
+// the distance-field normal handles the local slope. Use the supported
+// height profile so detached stream particles cannot cast tall stripes.
+float ridgeVisibility(float2 center, uint2 dim, float3 L) {
+  if (abs(L.x) < L.y * 0.7) return 1.0;
+  uint base = dim.x * dim.y;
+  int x = clamp(int(center.x), 0, int(dim.x) - 1);
+  float h = max(center.y, float(int(SandGrid[base + x])));
+  float rise = L.y / abs(L.x);
+  float shade = 0.0;
+  int dir = L.x < 0 ? -1 : 1;
+  [unroll] for (int j = 1; j <= 10; ++j) {
+    int dx = 12 * j + 3 * j * j;
+    int sampleX = clamp(x + dir * dx, 0, int(dim.x) - 1);
+    float blockerHeight = float(int(SandGrid[base + sampleX]));
+    float clearance = blockerHeight - h - dx * rise;
+    shade = max(shade, smoothstep(1.0, 12.0 + 0.12 * dx, clearance));
+  }
+  return 1.0 - 0.84 * shade;
+}
+
 struct VOut {
   float4 pos : SV_POSITION;
   float2 erel : TEXCOORD0;   // ellipse-frame coords (length 1 at grain edge)
   uint seed : TEXCOORD1;
-  nointerpolation float2 shading : TEXCOORD2; // neighbor occlusion, free-fall weight
+  nointerpolation float3 shading : TEXCOORD2; // local occlusion, free fall, ridge visibility
   float2 adv : TEXCOORD3;
   float occ : TEXCOORD4;     // neighbour occupancy 0..1 (edge fade)
   float2 gridF : TEXCOORD5;  // current grid coords of this pixel (for bilinear dist)
@@ -151,14 +172,15 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     // simulation cell even when the rendered grain trails it in free fall.
     int2 cell = int2(o.adv + o.texOff);
     float fall = smoothstep(0.38, 1.65, center.y - (cell.y + 0.5));
-    float2 dir = normalize(desertSun(iTweakB.xy).xy);
+    float3 L = desertSun(iTweakB.xy);
+    float2 dir = normalize(L.xy);
     float layer = float((seed * 2654435761u) >> 16) / 65536.0;
     float shade = blocker(cell + int2(0, 1), dim, center, layer, dir)
                 + blocker(cell + int2(-1, 0), dim, center, layer, dir)
                 + blocker(cell + int2(1, 0), dim, center, layer, dir)
                 + blocker(cell + int2(-1, 1), dim, center, layer, dir)
                 + blocker(cell + int2(1, 1), dim, center, layer, dir);
-    o.shading = float2(saturate(shade), fall);
+    o.shading = float3(saturate(shade), fall, ridgeVisibility(center, dim, L));
   }
   float ang = hashf(seed * 974634u + 13u) * 6.2831;
   float ca = cos(ang), sa = sin(ang);
@@ -170,6 +192,7 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   float2 gp = center + rot;
   o.gridF = gp;
   float2 uv = gp / float2(dim);
+  if (iResolution.z > 0.0) uv = (gp - iMouse.zw) / iResolution.zw;
   o.pos = float4(uv.x * 2.0 - 1.0, uv.y * 2.0 - 1.0, 0.0, 1.0);
   return o;
 }
@@ -178,7 +201,7 @@ struct VIn {
   float4 pos : SV_POSITION;
   float2 erel : TEXCOORD0;
   uint seed : TEXCOORD1;
-  nointerpolation float2 shading : TEXCOORD2; // neighbor occlusion, free-fall weight
+  nointerpolation float3 shading : TEXCOORD2; // local occlusion, free fall, ridge visibility
   float2 adv : TEXCOORD3;
   float occ : TEXCOORD4;
   float2 gridF : TEXCOORD5;
@@ -343,7 +366,8 @@ float4 PSMain(VIn i) : SV_TARGET {
     // continuous distance field so the transition survives cell crossings.
     float streamCore = smoothstep(0.5, 5.0, depth);
     float airborneSun = lerp(0.84, 0.35, streamCore);
-    sun = lerp(sun, airborneSun, i.shading.y) * visibility;
+    float ridge = lerp(1.0, i.shading.z, max(band, i.shading.y));
+    sun = lerp(sun, airborneSun, i.shading.y) * visibility * ridge;
     float3 direct = sunlight * wrap * sun * (1.0 - 0.45 * hollow * band);
     // Approximate contact darkening where packed rims meet atlas grooves.
     float rim = smoothstep(0.50, 1.04, d);

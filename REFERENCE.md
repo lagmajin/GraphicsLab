@@ -11,7 +11,37 @@ To check motion, pour sand across the crest and follow the pale grains
 down the slope. With the scene settled, vary the horizontal light offset
 (`iTweakB.x`) across +0.36 to check that the brighter face switches sides.
 
-### Narrow stream
+## Replaying the 2D desert
+
+| First frame | Step 660 |
+| --- | --- |
+| ![Light from the left](docs/sand/dawn.png) | ![Light from the right](docs/sand/dusk.png) |
+
+After rebuilding, run either sand launcher with `-Showcase`. The stream
+feeds for 350 steps, then the particles already in flight continue to land.
+The sun crosses the ridge over 720 steps. The shadow samples the supported
+surface, so a falling stream should never cast a tall stationary stripe.
+
+![Close-up of the stream at step 360](docs/sand/impact.png)
+
+Add `-CloseUp -FixedLight` to `-Showcase` to reproduce this framing and
+light. The view covers 560 × 315 cells from (345, 340) at the lower left.
+The image uses step 360 with light offset (0, −0.28). These stills were
+downsampled from 1920 × 1080 offscreen Vulkan renders of the C++ simulation
+and both HLSL passes. Grain count and timing are independent of the camera.
+
+* In `src/sand.cpp`, `grainSize` follows the radius hash in the splat
+  shader. Keep these in sync when changing how far coarse grains travel.
+* `SandSim::impact` requires 12 cells of fall before raising fines. The
+  puff pool is capped at 512. The quarter-resolution dust field follows
+  the six full grid planes and column heights in `SandFrame::build`.
+* Press **Space** and tap **.** to inspect individual steps. Press **C**
+  to check the same impact at both scales. **P** takes manual control of
+  the stream and holds the current light. **R** replays the initial setup.
+
+## Earlier comparisons
+
+### Narrow stream (d0614ad)
 
 ![Narrow stream hitting the dune](docs/sand/narrow.png)
 

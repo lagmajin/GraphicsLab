@@ -6,11 +6,11 @@
 
 // Shared uniform block. Layout is float4-only so HLSL cbuffer packing
 // matches in both DXIL and SPIR-V:
-//   cbuffer Params : register(b0) { float4 iTime; float4 iResolution; float4 iMouse; float4 iTweakA; float4 iTweakB; };
+//   cbuffer Params : register(b0) { float4 iTime; float4 iResolution; float4 iMouse; float4 iTweakA; float4 iTweakB; float4 iSandGrid; };
 struct Uniforms {
-  float iTime;        float _p0[3];
-  float iResolutionX; float iResolutionY; float _p1[2];
-  float iMouseX;      float iMouseY;      float _p2[2];
+  float iTime;        float sandDust; float _p0[2];
+  float iResolutionX; float iResolutionY; float viewWidth; float viewHeight;
+  float iMouseX;      float iMouseY;      float viewX; float viewY;
   float iTweakAX;     float iTweakAY;     float iTweakAZ; float iTweakAW;
   float iTweakBX;     float iTweakBY;     float iTweakBZ; float iTweakBW;
   float iSandGridX;   float iSandGridY;   float iSandGridZ; float iSandGridW; // xy: grid dims, zw: cone center x / peak y

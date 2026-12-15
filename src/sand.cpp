@@ -4,71 +4,7 @@
 #include <cmath>
 #include <algorithm>
 
-static float clampf(float v, float a, float b) { return v < a ? a : (v > b ? b : v); }
-static float vnoise1d(float x) {
-  float i = floorf(x), f = x - i;
-  f = f * f * (3.0f - 2.0f * f);
-  float a = sinf(i * 12.9898f) * 43758.5453f; a -= floorf(a);
-  float b = sinf((i + 1.0f) * 12.9898f) * 43758.5453f; b -= floorf(b);
-  return a + (b - a) * f;
-}
-static float gauss(float x, float c, float w) {
-  float d = (x - c) / w;
-  return expf(-d * d);
-}
-static float sstep(float a, float b, float v) {
-  float t = clampf((v - a) / (b - a), 0.0f, 1.0f);
-  return t * t * (3.0f - 2.0f * t);
-}
-
-// Egyptian-desert dune profile: long gentle windward (stoss) slope covered
-// in wind ripples, a sharp crest, and a steep lee slip face. Lengths scale
-// with the lean grid (S = W/960); ripple wavelength stays physical via /S.
-static int terrainH(int x) {
-  const float S = SandSim::W / 960.0f;
-  const float ground = 112.0f * S;
-  const float crestX = 0.42f * SandSim::W;
-  const float peak = ground + 230.0f * S;
-
-  float stossRun = 380.0f * S;
-  float t1 = clampf(((float)x - (crestX - stossRun)) / stossRun, 0.0f, 1.0f);
-  float ha = ground + (peak - ground) * powf(t1, 1.35f);
-
-  float slipRun = 340.0f * S; // ~34deg repose with the friction rule
-  float t2 = clampf(((float)x - crestX) / slipRun, 0.0f, 1.0f);
-  float hb = peak - (peak - ground) * t2;
-
-  float h = std::min(ha, hb);
-  float toe = (h - ground) / (55.0f * S);
-  float toeBlend = sstep(0.0f, 1.0f, toe);
-  h = ground + (h - ground) * toeBlend;
-  if (h < ground) h = ground;
-
-  float slipZone = sstep(crestX - 10.0f * S, crestX + 35.0f * S, (float)x)
-                 * (1.0f - sstep(crestX + 190.0f * S, crestX + 245.0f * S, (float)x));
-  float rip = (sinf((float)x * 0.95f / S) * 0.9f * S + sinf((float)x * 2.1f / S + 1.1f) * 0.35f * S) * (1.0f - slipZone);
-  float rough = 1.2f * S * sinf((float)x * 0.21f / S + 1.0f);
-  float hv = sinf((float)x * 12.9898f) * 43758.5453f;
-  float jitter = ((hv - floorf(hv)) * 2.0f - 1.0f) * S;
-  // multi-octave silhouette irregularity (real dunes are never analytic)
-  float prof = (5.0f * vnoise1d((float)x / (180.0f * S))
-              + 4.0f * vnoise1d((float)x / (45.0f * S))
-              + 1.2f * vnoise1d((float)x / (11.0f * S)) - 5.1f) * S;
-  // avalanche lobes bulging along the slip face + notches beside the crest
-  // (grain-flow tongues displace the profile; crest edge is never a clean line)
-  float lobes = (6.0f * gauss((float)x, crestX + 120.0f * S, 45.0f * S)
-               + 4.0f * gauss((float)x, crestX + 210.0f * S, 30.0f * S)
-               + 5.0f * gauss((float)x, crestX + 85.0f * S, 26.0f * S)) * S;
-  float notches = (-5.0f * gauss((float)x, crestX - 55.0f * S, 18.0f * S)
-                   -4.0f * gauss((float)x, crestX + 70.0f * S, 14.0f * S)) * S;
-  return (int)(h + rip + rough * toeBlend + jitter + prof * (0.35f + 0.65f * toeBlend)
-               + lobes * toeBlend + notches);
-}
-
-void SandSim::initScene() {
-  // The dune is GROWN by simulated pouring, not filled from an analytic profile:
-  // flat desert floor first, then grains are poured from a slowly drifting source
-  // and settle under the friction CA rule, forming natural avalanche lobes.
+void SandSim::clear() {
   cells.assign((size_t)W * H, 0);
   adv.assign((size_t)W * H, 0);
   velx.assign((size_t)W * H, 0);
@@ -76,8 +12,19 @@ void SandSim::initScene() {
   texOY.assign((size_t)W * H, 0);
   rposX.assign((size_t)W * H, 0.0f);
   rposY.assign((size_t)W * H, 0.0f);
+  freeFall.assign(cells.size(), 0);
+  dust.assign(DustW * DustH, 0.0f);
+  puffs.clear();
   rngState = 12345;
   pourTick = 0;
+  frictionOn = true;
+}
+
+void SandSim::initScene() {
+  // The dune is GROWN by simulated pouring, not filled from an analytic profile:
+  // flat desert floor first, then grains are poured from a slowly drifting source
+  // and settle under the friction CA rule, forming natural avalanche lobes.
+  clear();
   const float S = W / 960.0f;
   const int ground = (int)(112.0f * S);
   for (int x = 0; x < W; ++x) {
@@ -129,7 +76,7 @@ void SandSim::stamp(int cx, int cy, int radius, uint8_t type, bool erase) {
       int x = cx + dx, y = cy + dy;
       if (x < 1 || x >= W - 1 || y < 1 || y >= H - 1) continue;
       uint32_t& c = atRef(x, y);
-      if (erase) { c = 0; advRef(x, y) = 0; continue; }
+      if (erase) { freeFall[(size_t)y * W + x] = 0; c = 0; advRef(x, y) = 0; continue; }
       if (typeOf(c) == 0) {
         c = make(type, nextRand() & 0xFFFF);
         advRef(x, y) = packAdv(x, y); // material coord = spawn cell
@@ -148,7 +95,7 @@ void SandSim::pourStep() {
   float t = float(pourTick++) / 60.0f;
   float cx = W * 0.54f + 5.0f * sinf(2.4f * t) + 1.4f * sinf(7.1f * t);
   float radius = 9.0f + 1.8f * sinf(4.1f * t) + 0.9f * sinf(11.3f * t);
-  int y = int(H * 0.94f);
+  int y = nozzleY;
   for (int x = int(cx) - 13; x <= int(cx) + 13; ++x) {
     float u = (x - cx) / radius;
     float chance = 0.83f * expf(-2.0f * u * u);
@@ -158,9 +105,55 @@ void SandSim::pourStep() {
   }
 }
 
-void SandSim::step() { stepRange(0, W - 1, 1, H - 1); }
+// Match hashf and the size channel of grainRadii in shaders/splat.hlsl.
+static float grainHash(uint32_t n) {
+  n = (n ^ (n >> 16)) * 0x45d9f3bu;
+  n = (n ^ (n >> 16)) * 0x45d9f3bu;
+  return float((n ^ (n >> 16)) & 0xFFFFFFu) / 16777216.0f;
+}
 
-void SandSim::stepRange(int x0, int x1, int y0, int y1) {
+float SandSim::grainSize(uint32_t seed) {
+  return grainHash((seed & 0xffffu) * 777u + 3u);
+}
+
+void SandSim::impact(int x, int y, uint32_t seed, int distance) {
+  // Only sustained falls raise dust. Use separate hashes so this visual
+  // effect cannot change the simulation's random sequence.
+  if (distance < 12 || puffs.size() >= 512 || grainHash(seed + 17u) > 0.24f) return;
+  float energy = std::min(1.0f, distance / 100.0f);
+  float fines = 1.0f - grainSize(seed);
+  float vx = (grainHash(seed + 73u) - 0.5f) * 2.2f;
+  float vy = 0.19f + 0.56f * grainHash(seed + 149u);
+  puffs.push_back({x + 0.5f, y + 1.5f, vx, vy, energy * (0.40f + fines), 0});
+}
+
+void SandSim::advanceDust() {
+  // Small expanding kernels follow the updraft, then drift to the right.
+  std::fill(dust.begin(), dust.end(), 0.0f);
+  for (Puff& p : puffs) {
+    p.x += p.vx;
+    p.y += p.vy;
+    p.vx += (0.55f - p.vx) * 0.026f;
+    p.vy *= 0.962f;
+    float t = float(++p.age) / 108.0f;
+    float radius = (5.0f + 24.0f * t) / DustScale;
+    float strength = p.strength * 0.085f * (1.0f - t) * (1.0f - t) * std::min(1.0f, t * 20.0f);
+    float x = p.x / DustScale - 0.5f, y = p.y / DustScale - 0.5f;
+    for (int j = std::max(0, int(y - radius)); j <= std::min(DustH - 1, int(y + radius)); ++j)
+      for (int i = std::max(0, int(x - radius)); i <= std::min(DustW - 1, int(x + radius)); ++i) {
+        float w = std::max(0.0f, 1.0f - ((i-x)*(i-x) + (j-y)*(j-y)) / (radius*radius));
+        dust[j * DustW + i] += strength * w * w;
+      }
+  }
+  std::erase_if(puffs, [](const Puff& p) { return p.age >= 108; });
+}
+
+void SandSim::step(bool dry) {
+  stepRange(0, W - 1, 1, H - 1, dry);
+  if (dry) advanceDust();
+}
+
+void SandSim::stepRange(int x0, int x1, int y0, int y1, bool dry) {
   x0 = std::max(x0, 0); x1 = std::min(x1, W - 1);
   y0 = std::max(y0, 1); y1 = std::min(y1, H - 1);
   auto moveFrom = [&](int sx, int sy, int nx, int ny) -> bool {
@@ -177,6 +170,13 @@ void SandSim::stepRange(int x0, int x1, int y0, int y1) {
     std::swap(texOY[(size_t)ny * W + nx], texOY[(size_t)sy * W + sx]);
     std::swap(rposX[(size_t)ny * W + nx], rposX[(size_t)sy * W + sx]);
     std::swap(rposY[(size_t)ny * W + nx], rposY[(size_t)sy * W + sx]);
+    if (dry && st == 1) {
+      // Only vertical travel through air builds impact energy.
+      auto& run = freeFall[(size_t)sy * W + sx];
+      freeFall[(size_t)ny * W + nx] = (dt == 3 || (sy != ny && sx != nx))
+          ? 0 : static_cast<uint8_t>(std::min(255, run + sy - ny));
+      run = 0;
+    }
     if (st == 1) { // velocity-integrated texture offset (fixed point /16 cells)
       texOX[(size_t)ny * W + nx] += (nx - sx) * 16;
       texOY[(size_t)ny * W + nx] += (ny - sy) * 16;
@@ -195,14 +195,24 @@ void SandSim::stepRange(int x0, int x1, int y0, int y1) {
         // fall straight down, keeping horizontal velocity (pour-stream spread)
         if (moveFrom(x, y, x, y - 1)) {
           int vx = velx[(size_t)(y - 1) * W + x];
-          if (vx != 0 && (nextRand() % 100) < 65) moveFrom(x, y - 1, x + vx, y - 1);
+          if (vx != 0) {
+            // Larger grains retain more of the momentum acquired on a slope.
+            uint32_t carry = dry ? uint32_t(37 + 55 * grainSize(c >> 8)) : 65u;
+            if (nextRand() % 100 < carry && moveFrom(x, y - 1, x + vx, y - 1)) {
+              // An airborne grain loses lateral velocity after a short hop.
+              if (dry && freeFall[(size_t)(y - 1) * W + x + vx] >= 5 + int(14 * grainSize(c >> 8)))
+                velx[(size_t)(y - 1) * W + x + vx] = 0;
+            }
+          }
           continue;
         }
-        // Diagonal slide with friction: free if the side cell is empty
-        // (unsupported corner / steep face), otherwise only slippery grains
-        // (per-grain friction from seed) slide, and slowly. This holds the
-        // pile near a realistic ~34deg repose instead of relaxing to 45deg.
-        bool slippery = !frictionOn || ((c >> 8) % 100) < 22;
+        if (dry) {
+          auto& run = freeFall[(size_t)y * W + x];
+          if (run >= 12) impact(x, y, c >> 8, run);
+          run = 0;
+        }
+        // Unsupported corners slide freely. Inside a pile a coarse grain
+        // has a higher chance of sliding over its smaller neighbors.
         bool moved = false;
         for (int dd : {dir, -dir}) {
           int nx = x + dd;
@@ -210,7 +220,11 @@ void SandSim::stepRange(int x0, int x1, int y0, int y1) {
           uint8_t belowT = typeOf(at(nx, y - 1));
           if (belowT != 0 && belowT != 3) continue;
           bool sideEmpty = typeOf(at(nx, y)) == 0;
-          if (!sideEmpty && !(slippery && (nextRand() % 100) < 50)) continue;
+          if (!sideEmpty) {
+            bool slippery = dry ? grainHash((c >> 8) + 831u) < 0.05f + 0.34f * grainSize(c >> 8)
+                                : !frictionOn || ((c >> 8) % 100) < 22;
+            if (!slippery || nextRand() % 100 >= 50) continue;
+          }
           if (moveFrom(x, y, nx, y - 1)) {
             velx[(size_t)(y - 1) * W + nx] = (int8_t)dd; // momentum down the slope
             moved = true;
@@ -248,14 +262,9 @@ void SandSim::stepRange(int x0, int x1, int y0, int y1) {
 bool generateSandAtlas(std::vector<uint8_t>& outPacked, int& outW, int& outH, int& outMips,
                        std::vector<uint32_t>& offsets, std::vector<uint32_t>& pitches) {
   const int AW = 1024, AH = 1024, G = 64; // 64x64 Worley cells per tile
-  auto hashf = [](uint32_t n) {
-    n = (n ^ (n >> 16)) * 0x45d9f3bu;
-    n = (n ^ (n >> 16)) * 0x45d9f3bu;
-    return (float)((n ^ (n >> 16)) & 0xFFFFFFu) / 16777216.0f;
-  };
-  auto hashc = [&](int cx, int cy, uint32_t salt) {
-    uint32_t h = (uint32_t)(cx * 374761393 + cy * 668265263) + salt * 974634u;
-    return hashf(h);
+  auto hashc = [](int cx, int cy, uint32_t salt) {
+    // Hash arithmetic wraps modulo 2^32, including both multiplications.
+    return grainHash(uint32_t(cx) * 374761393u + uint32_t(cy) * 668265263u + salt * 974634u);
   };
   struct Vec2 { float x, y; };
   std::vector<uint8_t> level((size_t)AW * AH * 4);

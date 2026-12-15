@@ -23,6 +23,7 @@ add_executable(shaderlab WIN32
   src/dx12.cpp
   src/vulkan_backend.cpp
   src/sand.cpp
+  src/sand_frame.cpp
 )
 target_include_directories(shaderlab PRIVATE src ${VULKAN_INCLUDE_DIR})
 target_link_libraries(shaderlab PRIVATE d3d12 dxgi shcore gdiplus ${VULKAN_LIB})

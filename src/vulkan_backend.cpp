@@ -382,18 +382,16 @@ void VulkanRenderer::draw(const Uniforms& u) {
   // (which derives coords from iSandGrid) under DPI virtualization.
   Uniforms uu = u;
   uu.iResolutionX = (float)w_; uu.iResolutionY = (float)h_;
+  // The mapped uniforms, grid and instances are single-buffered. Finish
+  // reading the previous frame before modifying any of them.
+  if (vkWaitForFences(dev_, 1, &fence_, VK_TRUE, UINT64_MAX) != VK_SUCCESS) return;
   memcpy(uboData_, &uu, sizeof(Uniforms));
-  vkWaitForFences(dev_, 1, &fence_, VK_TRUE, UINT64_MAX);
-  vkResetFences(dev_, 1, &fence_);
   uint32_t imgIdx = 0;
   VkResult r = vkAcquireNextImageKHR(dev_, swap_, UINT64_MAX, imgAvail_, VK_NULL_HANDLE, &imgIdx);
-  if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) lastImgIdx_ = (int)imgIdx;
-  if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
-    // recreate at current window size handled by caller via resize; simply skip frame
-    vkResetFences(dev_, 1, &fence_);
-    return;
-  }
-  if (r != VK_SUCCESS) { vkResetFences(dev_, 1, &fence_); return; }
+  // SUBOPTIMAL still acquires an image and signals the semaphore. Submit
+  // the frame normally. Other failures must leave the fence signaled.
+  if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) return;
+  lastImgIdx_ = (int)imgIdx;
 
   vkResetCommandBuffer(cmd_, 0);
   VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -434,7 +432,13 @@ void VulkanRenderer::draw(const Uniforms& u) {
   si.waitSemaphoreCount = 1; si.pWaitSemaphores = &imgAvail_; si.pWaitDstStageMask = &waitStage;
   si.commandBufferCount = 1; si.pCommandBuffers = &cmd_;
   si.signalSemaphoreCount = 1; si.pSignalSemaphores = &renderDone_;
-  vkQueueSubmit(queue_, 1, &si, fence_);
+  vkResetFences(dev_, 1, &fence_);
+  if (vkQueueSubmit(queue_, 1, &si, fence_) != VK_SUCCESS) {
+    lastImgIdx_ = -1;
+    vtlog("draw submission failed");
+    PostQuitMessage(1);
+    return;
+  }
 
   VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
   pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &renderDone_;
@@ -614,6 +618,7 @@ bool VulkanRenderer::setAtlasTexture(const uint8_t* data, int w, int h, int mips
 
 void VulkanRenderer::setSplatInstances(const uint32_t* data, int count) {
   if (!instData_ || !data || count <= 0) { instCount_ = 0; return; }
+  if (vkWaitForFences(dev_, 1, &fence_, VK_TRUE, UINT64_MAX) != VK_SUCCESS) return;
   int n = std::min(count, 1000000);
   memcpy(instData_, data, (size_t)n * 16);
   instCount_ = n;
@@ -621,6 +626,7 @@ void VulkanRenderer::setSplatInstances(const uint32_t* data, int count) {
 
 void VulkanRenderer::setSandData(const uint32_t* data, int w, int h) {
   if (!sandData_ || !data) return;
+  if (vkWaitForFences(dev_, 1, &fence_, VK_TRUE, UINT64_MAX) != VK_SUCCESS) return;
   size_t n = (size_t)std::min(w * h, kSandMaxCells);
   memcpy(sandData_, data, n * sizeof(uint32_t));
 }
