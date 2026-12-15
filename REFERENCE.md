@@ -1,0 +1,350 @@
+# Sand references used for the desert look
+
+Findings applied in `shaders/examples/03_sand.hlsl` (desert mode):
+
+1. **Desert grains are frosted/matte** — wind-polished quartz, uniform in size,
+   softer specular than beach sand.
+   Source: https://www.microscopeworld.com/blog/sand-under-a-microscope-what-it-really-looks-like/
+   Applied: frosted groove shading, rarer/dimmer glints, low per-grain contrast,
+   sparse dark/pale/feldspar-tint grains by Voronoi id.
+
+2. **Dune anatomy** — long gentle windward (stoss) slope with wind ripples,
+   sharp crest, steep lee slip face where grains avalanche down.
+   Sources: https://en.wikipedia.org/wiki/Dune
+            https://www.planetary.org/articles/0219-sand-waves-in-the-desert
+   Applied: asymmetric dune profile in `src/sand.cpp` (stoss + ripples left,
+   steep slip face right), ripple banding + ripple normal perturbation in shader.
+
+3. **Egyptian ergs**: windward side carries a darker coarse lag layer, lee side
+   is fresher/lighter loose sand; giant ripples occur in Ghard Abu Moharik.
+   Source: https://www.mdpi.com/2076-3263/10/3/101
+   Applied: windward darkening + coarser dark grains, slip-face brightening
+   with grain-flow tongues elongated downslope.
+
+4. **Sand colors** are warm yellow-brown ranges (golden sand to brown),
+   e.g. #C2B280, #E1BC6D, #9B8B64 (search results: figma.com/colors/sand,
+   schemecolor.com/yellow-sand). Applied as golden surface / rich-brown
+   interior palette in linear space.
+
+5. **Crest streaming**: sand saltates over the crest and streams downwind.
+   Applied as a lee-side blowing-sand streak band above the crest.
+
+6. **Sampled palette from a reference photo** (Wikimedia Commons,
+   "Sand dune in the desert, Sahara Desert, Egypt.jpg", 1280px thumb downloaded
+   to `captures/ref_egypt.jpg`): lit face sRGB #B39169 (linear 0.459,0.289,0.142),
+   shadow face #A78559 (linear 0.394,0.239,0.099), crest highlight #CCB28D
+   (linear 0.612,0.453,0.272). Desert splat/base palette now uses these linear
+   values scaled x1.15 for shader lighting (deep 0.45,0.27,0.11 / surf 0.53,0.33,0.16).
+   The photo is sepia-toned with no sky, so sky colors were kept from before.
+   Iter35 measured output (SS 3580x1958, `captures/iter35_desert.png`): lit
+   stoss face (1400,1300)-(1800,1500) = #B58F68 (181,143,104) vs ref lit
+   #B39169 (179,145,105) - within 2 counts/channel; second-pile slip face
+   = #A78768 (167,135,104) vs ref shadow #A78559 (167,133,89) - R/G exact,
+   B +15. Achieved by heightfield slope face-shading in the splat pass
+   (wide 40-cell slope window) plus a small blue lift in the desert palette.
+   Iter36: column face-shading replaced by surface-band shading (70-cell
+   band from the distance field + crest ridge shadow), removing the vertical
+   curtain below the crest. Surface-band measured: lit #BB936E (187,147,110),
+   main slip #A27E5E (162,126,94), second slip #AA8564 (170,133,100) - within
+   ~8 counts of the reference lit/shadow pair. Also fixed a Vulkan parity bug:
+   dxc SPIR-V emits the atlas texture and sampler as separate descriptors, so
+   the sampler was colliding with the UBO at binding 0 and the atlas sampled
+   near-black (VK sand was a uniform 0.575x darker). Sampler moved to
+   register(s4)/binding 4 (sampled-image at 3); DX/VK interiors now match
+   exactly (desert 181,143,103 both; underwater 91,118,115/116).
+   Iter37: atlas divisor 64->96 with stronger groove/normal contrast and
+   wider per-grain splat radius variance (0.65+0.95*hash); pour growth gained
+   multi-scale wind wander (16S/7S/2.5S sine octaves) plus gust lobes for a
+   less clean crest silhouette. Final measured: interior (181,143,103)
+   both APIs, surface band lit (184,144,108), slip (161,125,93)/(167,130,97)
+   vs ref lit (179,145,105) / shadow (167,133,89).
+   Iter38: splat atlas sampling switched from bilinearly interpolated adv
+   coords to the per-grain adv coords (i.adv), unifying grain scale between
+   floor and travelled dune grains; atlas albedo contrast softened so relief
+   comes mainly from normals. Final measured: interior (181,142,103) DX /
+   (181,143,104) VK, surface band lit (182,142,106), slip (160,124,92)/
+   (166,130,97); underwater interior (99,127,123) on both APIs.
+   Iter39: new `05_heightfield3d.hlsl` replaces the side-view cross-section
+   with a perspective raymarched 3D heightfield built from the sim column
+   tops (wide-smoothed, meandering crest, depth taper), per-pixel atlas
+   normals, slope sun shading and a crest shadow march. Splats auto-disable
+   for this shader (host `heightfieldMode`). Measured: lit face
+   (182,150,120) DX / (182,151,120) VK vs ref (179,145,105); crest shadow
+   (156,137,119)/(156,138,120) vs ref (167,133,89). Side-by-side:
+   `captures/compare_ref3d.png`. Known flaws: small scallop teeth remain on
+   the crest silhouette, framing is a distant cone rather than the
+   reference's close crest diagonal, atlas grains read as fine scales in
+   the foreground macro.
+   Iter41 (05_heightfield3d close framing): sun/ambient raised for the close
+   oblique camera (amb x1.25, sun x1.30, sky-ambient blue reduced), a
+   wind-blown plume added along the crest (surface band + silhouette glow
+   from the closest ray approach, streaks animated by iTime), and close-range
+   atlas blotches suppressed with a distance-based mip bias
+   (SampleBias, bias 2.0 at the foreground fading to 0 by ~1000 cells) plus
+   reduced micro-normal perturbation. Measured: west face (176,142,103) DX /
+   (176,142,104) VK, east shadow face (159,130,97) both APIs - within ~8
+   counts of the reference pair (179,145,105)/(167,133,89). Remaining flaws:
+   soft camouflage-like atlas mottling persists in the shadow-face macro,
+   the plume is a faint veil rather than blowing streams, and sky still
+   occupies the top corners.
+   Iter42: crest plume strengthened (wider band, stronger lee lean/streaks,
+   higher alpha on surface and silhouette), atlas albedo contrast and
+   micro-normal faded by ray distance in the foreground (on top of the mip
+   bias), camera pitched down (target y 175->110, FOV 0.50->0.42) so the
+   peaks fill the frame with sky only in the top corners. Measured: west
+   (175,141,103), east shadow (158,130,99), identical on DX12/Vulkan -
+   within ~9 counts of the reference pair. Remaining flaws: shadow-face
+   macro is now a soft blur with faint mottling rather than visible grains,
+   the plume reads as pale haze patches rather than sand streams, and the
+   main peak tip touches the top frame edge.
+   Iter43: foreground grain relief restored via micro-normal perturbation
+   (0.10->0.22, distance fade floor 0.15->0.55) while albedo stays
+   mip-biased/blotch-suppressed; plume streaks reworked into directional
+   lee streams (wind-axis stretched noise advected along +x/+z, lee-side
+   only via a signed crest-distance fade, alpha softened after a first pass
+   read as white paint stripes). Measured: west (175,141,103), east shadow
+   (157,129,97), identical on DX12/Vulkan. Remaining flaws: shadow macro
+   relief is still soft/faint rather than distinct grains, plume streaks
+   remain pale patches rather than fine sand streams, main peak tip is
+   cropped by the top frame edge.
+   Iter44: camera pulled back (ro z -520->-660, target y 110->140) so the
+   main peak sits inside the frame; atlas grain scale finer (divisor
+   96->64) with stronger foreground micro-normal (0.22->0.30, fade floor
+   0.55->0.65); plume streaks thinner and more numerous (wind-axis noise
+   frequencies doubled, smoothstep core narrowed, per-streak alpha lowered
+   to 0.38 surface / 0.5 silhouette). Measured: west (176,143,108), east
+   shadow (167,138,106), identical on DX12/Vulkan - within ~3 counts of
+   ref lit (179,145,105); shadow R exact, B +17. Remaining flaws:
+   shadow-face macro relief is fine but soft (no distinct rounded grains),
+   plume dashes are still somewhat patchy white, sky remains in the top
+   corners.
+   Iter45: camera pulled back and pitched down (final
+   ro(500,420,-780) target(-40,80,350), FOV 0.42->0.38, march range
+   2800->4200) so the main peak sits inside the
+   frame with sky only in the top corners; atlas grain finer (divisor
+   64->48) with stronger micro-normal (components x1.9, factor 0.30, fade
+   floor 0.75) while mip bias is retained at a lower cap (1.2); plume
+   streaks doubled in frequency, narrowed cores, per-streak alpha lowered
+   (0.30 surface / 0.42 silhouette). Measured: west (171,141,109), shadow
+   sample (183,151,117) DX / (181,150,116) VK at the new framing (the
+   sample point now falls on the brighter upper shadow face; parities
+   identical). Remaining flaws: shadow macro relief is fine sandpaper-like
+   texture, not distinct rounded grains; plume dashes are still pale
+   patches; sky remains in the top corners.
+   Iter46: foreground micro-normal raised further (atlas components x2.6,
+   factor 0.30->0.42, fade floor 0.85, divisor 48->40) with mip-bias cap
+   lowered (2.0->1.2) so close grains stay sharp without albedo blotches;
+   plume streaks doubled again in frequency with narrower cores and lower
+   per-streak alpha (0.24 surface / 0.34 silhouette); camera pulled back
+   (ro z -660->-780->-860 combined, final ro(500,420,-860)
+   target(-40,70,350), FOV 0.38->0.36, march range 4200). Measured: west
+   (175,141,103) both APIs vs ref lit (179,145,105); the shadow sample
+   point now falls on the brighter upper face (188,155,121)/
+   (185,153,120). Remaining flaws: macro relief is fine woven texture
+   rather than distinct rounded grains, plume dashes are faint, sky
+   remains in the top corners, and the main peak tip just touches the
+   top frame edge.
+   Iter47: micro-normal perturbation is now geometry-anchored (surface
+   tangent frame T=normalize(cross(z,n)), B=cross(n,T)) with atlas normal
+   components x2.6 at factor 0.30 and no distance fade in the foreground
+   (albedo keeps mip-bias suppression, cap 1.2); atlas divisor 48->32 for
+   finer grains. Plume streaks thinner/more numerous (wind-axis frequencies
+   0.16/0.85->0.45/2.6 and 0.38/1.6->0.95/4.5, narrow cores, lee band
+   tightened to 22 cells, per-streak alpha 0.30 surface / 0.38 silhouette
+   after an intermediate pass read as white paint). Camera pulled back
+   (ro(500,420,-950) target(-40,90,350)) so the main peak sits inside the
+   frame. Measured: west (176,147,116) both APIs vs ref lit (179,145,105);
+   shadow sample (188,156,123)/(185,154,122) lands on the brighter upper
+   face at this framing. Remaining flaws: macro relief is fine woven
+   texture rather than distinct rounded grains, plume is faint thin
+   dashes, sky band remains above the far horizon.
+   Iter49: foreground domes enlarged and strengthened (atlas divisor
+   32->64->96 across iters 47-49; tangent-frame components x2.6, factor
+   0.30->0.34, distance boost 2.1x at the foreground; groove-AO dome
+   definition up close via domeNear, albedo tone still mip-bias faded).
+   Plume streaks thinner/more numerous (wind-axis frequencies up to
+   1.2/7.0 and 2.6/12, narrow cores, lee band 12 cells) at lower
+   per-streak alpha (0.18 surface / 0.22 silhouette). Camera pulled back
+   (ro(540,430,-1250) target(-40,31,350), FOV 0.32) so the main peak sits
+   inside the frame. Measured: west (180,154,126) DX / (179,153,126) VK
+   vs ref lit (179,145,105); the shadow sample point now falls on the
+   bright foreground slope (212,177,142) both APIs. Remaining flaws:
+   macro relief is woven bump texture rather than distinct rounded
+   grains, plume dashes are faint, sky band remains above the horizon.
+   Iter50: close-range domes enlarged further (atlas divisor 96->128,
+   tangent-frame components x2.6 at factor 0.38 with foreground boost
+   2.4x, groove-AO dome definition (0.62+0.74*g) up close) with albedo
+   mip-bias suppression retained; plume streaks thinner/more numerous
+   again (wind-axis frequencies up to 1.9/11 and 4.2/20, narrow cores,
+   lee band 10 cells, per-streak alpha 0.15 surface / 0.20 silhouette);
+   camera reframed slightly telephoto (FOV 0.34->0.32->0.31 across
+   iters 48-50, final ro(540,430,-1250) target(-40,31,350)) so the crest
+   diagonal fills the frame with the main peak inside. Measured: west
+   (185,157,128) DX / (182,155,127) VK vs ref lit (179,145,105); shadow
+   sample falls on the bright foreground slope (214,178,142)/
+   (212,177,142). Remaining flaws: macro relief is woven bump texture
+   rather than distinct rounded grains, plume dashes are faint, sky
+   band remains above the far horizon.
+   Iter51: foreground texture rebuilt around geometry-anchored analytic
+   Voronoi domes in world xz (cell ~2.2 cells, tangent-frame tilt, groove
+   shadow between domes, slight per-grain tone), replacing the atlas-normal
+   perturbation (atlas now only supplies mip-bias-suppressed albedo tone).
+   A first pass at 3.0-cell domes read as pebble pavement and was tuned
+   down (2.2 cells, tilt 0.60, groove 0.15). Plume reshaped into a
+   continuous thin lee stream just below the crest (tightened band,
+   continuous wind-axis streak field, moderate alpha). Camera reframed
+   (ro(520,480,-1250) target(-40,-40,350), FOV 0.38) along the crest
+   diagonal with the main peak inside frame; a distant western massif
+   ridge was added to the heightfield to fill the top-left sky.
+   Measured: west (169,146,122) both APIs vs ref lit (179,145,105);
+   foreground sample (213,177,142)/(214,178,142). Remaining flaws:
+   macro domes are uniform Voronoi bumps rather than natural grains,
+   plume is a faint continuous veil, sky band remains above the horizon.
+   Iter52: Voronoi dome regularity broken with domain warp (value-noise
+   offset of the cell coordinates), per-grain hash height/tilt variation
+   (domeH 0.55+0.9*idh), a second finer dome scale (0.9 cells at low
+   weight), and irregular groove widths (edge threshold modulated by
+   noise). Plume streaks strengthened and made thinner/more numerous
+   (wind-axis frequencies up to 0.9/3.5 and 3.0/10, continuous field,
+   surface alpha cap 0.24 / silhouette 0.28). Measured: west
+   (169,146,122) (DX) / (169,147,122) (VK) vs ref lit (179,145,105);
+   foreground sample (214,178,142) both APIs. Remaining flaws: macro
+   domes are still a recognizable Voronoi pattern (now irregular in
+   size/height), plume dashes remain faint, sky band remains above the
+   far horizon.
+   Iter53: Voronoi dome regularity broken further - domain warp
+   (lower-frequency, larger amplitude) plus per-grain hash height/tilt
+   variation (0.45+1.3*idh) and irregular groove widths; a first attempt
+   at smoothly varying dome scale via position-dependent division folded
+   the domain into streak artifacts and was reverted to a fixed 2.2-cell
+   pitch with warp. Plume strengthened into continuous thin lee streams
+   just below the crest (continuous wind-axis streak field, moderate
+   alpha 0.30 surface / 0.36 silhouette). Camera reframed telephoto
+   (FOV 0.38->0.36->0.31 across iters 48-53, final ro(540,430,-1250)
+   target(-40,31,350) march range 4200) with the main peak inside frame.
+   Measured: west (166,143,120) both APIs vs ref lit (179,145,105);
+   foreground sample (206,172,139)/(205,172,139). Remaining flaws:
+   macro domes vary in size/height but remain a recognizable clustered
+   pebble pattern, plume is a faint continuous veil, sky band remains
+   above the far horizon.
+   Iter54: foreground domes gained per-grain tone variation and rare dark
+   mineral grains (hash-based darkening for didh>0.9) with irregular
+   groove widths; plume strengthened with a bright crest core and wider
+   silhouette glow (continuous thin lee streams just below the crest);
+   camera reframed (ro(520,480,-1380) target(-40,-90,350), FOV 0.34) and
+   a distant western massif ridge added to the heightfield so the crest
+   diagonal and far ridge fill the frame with the main peak inside.
+   Measured: west (178,153,129) DX / (178,154,129) VK vs ref lit
+   (179,145,105); front-slope sample (205,171,137)/(206,171,137).
+   Remaining flaws: macro domes are still a recognizable clustered
+   pattern (now irregular in size/height/tone), plume is a bright crest
+   line plus faint streaks rather than flowing sand streams, and a sky
+   band remains above the far horizon.
+   Iter55: Voronoi dome regularity broken with multi-scale elliptical
+   grain clusters - two dominant scales (2.2 and 3.6 cells) blended by a
+   smooth regional mask, per-grain elliptical squash/rotation from the
+   grain hash, per-grain height variation (0.45+1.3*idh), irregular
+   groove widths, plus the existing fine scale; an intermediate attempt
+   at smoothly varying dome scale via position-dependent division folded
+   the domain into streak artifacts and was reverted. Plume reshaped into
+   continuous thin lee streams just below the crest (asymmetric lee band,
+   continuous wind-axis streak field, moderate alpha). Camera reframed
+   (final ro(520,480,-1380) target(-40,-30,350), FOV 0.32) so the crest
+   diagonal fills the frame with the
+   main peak inside. Measured: west (171,148,125) both APIs vs ref lit
+   (179,145,105); foreground sample (208,176,144)/(207,176,144).
+   Remaining flaws: macro domes vary in size/height but remain a
+   recognizable clustered pattern, plume is a faint bright crest line
+   with thin streaks, sky band remains above the far horizon.
+   Iter56: heightfield geometry itself displaced by per-grain domes
+   (~4.5-cell Voronoi pitch, per-grain heights 0.5+1.1*hash, amplitude
+   ~0.55 cells) so close-range grains have true silhouettes/grooves in
+   the raymarch and normals (eps 1.8), with the shading-only dome tilt
+   reduced to 0.45 to avoid double-counting; march density increased
+   (340 steps, step 3+t*0.007). Plume strengthened into continuous thin
+   lee streams just below the crest (asymmetric lee band, continuous
+   wind-axis streaks, surface alpha cap 0.44 / silhouette 0.52). Camera
+   reframed lower/closer along the crest (ro(520,480,-1380)
+   target(-40,-70,350), FOV 0.32) with the main peak inside frame.
+   Measured: west (175,151,127) both APIs vs ref lit (179,145,105);
+   front-slope sample (205,172,139)/(204,171,139). Remaining flaws:
+   geometry domes read as uniform pebble bumps in the macro (distinct
+   silhouettes, but still a regular pattern), plume is a bright crest
+   line with faint streaks, sky band remains above the far horizon.
+   Iter57: uniform geometry-dome pitch replaced with multi-scale jittered
+   elliptical domes in the heightfield itself - two dominant scales (4.5
+   and 8.0 cells) blended by a smooth regional mask, per-grain elliptical
+   squash/rotation and height variation from the grain hash, irregular
+   groove widths; shading domes retained at lower weight. Plume reshaped
+   into continuous thin lee streams just below the crest (asymmetric lee
+   band, continuous wind-axis streak field, moderate alpha). Camera
+   reframed lower/closer along the crest (final ro(520,465,-1550)
+   target(-40,-140,350), FOV 0.37, after pitch corrections to keep the
+   peak inside frame).
+   Measured: west (194,166,138) both APIs at the new framing (sample
+   point on the brighter upper west face) vs ref lit (179,145,105);
+   front-slope sample (206,171,137) both APIs. Remaining flaws: macro
+   domes vary in size/height but remain a recognizable clustered
+   pattern, plume is a bright crest line with faint streaks, sky band
+   remains above the far horizon.
+   Iter58: geometry domes enlarged (pitches 4.5/8.0 -> 6.0/11.0 cells,
+   displacement amplitude 0.55 -> 0.85 cells) with stronger groove
+   shadowing (0.28 -> 0.36); plume streaks thinner/more numerous again
+   (wind-axis frequencies up to 3.2/16 and 11/42, narrower cores,
+   per-streak alpha 0.40 surface / 0.52 silhouette with streak contrast
+   raised). Camera lowered/closer along the crest (ro(520,445,-1420)
+   target(-40,-130,350), FOV 0.39) so the crest diagonal fills the frame
+   with the main peak inside. Measured: west (184,157,131) DX /
+   (184,158,131) VK vs ref lit (179,145,105); front-slope sample
+   (202,167,133)/(200,166,132). Remaining flaws: macro domes are larger
+   distinct bumps but still a clustered pebble pattern, plume streaks
+   remain faint dashes below a bright crest line, sky band remains
+   above the far horizon.
+   Iter59: geometry domes enlarged further (pitches 6.0/11.0 cells,
+   displacement amplitude 0.85 cells) with per-grain dome sharpness
+   variation (profile exponent 0.7+0.9*frac(hash)) alongside the
+   multi-scale elliptical squash/rotation and irregular groove widths;
+   plume streaks thinner/more numerous again (wind-axis frequencies up
+   to 4.2/22 and 16/64, narrow cores, lee band 10 cells, per-streak
+   alpha 0.34 surface / 0.45 silhouette with taller above-crest falloff
+   and wider silhouette glow). Camera reframed lower/closer along the
+   crest (final ro(520,465,-1550) target(-40,-190,350), FOV 0.42) so
+   the crest diagonal fills the frame with the main peak inside.
+   Measured: west (196,166,137) DX / (195,166,136) VK vs ref lit
+   (179,145,105) - brighter at this framing; front-slope sample
+   (202,167,133)/(203,168,133). Remaining flaws: macro domes are larger
+   distinct bumps but still a clustered pebble pattern, plume is a
+   bright crest line with faint thin streaks below it, sky band
+   remains above the far horizon.
+   Iter48: foreground shadow-face texture rebuilt around per-grain domes -
+   tangent-frame normal relief boosted at close range (domeBoost 1.7x at
+   the foreground fading by ~950 cells, components x2.6, factor 0.30) with
+   groove-AO dome definition up close (domeNear) while albedo tone stays
+   mip-bias suppressed; atlas divisor 32->64 so domes are larger. Plume
+   streaks thinner/more numerous again (wind-axis 0.45/2.6 and 0.95/4.5 ->
+   0.75/4.2 and 1.6/7.0, narrower cores, lee band 22->16 cells, per-streak
+   alpha 0.20 surface / 0.28 silhouette). Camera pulled back
+   (ro(520,425,-1080) target(-40,65,350), FOV 0.34) so the main peak sits
+   inside the frame. Measured: west (176,148,119) both APIs vs ref lit
+   (179,145,105); the shadow sample point now falls on the brighter
+   foreground slope (198,165,132)/(196,163,131). Remaining flaws: macro
+   relief is fine woven dome texture rather than distinct rounded grains,
+   plume dashes are faint, sky band remains above the far horizon.
+   Iter40: crest profile smoothing widened (second pass at +/-7 cells),
+   shadow march switched to a soft occlusion test against an extra-wide
+   smoothed profile (no speckled light leaks), and the camera moved to a
+   close oblique crest framing (SE of the crest, looking NW along it).
+   Crest teeth are gone; both peaks and the saddle now read diagonally.
+   Measured at the new framing: west face (139,112,84) and east shadow face
+   (123,101,78), identical on DX12/Vulkan - darker than the reference pair
+   (179,145,105)/(167,133,89) because both visible faces are largely in
+   crest shadow from this side. Remaining flaws: atlas texture shows as
+   soft camouflage blotches in the close shadow-face macro, sky still
+   occupies the top corners, and there is no blowing-sand crest plume.
+
+## Known compromises
+
+- Voronoi grain detail is in grid space: flowing sand will show some swimming.
+  Production version should advect grain coordinates with the sim velocity.
+- CA repose in grid units is steeper (~45 deg) than real sand (~34 deg).
+- Heavy-mineral laminae are faked from depth contours, not transported.

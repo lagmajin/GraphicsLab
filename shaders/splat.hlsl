@@ -1,0 +1,268 @@
+// Instanced soft grain splats: one quad per sand grain, generated in the
+// vertex shader from the SandGrid buffer (no per-cell instance buffer upload).
+// Each grain is an irregular ellipse (seed-driven centre jitter / orientation /
+// radii) with a dome normal and soft alpha falloff, drawn over the base pass.
+// Grain texture (Voronoi) is sampled in material (advected) space so it
+// travels with the grain.
+cbuffer Params : register(b0) {
+  float4 iTime;
+  float4 iResolution;
+  float4 iMouse;
+  float4 iTweakA;
+  float4 iTweakB;
+  float4 iSandGrid;
+};
+StructuredBuffer<uint> SandGrid : register(t1);
+StructuredBuffer<uint4> InstBuf : register(t2); // sorted per-grain instances (rpos, seed/vel/occ, adv, texOff)
+Texture2D SandAtlas : register(t3);
+SamplerState SandSamp : register(s4);
+
+float hashf(uint n) {
+  n = (n ^ (n >> 16)) * 0x45d9f3bu;
+  n = (n ^ (n >> 16)) * 0x45d9f3bu;
+  return (float)((n ^ (n >> 16)) & 0xFFFFFFu) / 16777216.0;
+}
+float hash2i(int2 p) { return hashf((uint)(p.x * 374761393 + p.y * 668265263)); }
+float vnoise(float2 p) {
+  int2 i = (int2)floor(p); float2 f = frac(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = hash2i(i), b = hash2i(i + int2(1, 0));
+  float c = hash2i(i + int2(0, 1)), d = hash2i(i + int2(1, 1));
+  return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+void voro(float2 p, out float f1, out float f2, out float2 mr, out float idh) {
+  int2 ip = (int2)floor(p);
+  f1 = 8.0; f2 = 8.0; mr = float2(0, 0); idh = 0.0;
+  for (int j = -1; j <= 1; ++j)
+    for (int i = -1; i <= 1; ++i) {
+      int2 c = ip + int2(i, j);
+      float2 pt = float2(c) + float2(hash2i(c), hash2i(c + int2(57, 131)));
+      float2 r = pt - p;
+      float d = dot(r, r);
+      if (d < f1) { f2 = f1; f1 = d; mr = r; idh = hash2i(c + int2(19, 7)); }
+      else if (d < f2) { f2 = d; }
+    }
+}
+
+// Animated caustic web (underwater mode only).
+float caustic(float2 p, float t) {
+  int2 ip = (int2)floor(p);
+  float f1 = 8.0, f2 = 8.0;
+  for (int j = -1; j <= 1; ++j)
+    for (int i = -1; i <= 1; ++i) {
+      int2 c = ip + int2(i, j);
+      float h1 = hash2i(c), h2 = hash2i(c + int2(57, 131));
+      float2 pt = float2(c) + 0.5 + 0.35 * float2(sin(t * 0.7 + h1 * 6.2831), cos(t * 0.6 + h2 * 6.2831));
+      float2 r = pt - p;
+      float d = dot(r, r);
+      if (d < f1) { f2 = f1; f1 = d; }
+      else if (d < f2) { f2 = d; }
+    }
+  float edge = sqrt(max(f2, 0.0)) - sqrt(max(f1, 0.0));
+  return pow(clamp(1.0 - edge * 1.6, 0.0, 1.0), 3.0);
+}
+
+struct VOut {
+  float4 pos : SV_POSITION;
+  float2 erel : TEXCOORD0;   // ellipse-frame coords (length 1 at grain edge)
+  uint seed : TEXCOORD1;
+  uint cellIdx : TEXCOORD2;
+  float2 adv : TEXCOORD3;
+  float occ : TEXCOORD4;     // neighbour occupancy 0..1 (edge fade)
+  float2 gridF : TEXCOORD5;  // current grid coords of this pixel (for bilinear dist)
+  float vel : TEXCOORD6;     // per-grain horizontal velocity (texture advection)
+  float2 texOff : TEXCOORD7; // velocity-integrated texture offset (cells)
+};
+
+VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
+  VOut o;
+  uint2 dim = (uint2)iSandGrid.xy;
+  // True per-grain instances (sorted by sub-cell position on the CPU):
+  // x = float render pos packed /16, y = seed|vel+128<<16|occ255<<24,
+  // z = material (spawn) coords, w = velocity-integrated tex offset packed.
+  uint4 iv = InstBuf[iid];
+  uint seed = iv.y & 0xFFFFu;
+  o.seed = seed;
+  o.cellIdx = 0;
+  o.adv = float2((float)(iv.z & 0xFFFFu), (float)((iv.z >> 16) & 0xFFFFu));
+  o.occ = (float)((iv.y >> 24) & 0xFFu) / 255.0;
+  o.vel = (float)((iv.y >> 16) & 0xFFu) - 128.0;
+  {
+    int tx = (int)(iv.w & 0xFFFFu); if (tx >= 32768) tx -= 65536;
+    int ty = (int)((iv.w >> 16) & 0xFFFFu); if (ty >= 32768) ty -= 65536;
+    o.texOff = float2((float)tx, (float)ty) / 16.0;
+  }
+  float2 corners[6] = {
+    float2(-1, -1), float2(1, -1), float2(-1, 1),
+    float2(1, -1), float2(1, 1), float2(-1, 1)
+  };
+  float2 corner = corners[vid];
+  o.erel = corner * 1.6;
+  int rpx = (int)(iv.x & 0xFFFFu); if (rpx >= 32768) rpx -= 65536;
+  int rpy = (int)((iv.x >> 16) & 0xFFFFu); if (rpy >= 32768) rpy -= 65536;
+  float2 center = float2((float)rpx, (float)rpy) / 16.0;
+  float ang = hashf(seed * 974634u + 13u) * 6.2831;
+  float ca = cos(ang), sa = sin(ang);
+  float2 radii = float2(2.20 + 2.20 * hashf(seed * 31u + 5u),
+                        1.60 + 1.80 * hashf(seed * 57u + 11u));
+  radii *= 0.65 + 0.95 * hashf(seed * 777u + 3u); // wide per-grain size variance (macro relief)
+  if (o.occ <= 0.5) radii *= 0.72; // edge/isolated grains: shrink past silhouette less
+  float2 local = float2(corner.x * radii.x * 1.6, corner.y * radii.y * 1.6);
+  float2 rot = float2(ca * local.x - sa * local.y, sa * local.x + ca * local.y);
+  float2 gp = center + rot;
+  o.gridF = gp;
+  float2 uv = gp / float2(dim);
+  o.pos = float4(uv.x * 2.0 - 1.0, uv.y * 2.0 - 1.0, 0.0, 1.0);
+  return o;
+}
+
+struct VIn {
+  float4 pos : SV_POSITION;
+  float2 erel : TEXCOORD0;
+  uint seed : TEXCOORD1;
+  uint cellIdx : TEXCOORD2;
+  float2 adv : TEXCOORD3;
+  float occ : TEXCOORD4;
+  float2 gridF : TEXCOORD5;
+  float vel : TEXCOORD6;
+  float2 texOff : TEXCOORD7;
+};
+
+float distAt(int2 c, uint2 dim) {
+  c = clamp(c, int2(0, 0), int2(dim) - 1);
+  return (float)SandGrid[(uint)(dim.x * dim.y + dim.x + c.y * dim.x + c.x)];
+}
+float distBilinear(float2 g, uint2 dim) {
+  int2 c0 = (int2)floor(g); float2 ff = frac(g);
+  return lerp(lerp(distAt(c0, dim), distAt(c0 + int2(1, 0), dim), ff.x),
+              lerp(distAt(c0 + int2(0, 1), dim), distAt(c0 + int2(1, 1), dim), ff.x), ff.y);
+}
+float2 advAtC(int2 c, uint2 dim) {
+  c = clamp(c, int2(0, 0), int2(dim) - 1);
+  uint v = SandGrid[(uint)(dim.x * dim.y + dim.x + dim.x * dim.y + c.y * dim.x + c.x)];
+  return float2((float)(v & 0xFFFFu), (float)((v >> 16) & 0xFFFFu));
+}
+float2 advBilinear(float2 g, uint2 dim) {
+  int2 c0 = (int2)floor(g); float2 ff = frac(g);
+  return lerp(lerp(advAtC(c0, dim), advAtC(c0 + int2(1, 0), dim), ff.x),
+              lerp(advAtC(c0 + int2(0, 1), dim), advAtC(c0 + int2(1, 1), dim), ff.x), ff.y);
+}
+int topHAt(int x, uint2 dim) {
+  x = clamp(x, 0, (int)dim.x - 1);
+  uint h = SandGrid[dim.x * dim.y + (uint)x];
+  return h == 0xFFFFFFFFu ? -1 : (int)h;
+}
+float topSmoothAt(int x, uint2 dim) {
+  return ((float)topHAt(x - 2, dim) + 2.0 * (float)topHAt(x - 1, dim) + 3.0 * (float)topHAt(x, dim)
+        + 2.0 * (float)topHAt(x + 1, dim) + (float)topHAt(x + 2, dim)) / 9.0;
+}
+
+float4 PSMain(VIn i) : SV_TARGET {
+  float d = length(i.erel);
+  float fw = max(fwidth(d), 1e-4);
+  float covAA = clamp((1.02 - d) / fw * 0.5 + 0.5, 0.0, 1.0); // analytic coverage AA at disc edge
+  float alpha = (1.0 - smoothstep(0.40, 1.25, d)) * covAA * lerp(0.80, 1.0, i.occ); // reversed-edge smoothstep was backend-dependent
+  if (alpha < 0.02) discard;
+
+  uint2 dim = (uint2)iSandGrid.xy;
+  // Blurred distance field (5-tap, radius 2 cells): removes contour banding
+  // from the integer chamfer steps in the sim-side distance field.
+  float distA = (distBilinear(i.gridF, dim) * 2.0
+               + distBilinear(i.gridF + float2(2.0, 0.0), dim)
+               + distBilinear(i.gridF - float2(2.0, 0.0), dim)
+               + distBilinear(i.gridF + float2(0.0, 2.0), dim)
+               + distBilinear(i.gridF - float2(0.0, 2.0), dim)) / 6.0;
+  float exposure = exp(-distA * 0.028);
+
+  float2 radii = float2(2.20 + 2.20 * hashf(i.seed * 31u + 5u),
+                        1.60 + 1.80 * hashf(i.seed * 57u + 11u));
+  radii *= 0.65 + 0.95 * hashf(i.seed * 777u + 3u); // must match VSMain exactly
+  float ang = hashf(i.seed * 974634u + 13u) * 6.2831;
+  float ca = cos(ang), sa = sin(ang);
+  float2 woff = float2(ca * i.erel.x * radii.x - sa * i.erel.y * radii.y,
+                       sa * i.erel.x * radii.x + ca * i.erel.y * radii.y);
+  float3 n = normalize(float3(-woff.x * 1.6, -woff.y * 1.6, 1.0));
+
+  float uwMode = iTweakA.w; // set by host from shader selection (1 = underwater)
+  float3 deepCol = uwMode > 0.5 ? float3(0.30, 0.27, 0.18) : float3(0.44, 0.27, 0.135);
+  float3 surfCol = uwMode > 0.5 ? float3(0.85, 0.76, 0.55) : float3(0.52, 0.33, 0.19);
+  float3 albedo = lerp(deepCol, surfCol, pow(exposure, 0.75));
+
+  // Material-space grain texture from THIS grain's advected (spawn) coords.
+  // (Previously bilinearly interpolated across neighbours, which compressed/
+  // blurred the texture on travelled dune grains while floor grains - whose
+  // adv equals their position - stayed sharp: inconsistent grain scale.)
+  float2 advBase = (i.adv.x < 0.5 && i.adv.y < 0.5) ? i.gridF : i.adv;
+  float2 mPix = advBase + i.erel * radii;
+  mPix.x += i.vel * (1.0 - i.occ) * 2.0; // velocity-aligned texture offset for flowing grains
+  mPix += i.texOff * 0.5; // velocity-integrated texture offset (accumulated in sim)
+  // Baked grain atlas (albedo tone + groove AO + dome normal), sampled with
+  // hardware mipmapping in material space: photographic grain detail that
+  // travels with the grain, replacing per-cell tone terms.
+  {
+    float4 atlas = SandAtlas.Sample(SandSamp, mPix / 96.0);
+    albedo *= (0.78 + 0.45 * atlas.r) * (0.66 + 0.50 * atlas.g);
+    float3 nAtlas = normalize(float3((atlas.b * 2.0 - 1.0) * 1.4, (atlas.a * 2.0 - 1.0) * 1.4, 0.60));
+    n = normalize(lerp(n, nAtlas, 0.80 * (0.35 + 0.65 * exposure)));
+  }
+
+  // Face-scale patterns now live in the splat layer (it is the primary surface):
+  // slip-face grain-flow tongues (lee of crest) and wind ripples (windward).
+  {
+    float cxp = i.gridF.x;
+    float2 flowUV = float2(dot(mPix, float2(0.7071, 0.7071)), dot(mPix, float2(0.7071, -0.7071)));
+    float slipM = smoothstep(iSandGrid.z, iSandGrid.z + 60.0, cxp) * exposure;
+    float tongue = vnoise(float2(flowUV.x * 0.30, flowUV.y * 0.025));
+    albedo *= 1.0 + (tongue - 0.5) * 0.35 * slipM;
+    float dep2 = vnoise(float2(flowUV.x * 0.045, flowUV.y * 0.006));
+    albedo *= lerp(float3(1.0, 1.0, 1.0), float3(0.86, 0.78, 0.70), smoothstep(0.52, 0.85, dep2) * slipM * 0.8);
+    float ripM = (1.0 - smoothstep(iSandGrid.z - 60.0, iSandGrid.z, cxp)) * exposure;
+    albedo *= 1.0 + sin(mPix.x * 1.13 + vnoise(mPix * 0.03) * 7.0) * 0.13 * ripM;
+    // wind streaks: elongated along-wind tonal bands on flats / windward face
+    float wstreak = vnoise(float2(mPix.x * 0.02, mPix.y * 0.35));
+    albedo *= 1.0 + (wstreak - 0.5) * 0.18 * (1.0 - slipM) * exposure;
+  }
+
+  float3 L = normalize(float3(-0.36 + iTweakB.x, 0.86 + iTweakB.y, 0.36));
+  float diff = max(dot(n, L), 0.0);
+  float wrap = pow(diff * 0.5 + 0.5, 1.6);
+  float3 amb = lerp(float3(0.34, 0.22, 0.11), float3(0.32, 0.38, 0.50), n.y * 0.5 + 0.5);
+  float3 lit = albedo * (amb * 1.15 + float3(1.18, 1.04, 0.84) * wrap * 0.72);
+  if (uwMode <= 0.5) {
+    // Surface-band slope shading (replaces column shading, which drew a
+    // vertical curtain below the crest): the heightfield slope term applies
+    // only within ~70 cells of the surface (bandW from the distance field),
+    // while the deep interior keeps a neutral factor. Windward/stoss
+    // (slope>0) catches the sun from the left; slip face (slope<0) is darker.
+    // Tuned so surface-band output matches the reference photo palette:
+    // lit #B39169 vs shadow #A78559.
+    int hx = clamp((int)i.gridF.x, 0, (int)dim.x - 1);
+    float slopeRaw = (topSmoothAt(hx + 20, dim) - topSmoothAt(hx - 20, dim)) * (1.0 / 40.0);
+    float bandW = 1.0 - smoothstep(0.0, 70.0, distA);
+    float faceBand = 0.86 + clamp(slopeRaw, -1.0, 1.0) * 0.092;
+    float faceShade = lerp(0.90, faceBand, bandW);
+    // Crest-following ridge shadow: an extra shade just lee of the main
+    // crest, confined to the surface band so it tracks the profile line
+    // instead of extending down the interior column.
+    float gx = i.gridF.x;
+    float ridgeW = bandW * smoothstep(iSandGrid.z + 5.0, iSandGrid.z + 35.0, gx)
+                 * (1.0 - smoothstep(iSandGrid.z + 70.0, iSandGrid.z + 240.0, gx));
+    faceShade *= 1.0 - 0.10 * ridgeW;
+    lit *= faceShade;
+  }
+  if (uwMode > 0.5) {
+    float cy = i.gridF.y; // instance cellIdx is 0; use sub-cell pixel grid coords
+    float depthBelow = max(dim.y * 0.92 - cy, 0.0);
+    float ca2 = caustic(mPix * 0.08, iTime.x) * 1.1 + caustic(mPix * 0.22 + 31.0, iTime.x * 1.35) * 0.7;
+    ca2 *= exp(-depthBelow * 0.002) * (0.35 + 0.65 * exposure);
+    // Caustics dance on the bed, not on grains falling through the water
+    // column (isolated splats have low occupancy) - prevents white blowout.
+    lit += float3(0.85, 0.95, 0.90) * min(ca2, 0.7) * 0.8 * (0.15 + 0.85 * i.occ);
+    float3 absorb = exp(-depthBelow * float3(0.0025, 0.0012, 0.0007));
+    lit *= absorb;
+    float fog2 = 1.0 - exp(-depthBelow * 0.002);
+    lit = lerp(lit, float3(0.03, 0.20, 0.30) * (0.4 + 0.6 * absorb.g), fog2 * 0.20);
+  }
+  return float4(pow(max(lit, 0.0), 1.0 / 2.2), alpha);
+}
+

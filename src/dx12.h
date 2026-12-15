@@ -1,0 +1,52 @@
+#pragma once
+#include "renderer.h"
+#include <wrl/client.h>
+#include <d3d12.h>
+#include <dxgi1_6.h>
+using Microsoft::WRL::ComPtr;
+
+class Dx12Renderer : public IRenderer {
+public:
+  bool init(HWND hwnd, uint32_t w, uint32_t h) override;
+  bool setShaders(const std::vector<uint8_t>& vs, const std::vector<uint8_t>& ps) override;
+  void resize(uint32_t w, uint32_t h) override;
+  void setSandData(const uint32_t* data, int w, int h) override;
+  bool setSplatShaders(const std::vector<uint8_t>& vs, const std::vector<uint8_t>& ps, int cellCount) override;
+  bool capturePNG(const std::string& path) override;
+  void setSplatInstances(const uint32_t* data, int count) override;
+  bool setAtlasTexture(const uint8_t* data, int w, int h, int mips,
+                       const uint32_t* offsets, const uint32_t* pitches, int totalBytes) override;
+  void draw(const Uniforms& u) override;
+  void shutdown() override;
+private:
+  void createRtvs();
+  HWND hwnd_ = nullptr;
+  ComPtr<ID3D12Device> dev_;
+  ComPtr<ID3D12CommandQueue> queue_;
+  ComPtr<IDXGISwapChain3> swap_;
+  ComPtr<ID3D12GraphicsCommandList> cmd_;
+  ComPtr<ID3D12CommandAllocator> alloc_;
+  ComPtr<ID3D12Fence> fence_;
+  UINT64 fenceVal_ = 0;
+  HANDLE fenceEvent_ = nullptr;
+  static constexpr int kFrames = 3;
+  ComPtr<ID3D12Resource> rts_[kFrames];
+  ComPtr<ID3D12DescriptorHeap> rtvHeap_, cbvHeap_, srvHeap_;
+  ComPtr<ID3D12Resource> sandBuf_;
+  uint8_t* sandData_ = nullptr;
+  static constexpr int kSandMaxCells = 6000000; // cells + heights + dist + advcoords at 1280x720
+  ComPtr<ID3D12RootSignature> rootSig_;
+  ComPtr<ID3D12PipelineState> pso_;
+  ComPtr<ID3D12PipelineState> splatPso_;
+  int splatCells_ = 0;
+  ComPtr<ID3D12Resource> instBuf_;
+  ComPtr<ID3D12Resource> atlasTex_;
+  uint8_t* instData_ = nullptr;
+  int instCount_ = 0;
+  ComPtr<ID3D12Resource> cb_;
+  uint8_t* cbData_ = nullptr;
+  uint32_t w_ = 0, h_ = 0;
+  int frameIdx_ = 0;
+};
+
+

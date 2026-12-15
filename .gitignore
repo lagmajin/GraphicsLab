@@ -1,0 +1,10 @@
+# Build output (regenerate with .\build.ps1)
+build/
+
+# Local captures (large PNGs, kept on disk, not uploaded)
+captures/
+
+# Runtime logs / traces
+.shaderlab_trace.txt
+.shader_errors.txt
+*.log

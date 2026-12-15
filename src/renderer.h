@@ -1,0 +1,45 @@
+#pragma once
+#include <windows.h>
+#include <cstdint>
+#include <vector>
+#include <string>
+
+// Shared uniform block. Layout is float4-only so HLSL cbuffer packing
+// matches in both DXIL and SPIR-V:
+//   cbuffer Params : register(b0) { float4 iTime; float4 iResolution; float4 iMouse; float4 iTweakA; float4 iTweakB; };
+struct Uniforms {
+  float iTime;        float _p0[3];
+  float iResolutionX; float iResolutionY; float _p1[2];
+  float iMouseX;      float iMouseY;      float _p2[2];
+  float iTweakAX;     float iTweakAY;     float iTweakAZ; float iTweakAW;
+  float iTweakBX;     float iTweakBY;     float iTweakBZ; float iTweakBW;
+  float iSandGridX;   float iSandGridY;   float iSandGridZ; float iSandGridW; // xy: grid dims, zw: cone center x / peak y
+};
+static_assert(sizeof(Uniforms) == 96, "uniform block must be 6x float4");
+
+struct IRenderer {
+  virtual ~IRenderer() = default;
+  virtual bool init(HWND hwnd, uint32_t w, uint32_t h) = 0;
+  // vs/ps blobs: DXIL (.dxil) for DX12, SPIR-V (.spv) for Vulkan. Returns false on failure.
+  virtual bool setShaders(const std::vector<uint8_t>& vs, const std::vector<uint8_t>& ps) = 0;
+  virtual void resize(uint32_t w, uint32_t h) = 0;
+  // Optional sand-grid upload (packed uint32 cells). Default: no-op.
+  virtual void setSandData(const uint32_t* /*data*/, int /*w*/, int /*h*/) {}
+  // Optional instanced grain-splat pass (one quad per grain). Default: none.
+  virtual bool setSplatShaders(const std::vector<uint8_t>& /*vs*/, const std::vector<uint8_t>& /*ps*/, int /*cellCount*/) { return false; }
+  // Headless capture: copy the last presented frame to a PNG file.
+  virtual bool capturePNG(const std::string& /*path*/) { return false; }
+  // Sorted per-grain instance data (uint4 x N) for the splat pass.
+  virtual void setSplatInstances(const uint32_t* /*data*/, int /*count*/) {}
+  // Baked grain atlas texture (pitched mip chain). Default: no-op.
+  virtual bool setAtlasTexture(const uint8_t* /*data*/, int /*w*/, int /*h*/, int /*mips*/,
+                               const uint32_t* /*offsets*/, const uint32_t* /*pitches*/, int /*totalBytes*/) { return false; }
+  virtual void draw(const Uniforms& u) = 0;
+  virtual void shutdown() = 0;
+};
+
+std::string findDxc();
+bool compileShader(const std::string& dxcPath, bool vulkan,
+                   const std::string& hlslPath,
+                   const std::string& vsOut, const std::string& psOut,
+                   std::string& logOut);
