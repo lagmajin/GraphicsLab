@@ -11,6 +11,28 @@ To check motion, pour sand across the crest and follow the pale grains
 down the slope. With the scene settled, vary the horizontal light offset
 (`iTweakB.x`) across +0.36 to check that the brighter face switches sides.
 
+## Studio surface contacts and quartz
+
+The bulk is a falling-sand cellular automaton. Each grid packet still
+renders as 36 grains. There is no particle-to-grid stress or momentum
+transfer as in MPM. Loose disks interact with each other and the bed,
+but never push the bed back or contribute to its mass.
+
+Each quarter tick uses three position-based contact iterations. Half-cell
+bins cover the maximum disk diameter. Pair corrections separate equal
+masses and limit tangential displacement with static and sliding friction.
+For single grains (velocity byte 255), instance word four holds the faded
+radius in 1/4096 cell units below bit 16 and rotation in turns/65536 above.
+
+The shader assigns a persistent facet to each quartz grain and filters
+its highlight using screen derivatives. Pause and press **L** to compare
+light directions. Holding the light fixed should leave settled facets stable.
+
+Design references were [GRAIN](https://github.com/SamG-Coder/grain-cuda-sand)
+for contact friction and [Real-Time Glints](https://github.com/xavierchermain/real_time_glint)
+for filtered reflections. This implementation uses a CPU disk solver
+and a single-facet approximation, with no CUDA or OpenGL dependency.
+
 ## Studio landing and motion
 
 ![Landing detail at step 300, before and after](docs/sand/landing.png)
@@ -65,7 +87,7 @@ Replaying with **R** reproduces the same feed. In `SandSim::pourStep`,
 adjust the sweep distances and durations to change the deposition path.
 
 Sliding packets keep their downslope direction and lose momentum on the
-floor. Strong impacts also spawn up to 256 individual secondary grains.
+floor. Impacts and exposed slides spawn secondary grains (4096 live limit).
 These collide with the supported bed and floor in four substeps per tick.
 They fade or disappear when buried and do not add mass to the grid.
 The velocity byte 255 marks these single-grain instances. Ordinary packets

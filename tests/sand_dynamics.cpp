@@ -123,7 +123,7 @@ int main() {
       for (int x = 0; x < s.W; ++x) emitted += s.typeOf(s.at(x, s.studioNozzle)) == 1;
     }
     s.step();
-    require(s.ejecta.size() <= 256, "Unbounded secondary particles");
+    require(s.ejecta.size() <= s.maxEjecta, "Unbounded secondary particles");
     for (const auto& e : s.ejecta) {
       require(e.x >= 0 && e.x < s.W && e.y >= s.studioFloor && e.y < s.H,
               "Loose grain escaped the tabletop");
@@ -134,8 +134,14 @@ int main() {
       frame.build(s);
       require(frame.instances.size() == (emitted + s.ejecta.size()) * 4,
               "Primary and secondary counts disagree");
-      for (size_t i = emitted; i < frame.instances.size() / 4; ++i)
+      for (size_t i = emitted; i < frame.instances.size() / 4; ++i) {
         require(((frame.instances[i*4+1] >> 16) & 255u) == 255u, "Loose grain lost its render flag");
+        const auto& e = s.ejecta[i - emitted];
+        float radius = float(frame.instances[i*4+3] & 65535u) / 4096.0f;
+        require(radius > 0 && radius <= e.radius + 0.00013f, "Invalid loose grain radius");
+        if (e.age <= s.ejectaLife - 24)
+          require(std::abs(radius - e.radius) < 0.00013f, "Render and contact radii disagree");
+      }
     }
     if (t == 29) {
       frame.build(s);
@@ -144,14 +150,33 @@ int main() {
   }
   frame.build(s);
   require(sawBounce && sawRunout, "Missing airborne or rolling detail");
-  require(s.ejecta.empty() && !frame.hasDust, "Transient detail persisted after settling");
+  require(!frame.hasDust, "Dust persisted after settling");
   require(frame.crestX > s.W / 2 + 2, "Studio crest remained centered");
-  require(emitted > 0 && frame.instances.size() == size_t(emitted) * 4, "Studio lost sand");
+  require(emitted > 0 && frame.instances.size() == (emitted + s.ejecta.size()) * 4, "Studio lost sand");
   require(frame.crestY > s.studioFloor + 20 && frame.crestY < s.studioNozzle, "Unexpected pile height");
   for (int x = 0; x < s.W; ++x) {
     require(s.typeOf(s.at(x, s.studioFloor - 1)) == 2, "Brush erased the studio floor");
     require(s.typeOf(s.at(x, s.studioFloor - 2)) == 0, "Sand escaped below the floor");
   }
+  // Contact across a bin boundary. Gravity acts equally on both disks.
+  auto collide = [&](float shear) {
+    s.initStudio();
+    s.ejecta = {{639.84f, 60, 0.12f, shear, 1, 0, 0.15f, 0},
+                {640.16f, 60, -0.12f, -shear, 2, 0, 0.15f, 0}};
+    s.step();
+    require(s.ejecta.size() == 2, "Contact lost a disk");
+    const auto& a = s.ejecta[0];
+    const auto& b = s.ejecta[1];
+    require(std::hypot(a.x-b.x, a.y-b.y) >= 0.299f, "Contact left penetration");
+    require(std::abs(a.x+b.x-1280) < 0.001f, "Contact shifted center of mass");
+    return std::abs(a.vy-b.vy);
+  };
+  require(collide(0.015f) < 0.01f, "Weak shear did not stick");
+  float slip = collide(0.18f);
+  require(slip > 0.1f && slip < 0.36f, "Sliding contact did not dissipate shear");
+  s.ejecta[0].age = s.ejectaLife - 1;
+  s.step();
+  require(s.ejecta.size() == 1 && s.ejecta[0].seed == 2, "Loose grain did not expire");
   s.clear();
   require(!s.studio, "Studio mode survived a clear");
   std::puts("Impact, decay, isolation and frame checks passed.");

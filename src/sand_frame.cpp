@@ -136,7 +136,10 @@ void SandFrame::build(const SandSim& sand, bool underwaterMode, bool heightfield
       instances.push_back(uint32_t(e.x * 16 + 0.5f) | (uint32_t(e.y * 16 + 0.5f) << 16));
       instances.push_back(e.seed | (255u << 16));
       instances.push_back(SandSim::packAdv(int(e.x), int(e.y)));
-      instances.push_back(uint32_t(std::min(24, SandSim::ejectaLife - e.age)));
+      float fade = std::min(1.0f, (SandSim::ejectaLife - e.age) / 24.0f);
+      uint32_t radius = uint32_t(e.radius * fade * 4096 + 0.5f);
+      uint32_t angle = uint32_t(int(e.angle * (65536.0f / 6.2831853f))) & 65535u;
+      instances.push_back(radius | (angle << 16));
     }
   }
 }

@@ -147,6 +147,7 @@ struct VOut {
   float vel : TEXCOORD6;     // per-grain horizontal velocity (texture advection)
   float2 texOff : TEXCOORD7;
   nointerpolation float stretch : TEXCOORD9;
+  nointerpolation float2 disk : TEXCOORD10; // loose grain radius and rotation
   nointerpolation float4 mineral : TEXCOORD8; // RGB tint and quartz weight
 };
 
@@ -171,6 +172,12 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   o.seed = seed;
   o.shading = 0.0;
   o.adv = float2((float)(iv.z & 0xFFFFu), (float)((iv.z >> 16) & 0xFFFFu));
+  o.disk = 0;
+  if (single) {
+    o.disk = float2(float(iv.w & 65535u) / 4096.0, float(iv.w >> 16) * (6.2831853 / 65536.0));
+    // Keep material coordinates on the grain as its position crosses cells.
+    o.adv = float2(1 + (seed & 255u), 1 + ((seed >> 8) & 255u));
+  }
   o.mineral = iTweakA.w > 0.5 ? float4(1, 1, 1, 0) : desertMineral(seed, o.adv);
   o.occ = (float)((iv.y >> 24) & 0xFFu) / 255.0;
   o.vel = (float)((iv.y >> 16) & 0xFFu) - 128.0;
@@ -190,12 +197,12 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   float2 center = float2((float)rpx, (float)rpy) / 16.0;
   float2 motion = 0;
   o.stretch = 1.0;
-  if (iTweakA.w <= 0.5) {
+  if (iTweakA.w <= 0.5 && !single) {
     // Accumulated displacement plus spawn coordinates recovers the exact
     // simulation cell even when the rendered grain trails it in free fall.
     int2 cell = int2(o.adv + o.texOff);
     float fall = smoothstep(0.38, 1.65, center.y - (cell.y + 0.5));
-    if (iTime.z > 0 && !single) {
+    if (iTime.z > 0) {
       // Recover the last render displacement from SandSim's 35% approach
       // to the jittered cell center. Subtract the same persistent jitter so
       // even a long exposure leaves resting grains completely sharp.
@@ -228,7 +235,7 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     o.texOff = 0;
     o.shading = float3(0.25, 0.12, 0.75);
   }
-  float ang = hashf(seed * 974634u + 13u) * 6.2831;
+  float ang = hashf(seed * 974634u + 13u) * 6.2831 + o.disk.y;
   float ca = cos(ang), sa = sin(ang);
   if (iTime.z > 0 && !single) {
     float a = child * 2.39996323 + 6.2831853 * phase + 0.24 * hashf(seed + 33u);
@@ -253,7 +260,7 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     center.y = max(center.y, iTime.z + 0.04);
   }
   float2 radii = grainRadii(seed, o.occ);
-  if (single) radii *= 1.50 * (float(iv.w) / 24.0);
+  if (single) radii = o.disk.x * float2(1.06, 0.94);
   if (iTweakA.w > 0.5 && o.occ <= 0.5) radii *= 0.72;
   radii *= 1.0 - 0.20 * o.shading.y;
   float2 local = float2(corner.x * radii.x * 1.6, corner.y * radii.y * 1.6);
@@ -285,6 +292,7 @@ struct VIn {
   float vel : TEXCOORD6;
   float2 texOff : TEXCOORD7;
   nointerpolation float stretch : TEXCOORD9;
+  nointerpolation float2 disk : TEXCOORD10; // loose grain radius and rotation
   nointerpolation float4 mineral : TEXCOORD8;
 };
 
@@ -307,7 +315,21 @@ float2 advBilinear(float2 g, uint2 dim) {
   return lerp(lerp(advAtC(c0, dim), advAtC(c0 + int2(1, 0), dim), ff.x),
               lerp(advAtC(c0 + int2(0, 1), dim), advAtC(c0 + int2(1, 1), dim), ff.x), ff.y);
 }
+// One persistent crystal facet per quartz grain. Broaden the specular
+// lobe as the projected grain shrinks, compensating its peak for area.
+// A circular light and a Gaussian slope distribution are approximations.
+float quartzGlint(uint seed, float angle, float3 halfDir, float footprint) {
+  float phi = angle + 6.2831853 * hashf(seed ^ 0x3ef10u);
+  float slope = 0.16 + 0.66 * hashf(seed ^ 0x9b72u);
+  float2 facet = slope * float2(cos(phi), sin(phi));
+  float2 delta = halfDir.xy / max(halfDir.z, 0.1) - facet;
+  float variance = 0.0036 + 0.006 * hashf(seed ^ 0x45fa3u);
+  float filtered = variance + 0.01 * min(4.0, footprint * footprint);
+  return (variance / filtered) * exp(-0.5 * dot(delta, delta) / filtered);
+}
+
 float4 PSMain(VIn i) : SV_TARGET {
+  float footprint = max(length(ddx(i.erel)), length(ddy(i.erel)));
   float d = length(i.erel);
   bool dry = iTweakA.w <= 0.5;
   if (dry) {
@@ -335,7 +357,8 @@ float4 PSMain(VIn i) : SV_TARGET {
   float exposure = exp(-distA * 0.028);
 
   float2 radii = grainRadii(i.seed, i.occ) * (1.0 - 0.20 * i.shading.y);
-  float ang = hashf(i.seed * 974634u + 13u) * 6.2831;
+  if (i.disk.x > 0) radii = i.disk.x * float2(1.06, 0.94);
+  float ang = hashf(i.seed * 974634u + 13u) * 6.2831 + i.disk.y;
   float ca = cos(ang), sa = sin(ang);
   float2 woff = float2(ca * i.erel.x * radii.x - sa * i.erel.y * radii.y,
                        sa * i.erel.x * radii.x + ca * i.erel.y * radii.y);
@@ -496,6 +519,11 @@ float4 PSMain(VIn i) : SV_TARGET {
       float3 body = float3(0.49,0.32,0.17) * (fill + keyColor * key * 0.69);
       lit = lerp(lit, body, 0.36 * packing);
       lit *= lerp(1.0, 0.74, i.shading.y);
+      if (i.mineral.a > 0.0) {
+        float glint = quartzGlint(i.seed, ang, H, footprint);
+        float mask = exposure * key * ridge * occlusion * (1 - rim) / i.stretch;
+        lit += float3(1.0, 0.96, 0.86) * 2.7 * i.mineral.a * glint * mask;
+      }
       lit *= 0.48 + 0.52 * smoothstep(0.0, 3.0, i.gridF.y - iTime.z);
     }
     // Compress bright facets without clipping their hue.

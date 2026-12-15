@@ -55,7 +55,13 @@ struct SandSim {
   static constexpr int DustW = W / DustScale, DustH = H / DustScale;
   std::vector<float> dust;
   // Loose surface detail only. These do not support the simulated bed.
-  struct Ejecta { float x, y, vx, vy; uint32_t seed; int age; };
+  struct Ejecta {
+    float x, y, vx, vy;
+    uint32_t seed;
+    int age;
+    float radius, angle;
+  };
+  static constexpr size_t maxEjecta = 4096;
   static constexpr int ejectaLife = 160;
   std::vector<Ejecta> ejecta;
   static float grainSize(uint32_t seed);

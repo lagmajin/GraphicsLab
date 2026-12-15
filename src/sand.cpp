@@ -3,6 +3,7 @@
 #include "sand.h"
 #include <cmath>
 #include <algorithm>
+#include <array>
 
 void SandSim::clear() {
   cells.assign((size_t)W * H, 0);
@@ -137,10 +138,20 @@ float SandSim::grainSize(uint32_t seed) {
 void SandSim::impact(int x, int y, uint32_t seed, int distance) {
   // Only sustained falls raise dust. Use separate hashes so this visual
   // effect cannot change the simulation's random sequence.
-  if (studio && distance >= 24 && ejecta.size() < 256 && grainHash(seed + 825u) < 0.14f) {
-    float speed = (0.49f + 0.74f * grainSize(seed)) * std::min(1.0f, distance / 60.0f);
-    float dir = grainHash(seed + 122u) < 0.5f ? -1.0f : 1.0f;
-    ejecta.push_back({x + 0.5f, y + 0.9f, dir * speed, 0.25f + 0.42f * speed, seed, 0});
+  if (studio && distance >= 16) {
+    // Most surface grains creep or roll. A small fraction bounce clear.
+    int count = distance >= 42 ? 3 : 1;
+    for (int j = 0; j < count && ejecta.size() < maxEjecta; ++j) {
+      uint32_t id = (seed + 17239u * j) & 0xffffu;
+      float dir = grainHash(id + 122u) < 0.5f ? -1.0f : 1.0f;
+      bool bounce = j == 0 && grainHash(id + 825u) < 0.14f;
+      float speed = (0.49f + 0.74f * grainSize(id)) * std::min(1.0f, distance / 60.0f);
+      float radius = 0.105f + 0.085f * grainSize(id);
+      ejecta.push_back({x + 0.5f + (j-1) * 0.30f, y + 0.6f + radius,
+                        dir * speed * (bounce ? 1.0f : 0.36f),
+                        bounce ? 0.25f + 0.42f * speed : 0.12f * speed,
+                        id, 0, radius, 0.0f});
+    }
   }
   if (distance < 12 || puffs.size() >= 512 || grainHash(seed + 17u) > 0.24f) return;
   float energy = std::min(1.0f, distance / 100.0f);
@@ -156,34 +167,93 @@ void SandSim::impact(int x, int y, uint32_t seed, int distance) {
   puffs.push_back({x + 0.5f, y + 1.5f, vx, vy, energy * (0.40f + fines), 0});
 }
 
+// Equal-mass position constraints. Tangential displacement sticks inside
+// the static cone, then slips at the lower dynamic friction coefficient.
+static float frictionCorrection(float tangent, float penetration, float muS, float muD) {
+  if (std::abs(tangent) <= muS * penetration) return tangent;
+  return std::copysign(muD * penetration, tangent);
+}
+
 void SandSim::advanceEjecta() {
-  auto solid = [&](float x, float y) {
-    int ix = int(std::floor(x)), iy = int(std::floor(y));
-    auto type = typeOf(at(ix, iy));
-    return type == 2 || (type == 1 && !falling(ix, iy));
+  if (ejecta.empty()) return;
+  auto solid = [&](int x, int y) {
+    auto type = typeOf(at(x, y));
+    return type == 2 || (type == 1 && !falling(x, y));
   };
-  for (auto& e : ejecta) {
-    ++e.age;
-    // Substeps keep a fast grain from tunnelling through a thin shelf.
-    for (int n = 0; n < 4; ++n) {
-      e.vy -= 0.024f;
-      float nx = e.x + e.vx * 0.25f;
-      if (solid(nx, e.y)) e.vx *= -0.24f;
-      else e.x = nx;
-      float ny = e.y + e.vy * 0.25f;
-      if (solid(e.x, ny)) {
-        if (e.vy < 0) {
-          // Gravity along a local step, followed by rolling resistance.
-          int slope = int(solid(e.x - 1, ny)) - int(solid(e.x + 1, ny));
-          e.vx = std::clamp(e.vx + slope * 0.048f, -1.5f, 1.5f);
-          e.vx *= 0.96f;
-        }
-        e.vy = std::abs(e.vy) > 0.18f ? -0.32f * e.vy : 0.0f;
-      } else e.y = ny;
+  std::erase_if(ejecta, [&](const Ejecta& e) {
+    return solid(int(e.x), int(e.y)); // buried by the rising bed
+  });
+  struct Predicted { float x, y; int next; };
+  std::vector<Predicted> q(ejecta.size());
+  // Half-cell bins exceed the largest diameter. Hash collisions only
+  // introduce distant candidates, which the squared distance rejects.
+  std::array<int,8192> heads;
+  auto bin = [](int x, int y) { return (uint32_t(x)*73856093u + uint32_t(y)*19349663u) & 8191u; };
+  constexpr float dt = 0.25f;
+  for (int step = 0; step < 4; ++step) {
+    for (size_t i = 0; i < q.size(); ++i) {
+      auto& e = ejecta[i];
+      e.vy -= 0.096f * dt;
+      q[i] = {e.x + e.vx * dt, e.y + e.vy * dt, -1};
     }
-    if (solid(e.x, e.y)) e.age = ejectaLife; // buried
+    for (int iteration = 0; iteration < 3; ++iteration) {
+      heads.fill(-1);
+      for (size_t i = 0; i < q.size(); ++i) {
+        auto& a = q[i];
+        const auto& e = ejecta[i];
+        int bx = int(a.x * 2), by = int(a.y * 2);
+        for (int y = by-1; y <= by+1; ++y)
+          for (int x = bx-1; x <= bx+1; ++x)
+            for (int j = heads[bin(x,y)]; j >= 0; j = q[j].next) {
+              auto& b = q[j];
+              const auto& other = ejecta[j];
+              float dx = a.x - b.x, dy = a.y - b.y;
+              float d2 = dx*dx + dy*dy, diameter = e.radius + other.radius;
+              if (d2 >= diameter * diameter) continue;
+              float d = std::sqrt(d2);
+              float nx = d > 1e-6f ? dx/d : 1.0f, ny = d > 1e-6f ? dy/d : 0.0f;
+              float overlap = diameter - d;
+              float tangent = (e.x - other.x)*ny - (e.y - other.y)*nx;
+              float slip = frictionCorrection(tangent, overlap, 0.58f, 0.37f);
+              float cx = (nx*overlap + ny*slip)*0.5f;
+              float cy = (ny*overlap - nx*slip)*0.5f;
+              a.x += cx; a.y += cy;
+              b.x -= cx; b.y -= cy;
+            }
+        int& first = heads[bin(int(a.x*2), int(a.y*2))];
+        a.next = first;
+        first = int(i);
+      }
+      // Resolve the bed last so a neighboring disk cannot push through it.
+      for (size_t i = 0; i < q.size(); ++i) {
+        auto& a = q[i];
+        const auto& e = ejecta[i];
+        int x = int(e.x), y = int(e.y);
+        if (solid(x-1,y)) a.x = std::max(a.x, x + e.radius);
+        if (solid(x+1,y)) a.x = std::min(a.x, x + 1 - e.radius);
+        if (solid(x,y+1)) a.y = std::min(a.y, y + 1 - e.radius);
+        if (solid(int(a.x), y-1) && a.y < y + e.radius) {
+          float depth = y + e.radius - a.y;
+          a.x -= frictionCorrection(a.x - e.x, depth, 0.43f, 0.22f);
+          a.y = y + e.radius;
+        }
+      }
+    }
+    for (size_t i = 0; i < q.size(); ++i) {
+      auto& e = ejecta[i];
+      float dx = q[i].x - e.x, dy = q[i].y - e.y;
+      e.angle -= dx / e.radius;
+      e.vx = std::clamp(dx / dt, -1.5f, 1.5f);
+      float vy = std::clamp(dy / dt, -1.5f, 1.5f);
+      if (e.vy < -0.35f && vy > -0.02f) vy = std::max(vy, -0.26f * e.vy);
+      e.vy = vy;
+      e.x = q[i].x; e.y = q[i].y;
+    }
   }
-  std::erase_if(ejecta, [](const Ejecta& e) { return e.age >= ejectaLife; });
+  for (auto& e : ejecta) ++e.age;
+  std::erase_if(ejecta, [&](const Ejecta& e) {
+    return e.age >= ejectaLife || solid(int(e.x), int(e.y));
+  });
 }
 
 void SandSim::advanceDust() {
@@ -239,6 +309,17 @@ void SandSim::stepRange(int x0, int x1, int y0, int y1, bool dry) {
       freeFall[(size_t)ny * W + nx] = (dt == 3 || (sy != ny && sx != nx))
           ? 0 : static_cast<uint8_t>(std::min(255, run + sy - ny));
       run = 0;
+    }
+    // Release loose detail only where an exposed packet actually slips.
+    // The material hash avoids perturbing the bulk simulation RNG.
+    if (studio && dry && st == 1 && ny < sy && nx != sx &&
+        ejecta.size() < maxEjecta && !typeOf(at(sx, sy + 1)) && !typeOf(at(nx, sy))) {
+      uint32_t id = ((sc >> 8) + uint32_t(ny) * 337u) & 65535u;
+      if (grainHash(id + 711u) < 0.16f) {
+        float r = 0.105f + 0.085f * grainSize(id);
+        float vx = (nx > sx ? 1.0f : -1.0f) * (0.23f + 0.36f * grainSize(id));
+        ejecta.push_back({nx + 0.5f, sy + r, vx, -0.04f, id, 0, r, 0});
+      }
     }
     if (st == 1) { // velocity-integrated texture offset (fixed point /16 cells)
       texOX[(size_t)ny * W + nx] += (nx - sx) * 16;
