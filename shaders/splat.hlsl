@@ -127,6 +127,15 @@ float ridgeVisibility(float2 center, uint2 dim, float3 L) {
   return 1.0 - 0.84 * shade;
 }
 
+// The profile is stored at column centers. Sample between them even
+// when the probe radius varies with depth, avoiding full-cell light jumps.
+float profileHeight(float x, uint2 dim) {
+  float u = clamp(x - 0.5, 0.0, float(dim.x - 1));
+  uint a = uint(u), b = min(a + 1u, dim.x - 1u);
+  uint base = dim.x * dim.y;
+  return lerp(float(int(SandGrid[base+a])), float(int(SandGrid[base+b])), frac(u));
+}
+
 struct VOut {
   float4 pos : SV_POSITION;
   float2 erel : TEXCOORD0;   // ellipse-frame coords (length 1 at grain edge)
@@ -137,6 +146,7 @@ struct VOut {
   float2 gridF : TEXCOORD5;  // current grid coords of this pixel (for bilinear dist)
   float vel : TEXCOORD6;     // per-grain horizontal velocity (texture advection)
   float2 texOff : TEXCOORD7;
+  nointerpolation float stretch : TEXCOORD9;
   nointerpolation float4 mineral : TEXCOORD8; // RGB tint and quartz weight
 };
 
@@ -178,12 +188,31 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   int rpx = (int)(iv.x & 0xFFFFu); if (rpx >= 32768) rpx -= 65536;
   int rpy = (int)((iv.x >> 16) & 0xFFFFu); if (rpy >= 32768) rpy -= 65536;
   float2 center = float2((float)rpx, (float)rpy) / 16.0;
+  float2 motion = 0;
+  o.stretch = 1.0;
   if (iTweakA.w <= 0.5) {
     // Accumulated displacement plus spawn coordinates recovers the exact
     // simulation cell even when the rendered grain trails it in free fall.
     int2 cell = int2(o.adv + o.texOff);
     float fall = smoothstep(0.38, 1.65, center.y - (cell.y + 0.5));
-    if (iTime.z > 0 && !(iv.y & (1u << 24))) fall *= 0.12;
+    if (iTime.z > 0 && !single) {
+      // Recover the last render displacement from SandSim's 35% approach
+      // to the jittered cell center. Subtract the same persistent jitter so
+      // even a long exposure leaves resting grains completely sharp.
+      uint parent = iv.y & 65535u;
+      uint2 bits = (parent * uint2(1111,2222) + uint2(7,13)) * 2654435761u;
+      float2 jitter = (float2((bits >> 8) & 255u) / 255.0 - 0.5) * 0.6;
+      motion = (float2(cell) + 0.5 + jitter - center) * (0.35 / 0.65);
+      float down = max(0, -motion.y);
+      // Keep the stream extended through deceleration. The airborne bit
+      // only distinguishes slow takeoff from sliding at the same speed.
+      float onset = (iv.y & (1u << 24)) ? 0.55 : 0.84;
+      float runout = abs(center.x - (o.adv.x + 0.5));
+      // A grain that left the stream can fall again off a ledge. Keep
+      // its spread compact so it does not open into a second plume.
+      fall = saturate((down - onset) / (3.0 - onset))
+           * (1.0 - 0.90 * smoothstep(0.35, 2.2, runout));
+    }
     float3 L = desertSun(iTweakB.xy);
     float2 dir = normalize(L.xy);
     float layer = float((seed * 2654435761u) >> 16) / 65536.0;
@@ -205,15 +234,22 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float a = child * 2.39996323 + 6.2831853 * phase + 0.24 * hashf(seed + 33u);
     // Carry loose grains along the slope at slightly different rates.
     // Rotate by traveled distance, freezing orientation when motion stops.
-    float dx = center.x - (o.adv.x + o.texOff.x + 0.5);
+    float dx = -motion.x * (0.65 / 0.35);
     float slide = smoothstep(0.18, 1.65, abs(dx)) * (1 - o.shading.y);
-    a -= (center.x - o.adv.x) * (0.40 + 0.48 * hashf(seed + 5u));
-    float slip = slide * (hashf(seed + 47u) - 0.5);
+    // Avoid rotating the long axis of the falling packet into the pile.
+    float spin = (center.x - o.adv.x) * (0.22 + 0.35 * hashf(seed + 5u));
+    float2 flight = float2(cos(a), sin(a));
+    a -= spin;
+    float slip = 2.3 * slide * (hashf(seed + 47u) - 0.5);
     center += float2(-dx, -abs(dx) * 0.64) * slip;
-    center.y += slide * hashf(seed + 53u) * 0.65;
+    // Keep sliding detail near the supported surface. Relative speed
+    // selects a continuous mix, leaving true airborne ejecta alone.
+    float h = profileHeight(center.x, dim) + 1.0;
+    float gap = clamp(center.y - h, 0.0, 4.0);
+    center.y += slide * (hashf(seed + 53u) * 0.55 - 0.84 * gap);
     float radius = sqrt((child + hashf(seed + 69u)) / 36.0);
-    float2 spread = lerp(float2(1.02, 1.02), float2(1.8, 7.2), o.shading.y);
-    center += float2(cos(a), sin(a)) * radius * spread;
+    float2 bed = 1.02 * float2(cos(a), sin(a));
+    center += radius * lerp(bed, flight * float2(1.8, 5.5), o.shading.y);
     center.y = max(center.y, iTime.z + 0.04);
   }
   float2 radii = grainRadii(seed, o.occ);
@@ -222,7 +258,14 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   radii *= 1.0 - 0.20 * o.shading.y;
   float2 local = float2(corner.x * radii.x * 1.6, corner.y * radii.y * 1.6);
   float2 rot = float2(ca * local.x - sa * local.y, sa * local.x + ca * local.y);
-  if (iTime.z > 0) rot.y *= 1.0 + 1.75 * o.shading.y;
+  if (iTime.z > 0 && !single) {
+    // Short exposure along actual travel. Project the rotated footprint
+    // onto the travel direction, leaving its cross-section intact.
+    float speed = length(motion);
+    float2 axis = motion / max(speed, 0.001);
+    o.stretch = 1.0 + 0.65 * max(0.0, speed - 0.05);
+    rot += axis * dot(rot, axis) * (o.stretch - 1.0);
+  }
   float2 gp = center + rot;
   o.gridF = gp;
   float2 uv = gp / float2(dim);
@@ -241,6 +284,7 @@ struct VIn {
   float2 gridF : TEXCOORD5;
   float vel : TEXCOORD6;
   float2 texOff : TEXCOORD7;
+  nointerpolation float stretch : TEXCOORD9;
   nointerpolation float4 mineral : TEXCOORD8;
 };
 
@@ -263,15 +307,6 @@ float2 advBilinear(float2 g, uint2 dim) {
   return lerp(lerp(advAtC(c0, dim), advAtC(c0 + int2(1, 0), dim), ff.x),
               lerp(advAtC(c0 + int2(0, 1), dim), advAtC(c0 + int2(1, 1), dim), ff.x), ff.y);
 }
-// The profile is stored at column centers. Sample between them even
-// when the probe radius varies with depth, avoiding full-cell light jumps.
-float profileHeight(float x, uint2 dim) {
-  float u = clamp(x - 0.5, 0.0, float(dim.x - 1));
-  uint a = uint(u), b = min(a + 1u, dim.x - 1u);
-  uint base = dim.x * dim.y;
-  return lerp(float(int(SandGrid[base+a])), float(int(SandGrid[base+b])), frac(u));
-}
-
 float4 PSMain(VIn i) : SV_TARGET {
   float d = length(i.erel);
   bool dry = iTweakA.w <= 0.5;
@@ -284,6 +319,9 @@ float4 PSMain(VIn i) : SV_TARGET {
   float covAA = clamp((1.02 - d) / fw * 0.5 + 0.5, 0.0, 1.0); // analytic coverage AA at disc edge
   float alpha = (1.0 - smoothstep(0.40, 1.25, d)) * covAA * lerp(0.80, 1.0, i.occ); // reversed-edge smoothstep was backend-dependent
   if (dry) alpha = saturate(0.5 + (1.0 - d) / fw);
+  // Fade elongated footprints toward their ends and reduce their
+  // contribution so longer streaks do not artificially brighten the feed.
+  alpha *= lerp(1.0, 1.0 - 0.47 * d * d, saturate(i.stretch - 1.0)) * rsqrt(0.5 + 0.5 * i.stretch);
   if (alpha < 0.02) discard;
 
   uint2 dim = (uint2)iSandGrid.xy;

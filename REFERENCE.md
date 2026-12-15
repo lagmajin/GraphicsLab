@@ -11,6 +11,27 @@ To check motion, pour sand across the crest and follow the pale grains
 down the slope. With the scene settled, vary the horizontal light offset
 (`iTweakB.x`) across +0.36 to check that the brighter face switches sides.
 
+## Studio landing and motion
+
+![Landing detail at step 300, before and after](docs/sand/landing.png)
+
+The left crop is 2d7ae58. The right crop uses the same simulation step,
+camera and light. Compare the downward stream with the grains moving to
+the right. In the app, run `-Studio -CloseUp`, pause with **Space** and
+advance with **.** near the end of the pour.
+
+The studio vertex shader estimates the last displacement from the
+distance between the rendered center and the jittered target. If the
+CPU closes a fraction `a` of the gap per tick, the remaining gap times
+`a / (1 - a)` gives the displacement. Keep the jitter hash and `a = 0.35`
+in sync with `SandSim::stepRange`. The shelf test in `sand_dynamics`
+checks this estimate against actual simulated motion.
+
+The estimate controls the spread of each 36-grain packet and the direction
+of a short exposure. The exposure is an approximation using stretched
+grain footprints. It has a small dead zone for position quantization,
+keeping the settled surface sharp. Individual bouncing grains bypass it.
+
 ## Close-up lighting regression
 
 ![Column shading before and after filtering](docs/sand/column-lighting.png)

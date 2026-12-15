@@ -22,6 +22,16 @@ static void drop(SandSim& s, int height) {
   }
 }
 
+// Mirror the vertical component of the studio shutter calculation in
+// splat.hlsl. Validate the CPU position packing and damping it relies on.
+static float renderDeltaY(const uint32_t* instance) {
+  uint32_t seed = instance[1] & 65535u;
+  uint32_t bits = (seed * 2222u + 13u) * 2654435761u;
+  float jitter = (float((bits >> 8) & 255u) / 255.0f - 0.5f) * 0.6f;
+  float target = float(instance[2] >> 16) + int16_t(instance[3] >> 16) / 16.0f + 0.5f + jitter;
+  return (target - float(instance[0] >> 16) / 16.0f) * (0.35f / 0.65f);
+}
+
 static float peak(const SandSim& s) {
   return *std::max_element(s.dust.begin(), s.dust.end());
 }
@@ -78,13 +88,32 @@ int main() {
     s.stamp(x, 125, 0, 1, false);
     s.velx[125 * s.W + x] = 0;
   }
-  for (int t = 0; t < 16; ++t) s.step();
+  for (int t = 0; t < 15; ++t) s.step();
+  const auto previousY = s.rposY;
+  const auto previousCells = s.cells;
+  s.step();
   frame.build(s);
   require(frame.instances.size() == 160 * 4 && (frame.instances[1] & (1u << 24)), "Missing airborne flag");
+  for (size_t i = 0; i < frame.instances.size(); i += 4) {
+    const auto* grain = frame.instances.data() + i;
+    int x = grain[2] & 65535u;
+    int y = int(grain[2] >> 16) + int16_t(grain[3] >> 16) / 16;
+    int prev = y + 1;
+    while (prev < s.H && !previousCells[prev * s.W + x]) ++prev;
+    require(prev < s.H, "Lost previous drop position");
+    float actual = s.rposY[y * s.W + x] - previousY[prev * s.W + x];
+    // Half of a 1/16-cell packing unit times the damping ratio.
+    require(std::abs(renderDeltaY(grain) - actual) < 0.017f, "Packed shutter velocity mismatch");
+  }
   for (int t = 0; t < 12; ++t) s.step();
   require(peak(s) > 0, "Fast drop missed shelf impact");
   for (int x = 560; x < 720; ++x)
     require(s.typeOf(s.at(x, 84)) == 1, "Fast grain crossed a one-cell shelf");
+  for (int t = 0; t < 30; ++t) s.step();
+  frame.build(s);
+  require(frame.instances.size() >= 160 * 4, "Missing settled shelf grains");
+  for (size_t i = 0; i < 160 * 4; i += 4)
+    require(std::abs(renderDeltaY(frame.instances.data() + i)) < 0.05f, "Stationary grain would blur");
   s.initStudio();
   int emitted = 0;
   bool sawBounce = false, sawRunout = false;
