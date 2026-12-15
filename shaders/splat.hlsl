@@ -1,3 +1,4 @@
+#include "desert_light.hlsli"
 // Instanced soft grain splats: one quad per sand grain, generated in the
 // vertex shader from the SandGrid buffer (no per-cell instance buffer upload).
 // Each grain is an irregular ellipse (seed-driven centre jitter / orientation /
@@ -226,13 +227,21 @@ float4 PSMain(VIn i) : SV_TARGET {
     float dep2 = vnoise(float2(flowUV.x * 0.045, flowUV.y * 0.006));
     albedo *= lerp(float3(1.0, 1.0, 1.0), float3(0.86, 0.78, 0.70), smoothstep(0.52, 0.85, dep2) * slipM * 0.8);
     float ripM = (1.0 - smoothstep(iSandGrid.z - 60.0, iSandGrid.z, cxp)) * exposure;
-    albedo *= 1.0 + sin(mPix.x * 1.13 + vnoise(mPix * 0.03) * 7.0) * 0.13 * ripM;
+    float phase = mPix.x * 1.13 + vnoise(mPix * 0.03) * 7.0;
+    if (uwMode > 0.5) {
+      albedo *= 1.0 + sin(phase) * 0.13 * ripM;
+    } else {
+      // Tilt the grain normal across wind ripples. Keep detached grains round.
+      float relief = ripM * smoothstep(0.25, 0.75, i.occ);
+      n = normalize(n + float3(-0.32 * cos(phase), 0, 0) * relief);
+    }
     // wind streaks: elongated along-wind tonal bands on flats / windward face
     float wstreak = vnoise(float2(mPix.x * 0.02, mPix.y * 0.35));
     albedo *= 1.0 + (wstreak - 0.5) * 0.18 * (1.0 - slipM) * exposure;
   }
 
   float3 L = normalize(float3(-0.36 + iTweakB.x, 0.86 + iTweakB.y, 0.36));
+  if (uwMode <= 0.5) L = desertSun(iTweakB.xy);
   float diff = max(dot(n, L), 0.0);
   float wrap = pow(diff * 0.5 + 0.5, 1.6);
   float3 amb = lerp(float3(0.34, 0.22, 0.11), float3(0.32, 0.38, 0.50), n.y * 0.5 + 0.5);
@@ -262,14 +271,18 @@ float4 PSMain(VIn i) : SV_TARGET {
     float sky = lerp(0.32, 1.0, exp(-depth * 0.012)) * (1.0 - 0.65 * hollow * band);
     float3 bounce = float3(0.255, 0.155, 0.10) * (1.0 - 0.45 * n.y);
     float3 skylight = float3(0.22, 0.315, 0.48) * (0.70 + 0.30 * n.y) * sky;
-    float3 direct = float3(1.20, 1.05, 0.82) * wrap * sun * (1.0 - 0.45 * hollow * band);
+    // Longer atmospheric path at grazing angles warms the key light.
+    float lowSun = lowSunWeight(L);
+    float3 sunlight = lerp(float3(1.20, 1.05, 0.82), float3(1.55, 0.69, 0.26), lowSun);
+    skylight *= lerp(float3(1, 1, 1), float3(0.60, 0.62, 0.82), lowSun);
+    float3 direct = sunlight * wrap * sun * (1.0 - 0.45 * hollow * band);
     lit = albedo * (bounce + skylight + direct);
 
     // Broad frosted highlights with a tighter lobe on pale quartz.
     float3 H = normalize(L + float3(0, 0, 1));
     float nh = saturate(dot(n, H));
     float frost = 0.035 * pow(nh, 10.0) + i.mineral.a * 0.32 * pow(nh, 36.0);
-    lit += float3(1.0, 0.93, 0.80) * frost * exposure * sun;
+    lit += sunlight * 0.85 * frost * exposure * sun;
     // Compress bright facets without clipping their hue.
     float peak = max(lit.r, max(lit.g, lit.b));
     float excess = max(peak - 0.78, 0.0);

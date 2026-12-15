@@ -8,6 +8,7 @@
 //    the grains while flowing; almost nothing swims.
 // Run with --sand.
 #include "../common.hlsl"
+#include "../desert_light.hlsli"
 
 uint cellAt(int2 c, int2 dim) {
   if (c.x < 0 || c.y < 0 || c.x >= dim.x || c.y >= dim.y) return 2u;
@@ -102,13 +103,17 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
   int2 cell = (int2)floor(gridF);
   float t = iTime.x;
 
-  // Desert sky: pale blue top -> warm dusty haze at the horizon, sun glow upper-left.
-  float3 col = lerp(float3(0.20, 0.36, 0.58), float3(0.62, 0.48, 0.29), pow(uv01.y, 1.35));
-  {
-    // sun haze glow (round in pixels: scale x by aspect), kept subtle
-    float2 sd = (uv01 - float2(0.15, 0.16)) * float2(res.x / res.y, 1.0);
-    col += float3(0.85, 0.68, 0.38) * exp(-dot(sd, sd) * 900.0) * 0.22;
-  }
+  float3 L = desertSun(iTweakB.xy);
+  float lowSun = lowSunWeight(L);
+  float3 zenith = lerp(float3(0.20, 0.36, 0.58), float3(0.095, 0.14, 0.29), lowSun);
+  float3 haze = lerp(float3(0.62, 0.48, 0.29), float3(1.0, 0.37, 0.105), lowSun);
+  float3 col = lerp(zenith, haze, pow(uv01.y, lerp(1.35, 0.90, lowSun)));
+  // Map the projected direction to the visible sky, keeping the halo circular.
+  float2 sunUV = float2(0.5 + 0.495 * L.x / length(L.xz), 0.80 - 0.745 * L.y);
+  float2 sd = (uv01 - sunUV) * float2(res.x / res.y, 1.0);
+  float r2 = dot(sd, sd);
+  float3 glow = lerp(float3(1.0, 0.85, 0.58), float3(1.0, 0.50, 0.16), lowSun);
+  col += glow * (0.54 * exp(-r2 * 1250.0) + (0.08 + 0.25 * lowSun) * exp(-r2 * 24.0));
   // Blowing sand streaming off the crest to the lee side: a soft, low-frequency
   // dust plume (replaces the old high-frequency streaks that looked like scratches).
   {
@@ -127,7 +132,6 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
   }
 
   uint tp = gTypeAt(cell);
-  float3 L = normalize(float3(-0.36 + iTweakB.x, 0.86 + iTweakB.y, 0.36));
 
   if (tp == 2u) {
     int bs = 27;

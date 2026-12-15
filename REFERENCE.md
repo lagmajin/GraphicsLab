@@ -19,12 +19,16 @@ surface irregularities. The center sample estimates shelter in hollows.
 This keeps isolated airborne grains out of the slope calculation.
 
 The same 333,420-grain initial scene was rendered offscreen at 1280×720
-with SwiftShader Vulkan and reduced to 640×360. The rightmost test changes
-only the sand light offset, leaving the background unchanged.
+with SwiftShader Vulkan and reduced to 640×360. The sky and grains share
+the light direction in `shaders/desert_light.hlsli`. As the sun drops,
+the direct light warms while the sky fill keeps the shaded face cool.
+Windward ripple normals tilt with the material texture.
 
-| Previous (76a6873) | Default light | Light from right (D, offset +0.72) |
+| Default daylight | Low sun (S, Y −0.70) | From right (D, X +0.72) |
 | --- | --- | --- |
-| ![Previous](docs/sand/before.png) | ![Left light](docs/sand/after.png) | ![Right light](docs/sand/right.png) |
+| ![Daylight](docs/sand/after.png) | ![Low sun](docs/sand/low.png) | ![Right light](docs/sand/right.png) |
+
+[Earlier slope lighting at 76a6873](docs/sand/before.png)
 
 ### References
 
