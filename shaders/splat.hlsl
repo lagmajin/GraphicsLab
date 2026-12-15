@@ -79,6 +79,15 @@ float4 desertMineral(uint seed, float2 spawn) {
   return float4(tint, quartz);
 }
 
+// Keep the coverage footprint and the local material coordinates in sync.
+float2 grainRadii(uint seed, float occupancy) {
+  float2 radii = float2(2.20 + 2.20 * hashf(seed * 31u + 5u),
+                        1.60 + 1.80 * hashf(seed * 57u + 11u));
+  radii *= 0.65 + 0.95 * hashf(seed * 777u + 3u);
+  if (iTweakA.w > 0.5) return radii;
+  return radii * lerp(0.42, 0.49, occupancy);
+}
+
 struct VOut {
   float4 pos : SV_POSITION;
   float2 erel : TEXCOORD0;   // ellipse-frame coords (length 1 at grain edge)
@@ -122,10 +131,8 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   float2 center = float2((float)rpx, (float)rpy) / 16.0;
   float ang = hashf(seed * 974634u + 13u) * 6.2831;
   float ca = cos(ang), sa = sin(ang);
-  float2 radii = float2(2.20 + 2.20 * hashf(seed * 31u + 5u),
-                        1.60 + 1.80 * hashf(seed * 57u + 11u));
-  radii *= 0.65 + 0.95 * hashf(seed * 777u + 3u); // wide per-grain size variance (macro relief)
-  if (o.occ <= 0.5) radii *= 0.72; // edge/isolated grains: shrink past silhouette less
+  float2 radii = grainRadii(seed, o.occ);
+  if (iTweakA.w > 0.5 && o.occ <= 0.5) radii *= 0.72;
   float2 local = float2(corner.x * radii.x * 1.6, corner.y * radii.y * 1.6);
   float2 rot = float2(ca * local.x - sa * local.y, sa * local.x + ca * local.y);
   float2 gp = center + rot;
@@ -169,9 +176,16 @@ float2 advBilinear(float2 g, uint2 dim) {
 }
 float4 PSMain(VIn i) : SV_TARGET {
   float d = length(i.erel);
+  bool dry = iTweakA.w <= 0.5;
+  if (dry) {
+    // A shallow three-sided distortion in local space follows grain rotation.
+    float2 u = i.erel / max(d, 1e-4);
+    d *= 1.0 + 0.105 * u.x * (u.x * u.x - 3.0 * u.y * u.y);
+  }
   float fw = max(fwidth(d), 1e-4);
   float covAA = clamp((1.02 - d) / fw * 0.5 + 0.5, 0.0, 1.0); // analytic coverage AA at disc edge
   float alpha = (1.0 - smoothstep(0.40, 1.25, d)) * covAA * lerp(0.80, 1.0, i.occ); // reversed-edge smoothstep was backend-dependent
+  if (dry) alpha = saturate(0.5 + (1.0 - d) / fw);
   if (alpha < 0.02) discard;
 
   uint2 dim = (uint2)iSandGrid.xy;
@@ -184,14 +198,18 @@ float4 PSMain(VIn i) : SV_TARGET {
                + distBilinear(i.gridF - float2(0.0, 2.0), dim)) / 6.0;
   float exposure = exp(-distA * 0.028);
 
-  float2 radii = float2(2.20 + 2.20 * hashf(i.seed * 31u + 5u),
-                        1.60 + 1.80 * hashf(i.seed * 57u + 11u));
-  radii *= 0.65 + 0.95 * hashf(i.seed * 777u + 3u); // must match VSMain exactly
+  float2 radii = grainRadii(i.seed, i.occ);
   float ang = hashf(i.seed * 974634u + 13u) * 6.2831;
   float ca = cos(ang), sa = sin(ang);
   float2 woff = float2(ca * i.erel.x * radii.x - sa * i.erel.y * radii.y,
                        sa * i.erel.x * radii.x + ca * i.erel.y * radii.y);
   float3 n = normalize(float3(-woff.x * 1.6, -woff.y * 1.6, 1.0));
+
+  if (dry) {
+    // The short axis of an ellipsoid has the steeper normal gradient.
+    float2 grad = i.erel * min(radii.x, radii.y) / radii;
+    n = normalize(float3(ca * grad.x - sa * grad.y, sa * grad.x + ca * grad.y, 0.82));
+  }
 
   float uwMode = iTweakA.w; // set by host from shader selection (1 = underwater)
   float3 deepCol = uwMode > 0.5 ? float3(0.30, 0.27, 0.18) : float3(0.44, 0.27, 0.135);
@@ -202,6 +220,7 @@ float4 PSMain(VIn i) : SV_TARGET {
   // (Previously bilinearly interpolated across neighbours, which compressed/
   // blurred the texture on travelled dune grains while floor grains - whose
   // adv equals their position - stayed sharp: inconsistent grain scale.)
+  float groove = 1.0;
   float2 advBase = (i.adv.x < 0.5 && i.adv.y < 0.5) ? i.gridF : i.adv;
   float2 mPix = advBase + i.erel * radii;
   mPix.x += i.vel * (1.0 - i.occ) * 2.0; // velocity-aligned texture offset for flowing grains
@@ -213,7 +232,8 @@ float4 PSMain(VIn i) : SV_TARGET {
     float4 atlas = SandAtlas.Sample(SandSamp, mPix / 96.0);
     albedo *= (0.78 + 0.45 * atlas.r) * (0.66 + 0.50 * atlas.g);
     float3 nAtlas = normalize(float3((atlas.b * 2.0 - 1.0) * 1.4, (atlas.a * 2.0 - 1.0) * 1.4, 0.60));
-    n = normalize(lerp(n, nAtlas, 0.80 * (0.35 + 0.65 * exposure)));
+    groove = saturate((atlas.g - 0.62) / 0.38);
+    n = normalize(lerp(n, nAtlas, dry ? 0.36 : 0.80 * (0.35 + 0.65 * exposure)));
   }
 
   // Face-scale patterns now live in the splat layer (it is the primary surface):
@@ -276,13 +296,20 @@ float4 PSMain(VIn i) : SV_TARGET {
     float3 sunlight = lerp(float3(1.20, 1.05, 0.82), float3(1.55, 0.69, 0.26), lowSun);
     skylight *= lerp(float3(1, 1, 1), float3(0.60, 0.62, 0.82), lowSun);
     float3 direct = sunlight * wrap * sun * (1.0 - 0.45 * hollow * band);
-    lit = albedo * (bounce + skylight + direct);
+    // Approximate contact darkening where packed rims meet atlas grooves.
+    float rim = smoothstep(0.50, 1.04, d);
+    float contact = settled * (0.31 * rim + 0.24 * (1.0 - groove));
+    // Warm diffuse fill in packed layers approximates light scattered by
+    // adjacent grains. Leave the deepest crevices and loose grains unfilled.
+    float3 scatter = float3(0.19, 0.135, 0.085) * settled * (1.0 - rim) * groove;
+    lit = albedo * ((bounce + skylight + scatter) * (1.0 - contact)
+                    + direct * 1.42 * (1.0 - 0.45 * contact));
 
     // Broad frosted highlights with a tighter lobe on pale quartz.
     float3 H = normalize(L + float3(0, 0, 1));
     float nh = saturate(dot(n, H));
-    float frost = 0.035 * pow(nh, 10.0) + i.mineral.a * 0.32 * pow(nh, 36.0);
-    lit += sunlight * 0.85 * frost * exposure * sun;
+    float frost = 0.055 * pow(nh, 12.0) + i.mineral.a * 0.72 * pow(nh, 48.0);
+    lit += sunlight * 0.85 * frost * exposure * sun * (1.0 - contact);
     // Compress bright facets without clipping their hue.
     float peak = max(lit.r, max(lit.g, lit.b));
     float excess = max(peak - 0.78, 0.0);

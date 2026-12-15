@@ -11,6 +11,25 @@ To check motion, pour sand across the crest and follow the pale grains
 down the slope. With the scene settled, vary the horizontal light offset
 (`iTweakB.x`) across +0.36 to check that the brighter face switches sides.
 
+### Grain detail comparison
+
+Both crops show the same 570×480 pixels from the 1280×720 daylight frame.
+Open either image at full size to inspect individual grains.
+
+| Previous (f2e2c86) | Updated dry sand |
+| --- | --- |
+| ![Previous grain detail](docs/sand/grains-before.png) | ![Current grain detail](docs/sand/grains-after.png) |
+
+Dry grains use a seed-based draw order within a 12-cell vertical span.
+Their outlines rotate with the particle. The contact shadow approximation
+uses local occupancy, rim distance and atlas grooves. It does not trace
+individual neighbors. Pale quartz has a narrower highlight.
+
+Rebuild with `./build.ps1` after pulling changes to the CPU atlas or draw
+order. The shared atlas also affects underwater and heightfield tones.
+The standalone regression test in `tests/sand_atlas.cpp` checks the tone
+distribution before mip filtering.
+
 ### Slope lighting comparison
 
 The desert splat pass samples distance to air on both sides of a point

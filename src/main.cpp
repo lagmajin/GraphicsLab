@@ -443,17 +443,24 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
         upload[(size_t)SW * SH + SW + (size_t)SW * SH * 4 + (size_t)i] = rx | (ry << 16);
       }
       renderer->setSandData(upload.data(), (int)upload.size(), 1);
-      // Sorted per-grain instances for the splat pass (painters order by sub-cell
-      // position: lower grains first, falling grains drawn last on top).
+      // Give nearby dry grains a stable depth offset. Strict row order
+      // hides their sunlit upper edges behind the next row's lower rims.
       {
         static std::vector<int> order;
         static std::vector<uint32_t> inst;
+        static std::vector<float> depthKey;
+        depthKey.resize(SW * SH);
         order.clear();
         order.reserve(300000);
-        for (int i = 0; i < SW * SH; ++i)
-          if (SandSim::typeOf(sand.cells[(size_t)i]) == 1) order.push_back(i);
+        for (int i = 0; i < SW * SH; ++i) {
+          if (SandSim::typeOf(sand.cells[(size_t)i]) != 1) continue;
+          uint32_t seed = (sand.cells[(size_t)i] >> 8) & 0xffffu;
+          float layer = float((seed * 2654435761u) >> 16) / 65536.0f;
+          depthKey[i] = sand.rposY[i] + (underwaterMode ? 0.0f : 12.0f * (layer - 0.5f));
+          order.push_back(i);
+        }
         std::sort(order.begin(), order.end(),
-                  [&](int a, int b) { return sand.rposY[(size_t)a] < sand.rposY[(size_t)b]; });
+                  [&](int a, int b) { return depthKey[a] < depthKey[b]; });
         inst.clear();
         inst.reserve(order.size() * 4);
         for (int idx : order) {

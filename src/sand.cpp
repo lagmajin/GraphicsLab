@@ -1,3 +1,5 @@
+#include <cstddef>
+#include <cstring>
 #include "sand.h"
 #include <cmath>
 #include <algorithm>
@@ -260,12 +262,13 @@ bool generateSandAtlas(std::vector<uint8_t>& outPacked, int& outW, int& outH, in
       float edge = sqrtf(f2) - sqrtf(f1);
       float groove = edge < 0.0f ? 0.0f : (edge > 0.35f ? 1.0f : edge / 0.35f);
       groove = groove * groove * (3.0f - 2.0f * groove);
-      float tone = 0.72f + 0.5f * idh;
+      // Preserve the old mean (~0.44) across consumers without clipping bright grains.
+      float tone = 0.06f + 0.76f * idh;
       float ao = 0.62f + 0.38f * groove;
       float inv = 1.0f / sqrtf(mr.x * mr.x + mr.y * mr.y + 0.36f);
       float nx = -mr.x * 1.4f * inv, ny = -mr.y * 1.4f * inv;
       size_t o = ((size_t)y * AW + x) * 4;
-      level[o + 0] = (uint8_t)std::clamp(tone, 0.0f, 1.0f) * 255.0f;
+      level[o + 0] = static_cast<uint8_t>(std::clamp(tone, 0.0f, 1.0f) * 255.0f + 0.5f);
       level[o + 1] = (uint8_t)(ao * 255.0f);
       level[o + 2] = (uint8_t)((nx * 0.5f + 0.5f) * 255.0f);
       level[o + 3] = (uint8_t)((ny * 0.5f + 0.5f) * 255.0f);
