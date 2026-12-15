@@ -45,4 +45,27 @@ int main() {
   check(frame.instances.empty() && frame.crestY == 35);
   clip.build(1, bed, frame);
   check(frame.instances == last);
+
+  // One landing and one lateral release, separated on the surface.
+  bytes = "MPM1";
+  count = 2;
+  for (int t = 1; t <= MpmClip::duration; ++t) {
+    float pair[] = {120, 3.5f, 0, t < 5 ? -1.6f : 0.f,
+                    130, 3.5f, t < 5 ? 0.f : 0.45f, 0};
+    bytes.append(reinterpret_cast<char*>(&count), 4);
+    bytes.append(reinterpret_cast<char*>(pair), sizeof(pair));
+  }
+  check(load(bytes));
+  clip.build(4, bed, frame);
+  check(!frame.hasDust && bed.ejecta.empty());
+  clip.build(5, bed, frame);
+  check(frame.hasDust && bed.ejecta.size() == 2);
+  check(frame.instances.size() == 16 && ((frame.instances[9] >> 16) & 255u) == 255);
+  check(bed.ejecta.back().vx > 0);
+  auto dust = bed.dust;
+  auto impact = frame.instances;
+  clip.build(720, bed, frame);
+  check(!frame.hasDust && bed.ejecta.empty() && frame.instances.size() == 8);
+  clip.build(5, bed, frame);
+  check(frame.instances == impact && bed.dust == dust);
 }

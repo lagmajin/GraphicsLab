@@ -5,6 +5,7 @@
 #include <cmath>
 #include <istream>
 #include <string>
+#include <utility>
 
 // Little-endian cache written by tools/mpm/bake.py. Stable index = material ID.
 class MpmClip {
@@ -12,6 +13,11 @@ class MpmClip {
   static_assert(sizeof(Point) == 16);
   std::vector<std::vector<Point>> frames;
   std::vector<uint32_t> spawn;
+  struct Detail {
+    std::vector<SandSim::Ejecta> grains;
+    std::vector<std::pair<int,float>> dust;
+  };
+  std::vector<Detail> details;
 public:
   static constexpr int duration = 720;
   bool load(std::istream& in) {
@@ -41,23 +47,27 @@ public:
         spawn.push_back(SandSim::packAdv(int(p.x), int(p.y)));
       }
     frames.swap(data);
+    bakeDetail();
     return true;
   }
 
-  void build(int tick, SandSim& bed, SandFrame& frame) const {
-    const auto& points = frames[std::clamp(tick, 0, duration)];
-    // A conservative height proxy for shadows only. The particles themselves
+private:
+  using Profile = std::array<int, SandSim::W>;
+  static Profile surface(const std::vector<Point>& points, SandSim& bed, bool contacts = false) {
+    // A conservative height proxy for shadows and secondary contacts. The particles themselves
     // never get snapped to this grid, including multiple points in one cell.
     constexpr int floorY = SandSim::studioFloor;
-    std::array<int, SandSim::W> top{};
+    Profile top{};
     top.fill(floorY-1);
     for (auto p : points) {
       if (p.vy < -0.65f || p.vy > 0.65f) continue;
       for (int x = int(p.x)-1; x <= int(p.x)+1; ++x)
         top[x] = std::max(top[x], int(p.y));
     }
+    Profile supported = top;
     for (int x = 480; x < 800; ++x) {
       int h = std::min(top[x], std::max(top[x-2], top[x+2])+1);
+      supported[x] = h;
       for (int y = floorY; y < 186; ++y) {
         int i = y*SandSim::W+x;
         bed.cells[i] = y <= h ? SandSim::make(1, uint32_t(i)&65535u) : 0;
@@ -65,6 +75,75 @@ public:
         bed.rposY[i] = y+0.5f;
       }
     }
+    return contacts ? supported : top;
+  }
+
+  // Bake secondary motion once. Seeking, stepping and dropping presentation
+  // frames all sample the same contacts, without changing the MPM cache.
+  void bakeDetail() {
+    SandSim fx;
+    fx.initStudio();
+    details.clear();
+    details.resize(frames.size());
+    for (int t = 3; t <= duration; ++t) {
+      const auto& now = frames[t];
+      auto h = surface(now, fx, true);
+      fx.advanceEjecta();
+      std::array<bool, SandSim::W/2> used{};
+      for (size_t i = 0; i < frames[t-3].size(); ++i) {
+        auto p = now[i];
+        int x = int(p.x);
+        float gap = p.y - (h[x]+1);
+        if (gap < -2 || gap > 6 || used[x/2]) continue;
+        auto prev = frames[t-1][i];
+        auto before = frames[t-3][i];
+        bool landing = prev.vy < -1.2f && p.vy >= -1.2f && before.vy < -1.6f;
+        bool sliding = std::abs(prev.vx) < 0.38f && std::abs(p.vx) >= 0.38f &&
+                       gap > -1.2f && gap < 1.5f;
+        if (!landing && !sliding) continue;
+        uint32_t id = uint32_t(i*40503 + t*7919) & 65535u;
+        if (sliding && !landing && id%2 != 0) continue;
+        used[x/2] = true;
+        float loss = std::max(0.f, before.vy*before.vy - p.vy*p.vy);
+        float energy = landing ? std::clamp(loss/3.f, 0.15f, 1.f) : 0.16f;
+        float downhill = float(h[x-3] - h[x+3]);
+        float sign = std::abs(p.vx) > 0.1f ? std::copysign(1.f,p.vx) :
+                     (downhill != 0 ? std::copysign(1.f,downhill) : (id & 1u ? 1.f : -1.f));
+        float y = float(h[x]+1);
+        float fines = 1.f - SandSim::grainSize(id);
+        if (landing && fx.puffs.size() < 512 && (id & 2u)) {
+          float drift = 0.24f*p.vx + sign*(0.12f + 0.36f*fines);
+          fx.puffs.push_back({p.x,y+1.5f,drift,0.13f+0.25f*energy*fines,
+                              energy*(0.16f+0.38f*fines),0});
+        }
+        if (fx.ejecta.size() >= SandSim::maxEjecta) continue;
+        float radius = 0.19f - 0.085f*fines;
+        float vx = 0.34f*p.vx + sign*(0.2f+energy*(0.21f+0.54f*fines));
+        float vy = energy*(0.24f+0.64f*SandSim::grainSize(id^0x32efu));
+        // Only the high-energy tail clears the feed and the rough surface.
+        bool bounce = landing && energy > 0.4f && id%4 == 0;
+        if (bounce) {
+          vx += sign*(0.35f+0.38f*fines);
+          vy += 0.52f+0.44f*energy;
+        }
+        fx.ejecta.push_back({p.x,y+radius+(bounce ? 1.25f : 0.3f),vx,vy,id,0,radius,0});
+      }
+      fx.advanceDust();
+      auto& d = details[t];
+      d.grains = fx.ejecta;
+      for (int j = 0; j < int(fx.dust.size()); ++j)
+        if (fx.dust[j] > 0) d.dust.emplace_back(j, fx.dust[j]);
+    }
+  }
+
+public:
+  void build(int tick, SandSim& bed, SandFrame& frame) const {
+    tick = std::clamp(tick, 0, duration);
+    const auto& points = frames[tick];
+    auto top = surface(points, bed);
+    std::fill(bed.dust.begin(), bed.dust.end(), 0.f);
+    for (auto [j, density] : details[tick].dust) bed.dust[j] = density;
+    bed.ejecta.clear();
     frame.build(bed);
     auto& out = frame.instances;
     out.clear();
@@ -79,5 +158,7 @@ public:
       out.push_back(spawn[i]);
       out.push_back(SandSim::packAdv(int(p.vx*1024), int(p.vy*1024)));
     }
+    bed.ejecta = details[tick].grains;
+    frame.appendEjecta(bed);
   }
 };

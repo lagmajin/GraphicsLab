@@ -130,16 +130,18 @@ void SandFrame::build(const SandSim& sand, bool underwaterMode, bool heightfield
       inst.push_back(grid[SW * SH * 4 + SW + idx]);
     }
   }
-  if (sand.studio && !underwaterMode) {
-    // Velocity byte 255 is reserved for single-grain secondary instances.
-    for (const auto& e : sand.ejecta) {
-      instances.push_back(uint32_t(e.x * 16 + 0.5f) | (uint32_t(e.y * 16 + 0.5f) << 16));
-      instances.push_back(e.seed | (255u << 16));
-      instances.push_back(SandSim::packAdv(int(e.x), int(e.y)));
-      float fade = std::min(1.0f, (SandSim::ejectaLife - e.age) / 24.0f);
-      uint32_t radius = uint32_t(e.radius * fade * 4096 + 0.5f);
-      uint32_t angle = uint32_t(int(e.angle * (65536.0f / 6.2831853f))) & 65535u;
-      instances.push_back(radius | (angle << 16));
-    }
+  if (sand.studio && !underwaterMode) appendEjecta(sand);
+}
+
+void SandFrame::appendEjecta(const SandSim& sand) {
+  // Velocity byte 255 is reserved for single-grain secondary instances.
+  for (const auto& e : sand.ejecta) {
+    instances.push_back(uint32_t(e.x * 16 + 0.5f) | (uint32_t(e.y * 16 + 0.5f) << 16));
+    instances.push_back(e.seed | (255u << 16));
+    instances.push_back(SandSim::packAdv(int(e.x), int(e.y)));
+    float fade = std::min(1.0f, (SandSim::ejectaLife - e.age) / 24.0f);
+    uint32_t radius = uint32_t(e.radius * fade * 4096 + 0.5f);
+    uint32_t angle = uint32_t(int(e.angle * (65536.0f / 6.2831853f))) & 65535u;
+    instances.push_back(radius | (angle << 16));
   }
 }

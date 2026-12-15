@@ -8,6 +8,8 @@ struct SandFrame {
   bool hasDust = false;
   void build(const SandSim& sand, bool underwaterMode = false, bool heightfieldMode = false);
 
+  void appendEjecta(const SandSim& sand);
+
 private:
   std::vector<int> dist, order;
   std::vector<int> counts;

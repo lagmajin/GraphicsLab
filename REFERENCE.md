@@ -34,6 +34,19 @@ simulation data packed at 1/64 display-cell precision. Instance byte 254
 selects this path. The final word stores signed velocity at 1/1024 cell
 per frame. No cache is needed for the default CA scene.
 
+### Secondary motion in MPM playback
+
+![Same MPM frame at five seconds, before (left) and after (right) adding dust and loose grains](docs/sand/mpm-impact.png)
+
+Loading a clip also builds a CPU cache of loose disks and sparse optical
+depth samples. A downward speed threshold crossing near the supported
+surface triggers an impact. Loss of vertical kinetic energy over three
+ticks controls its strength. Lateral acceleration near the surface can
+release a rolling grain without raising dust. Each two-cell interval emits
+at most once per tick. The disks use the Studio friction solver and a
+filtered height profile for contact. Neither disks nor dust feed back
+into the recorded material points. The cache format on disk is unchanged.
+
 ## Studio surface contacts and quartz (`-Studio`)
 
 The bulk is a falling-sand cellular automaton. Each grid packet still
