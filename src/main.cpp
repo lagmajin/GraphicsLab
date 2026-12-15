@@ -141,6 +141,8 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
   bool sandMode = false;
   bool startPaused = false;
   bool pourMode = false;
+  bool studio = false;
+  bool rightKey = false;
   bool showcase = false;
   bool closeUp = false;
   bool fixedLight = false;
@@ -158,6 +160,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     sandMode = cmd.find("--sand") != std::string::npos;
     startPaused = cmd.find("--pause") != std::string::npos;
     pourMode = cmd.find("--pour") != std::string::npos;
+    studio = sandMode && cmd.find("--studio") != std::string::npos;
     closeUp = sandMode && cmd.find("--closeup") != std::string::npos;
     showcase = sandMode && cmd.find("--showcase") != std::string::npos;
     fixedLight = cmd.find("--fixedlight") != std::string::npos;
@@ -229,13 +232,15 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     return 1;
   }
 
+  studio = studio && fs::path(shaderPath).filename() == "03_sand.hlsl";
+  if (studio && !pourMode) showcase = true;
   SandSim sand;
   SandFrame frame;
   // Replaying the 2,400 growth steps on every reset stalls the UI.
   // Keep one pristine copy only in interactive sand sessions.
   std::unique_ptr<SandSim> initialSand;
   if (sandMode) {
-    sand.initScene();
+    if (studio) sand.initStudio(); else sand.initScene();
     if (!headless) initialSand = std::make_unique<SandSim>(sand);
   }
   const bool startShowcase = showcase;
@@ -329,6 +334,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     if (sandMode && !heightfieldMode && !underwaterMode) {
       std::string title = useVulkan ? "ShaderLab [Vulkan]" : "ShaderLab [DX12]";
       title += " - P: pour   C: close-up   Space: pause   .: step   R: restart   WASD: sun";
+      if (studio) title += "   L: switch key light";
       SetWindowTextA(g_hwnd, title.c_str());
     } else SetWindowTextA(g_hwnd, useVulkan ? "ShaderLab [Vulkan] OK - drag=mouse, WASD/QE=tweakB, R=reset, F=fullscreen, Esc=quit"
                                      : "ShaderLab [DX12] OK - drag=mouse, WASD/QE=tweakB, R=reset, F=fullscreen, Esc=quit");
@@ -371,7 +377,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     auto key = [focused](int code) { return focused ? GetAsyncKeyState(code) : 0; };
     if (sandMode && (key('P') & 1)) {
       if (showcase) {
-        auto light = SandShowcase::light(sceneStep, fixedLight);
+        auto light = SandShowcase::light(sceneStep, fixedLight || studio);
         g_tweakBX += light.first;
         g_tweakBY += light.second;
         pourMode = sceneStep < SandShowcase::pourSteps;
@@ -387,7 +393,9 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     if (key('E') & 0x8000) g_tweakBZ += dt;
     if (key('R') & 1) {
       if (initialSand) sand = *initialSand;
+      else if (studio) sand.initStudio();
       else if (sandMode) sand.initScene();
+      rightKey = false;
       showcase = startShowcase;
       pourMode = startPour;
       sceneStep = 0;
@@ -419,19 +427,27 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
       if (key('C') & 1) closeUp = !closeUp;
       bool detail = closeUp && !heightfieldMode && !underwaterMode;
       // Both passes and the brush use this same bottom-left view rectangle.
-      if (detail) {
+      if (studio) {
+        if (key('L') & 1) rightKey = !rightKey;
+        if (rightKey) u.iTweakBX += 1.66f;
+        u.sandFloor = SandSim::studioFloor;
+        u.viewWidth = detail ? 128.0f : 224.0f;
+        u.viewHeight = u.viewWidth * 9 / 16;
+        u.viewX = (SandSim::W - u.viewWidth) * 0.5f;
+        u.viewY = detail ? 30.0f : 18.0f;
+      } else if (detail) {
         u.viewX = 345.0f; u.viewY = 340.0f;
         u.viewWidth = 560.0f; u.viewHeight = 315.0f;
       }
-      int gx = int(u.viewX + g_mouseX * (detail ? u.viewWidth : float(SandSim::W)));
-      int gy = int(u.viewY + g_mouseY * (detail ? u.viewHeight : float(SandSim::H)));
+      int gx = int(u.viewX + g_mouseX * ((studio || detail) ? u.viewWidth : float(SandSim::W)));
+      int gy = int(u.viewY + g_mouseY * ((studio || detail) ? u.viewHeight : float(SandSim::H)));
       bool shift = (key(VK_SHIFT) & 0x8000) != 0;
       if (key(VK_LBUTTON) & 0x8000) {
-        sand.stamp(gx, gy, detail ? 6 : 13, 1, shift);
+        sand.stamp(gx, gy, studio ? (detail ? 1 : 2) : detail ? 6 : 13, 1, shift);
         frameDirty = true;
       }
       if (key(VK_RBUTTON) & 0x8000) {
-        sand.stamp(gx, gy, detail ? 4 : 10, 2, shift);
+        sand.stamp(gx, gy, studio ? 1 : detail ? 4 : 10, 2, shift);
         frameDirty = true;
       }
       // One fixed step per offline showcase frame, independent of GPU speed.
@@ -455,7 +471,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
       simLast = simNow;
       if (showcase) {
         // A single daylight sweep over 720 simulation ticks, then hold sunset.
-        auto [lightX, lightY] = SandShowcase::light(sceneStep, fixedLight);
+        auto [lightX, lightY] = SandShowcase::light(sceneStep, fixedLight || studio);
         u.iTweakBX += lightX;
         u.iTweakBY += lightY;
       }

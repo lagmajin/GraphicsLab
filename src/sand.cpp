@@ -16,8 +16,15 @@ void SandSim::clear() {
   dust.assign(DustW * DustH, 0.0f);
   puffs.clear();
   rngState = 12345;
+  studio = false;
   pourTick = 0;
   frictionOn = true;
+}
+
+void SandSim::initStudio() {
+  clear();
+  studio = true;
+  for (int x = 0; x < W; ++x) atRef(x, studioFloor - 1) = make(2, 0);
 }
 
 void SandSim::initScene() {
@@ -74,7 +81,7 @@ void SandSim::stamp(int cx, int cy, int radius, uint8_t type, bool erase) {
     for (int dx = -radius; dx <= radius; ++dx) {
       if (dx * dx + dy * dy > radius * radius) continue;
       int x = cx + dx, y = cy + dy;
-      if (x < 1 || x >= W - 1 || y < 1 || y >= H - 1) continue;
+      if ((studio && y < studioFloor) || x < 1 || x >= W - 1 || y < 1 || y >= H - 1) continue;
       uint32_t& c = atRef(x, y);
       if (erase) { freeFall[(size_t)y * W + x] = 0; c = 0; advRef(x, y) = 0; continue; }
       if (typeOf(c) == 0) {
@@ -95,7 +102,11 @@ void SandSim::pourStep() {
   float t = float(pourTick++) / 60.0f;
   float cx = W * 0.54f + 5.0f * sinf(2.4f * t) + 1.4f * sinf(7.1f * t);
   float radius = 9.0f + 1.8f * sinf(4.1f * t) + 0.9f * sinf(11.3f * t);
-  int y = nozzleY;
+  if (studio) {
+    cx = W * 0.5f + 1.6f * sinf(2.3f * t) + 0.55f * sinf(6.7f * t);
+    radius *= 0.80f;
+  }
+  int y = studio ? studioNozzle : nozzleY;
   for (int x = int(cx) - 13; x <= int(cx) + 13; ++x) {
     float u = (x - cx) / radius;
     float chance = 0.83f * expf(-2.0f * u * u);

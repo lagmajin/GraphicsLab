@@ -11,6 +11,23 @@ To check motion, pour sand across the crest and follow the pale grains
 down the slope. With the scene settled, vary the horizontal light offset
 (`iTweakB.x`) across +0.36 to check that the brighter face switches sides.
 
+## Tabletop lighting study
+
+| Left key | Right key |
+| --- | --- |
+| ![Left key](docs/sand/studio-left.png) | ![Right key](docs/sand/studio-right.png) |
+
+Use `-Studio` and pause at step 300 (5 seconds). Toggle **L** without
+advancing the simulation. Both images use the same camera, feed, grain
+seeds and dust. The key moves across the pile and the projected shadow
+should move to the opposite side of the floor.
+
+The tabletop is a 2D approximation. The scene starts with a single
+protected row of wall cells. The supported column heights drive a slope
+filter that widens below the crest and a soft shadow on the tabletop.
+The visible fine texture is sampled in each grain's local coordinates.
+The camera spans 224 × 126 cells, or 128 × 72 with **C**.
+
 ## Replaying the 2D desert
 
 | First frame | Step 660 |

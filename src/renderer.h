@@ -8,7 +8,7 @@
 // matches in both DXIL and SPIR-V:
 //   cbuffer Params : register(b0) { float4 iTime; float4 iResolution; float4 iMouse; float4 iTweakA; float4 iTweakB; float4 iSandGrid; };
 struct Uniforms {
-  float iTime;        float sandDust; float _p0[2];
+  float iTime;        float sandDust; float sandFloor; float _p0;
   float iResolutionX; float iResolutionY; float viewWidth; float viewHeight;
   float iMouseX;      float iMouseY;      float viewX; float viewY;
   float iTweakAX;     float iTweakAY;     float iTweakAZ; float iTweakAW;

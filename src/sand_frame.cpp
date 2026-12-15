@@ -59,6 +59,7 @@ void SandFrame::build(const SandSim& sand, bool underwaterMode, bool heightfield
           if (sand.rposY[idx] > y + 0.9f || SandSim::typeOf(sand.cells[idx - SW]) == 0)
             continue;
         }
+        if (sand.studio && tt == 1 && sand.falling(x,y)) continue;
         if (tt == 1 || tt == 2) {
           upload[(size_t)SW * SH + x] = (uint32_t)y;
           if (y > bestY) { bestY = y; bestX = x; }

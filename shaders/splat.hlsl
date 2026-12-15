@@ -1,4 +1,3 @@
-#include "desert_light.hlsli"
 // Instanced soft grain splats: one quad per sand grain, generated in the
 // vertex shader from the SandGrid buffer (no per-cell instance buffer upload).
 // Each grain is an irregular ellipse (seed-driven centre jitter / orientation /
@@ -13,6 +12,7 @@ cbuffer Params : register(b0) {
   float4 iTweakB;
   float4 iSandGrid;
 };
+#include "desert_light.hlsli"
 StructuredBuffer<uint> SandGrid : register(t1);
 StructuredBuffer<uint4> InstBuf : register(t2); // sorted per-grain instances (rpos, seed/vel/occ, adv, texOff)
 Texture2D SandAtlas : register(t3);
@@ -85,6 +85,7 @@ float2 grainRadii(uint seed, float occupancy) {
                         1.60 + 1.80 * hashf(seed * 57u + 11u));
   radii *= 0.65 + 0.95 * hashf(seed * 777u + 3u);
   if (iTweakA.w > 0.5) return radii;
+  if (iTime.z > 0) return radii * lerp(0.16, 0.31, occupancy);
   return radii * lerp(0.36, 0.415, occupancy);
 }
 
@@ -286,6 +287,7 @@ float4 PSMain(VIn i) : SV_TARGET {
   {
     // Keep the normal map fixed on each dry grain as it slides and falls.
     float2 grainUV = i.adv + i.erel * radii + float2(i.seed & 63u, i.seed >> 6);
+    if (iTime.z > 0) grainUV *= 2.15;
     float4 atlas = SandAtlas.Sample(SandSamp, (dry ? grainUV : mPix) / 96.0);
     albedo *= (0.78 + 0.45 * atlas.r) * (0.66 + 0.50 * atlas.g);
     float3 nAtlas = normalize(float3((atlas.b * 2.0 - 1.0) * 1.4, (atlas.a * 2.0 - 1.0) * 1.4, 0.60));
@@ -294,6 +296,7 @@ float4 PSMain(VIn i) : SV_TARGET {
       // Rotate local microfacets with the grain and vary their roughness.
       float2 facet = float2(ca * nAtlas.x - sa * nAtlas.y, sa * nAtlas.x + ca * nAtlas.y);
       float roughness = lerp(0.28, 0.49, hashf(i.seed ^ 0x53a29u));
+      if (iTime.z > 0) roughness += 0.19;
       n = normalize(lerp(n, float3(facet, nAtlas.z), roughness));
     } else {
       n = normalize(lerp(n, nAtlas, 0.80 * (0.35 + 0.65 * exposure)));
@@ -383,6 +386,34 @@ float4 PSMain(VIn i) : SV_TARGET {
     float nh = saturate(dot(n, H));
     float frost = 0.035 * pow(nh, 14.0) + i.mineral.a * 1.15 * pow(nh, 72.0);
     lit += sunlight * 0.85 * frost * exposure * sun * (1.0 - contact);
+    if (iTime.z > 0) {
+      // A tabletop key, cool fill and thin backlight on exposed facets.
+      // Short probes follow a small heap even when its base is close to air.
+      // Widen the slope filter toward the base to roll the highlight
+      // across the pile instead of splitting it into two flat triangles.
+      int x = clamp(int(i.gridF.x), 48, int(dim.x)-49);
+      uint base = dim.x * dim.y;
+      float height = float(int(SandGrid[base+x])) + 1 - iTime.z;
+      float span = clamp(9 + 0.92 * (height - i.gridF.y + iTime.z), 9, 46);
+      float gradient = 0;
+      [unroll] for (int tap=1; tap<=4; ++tap) {
+        int dx = max(1, int(span * tap * 0.25));
+        gradient += (float(int(SandGrid[base+x+dx])) - float(int(SandGrid[base+x-dx]))) / (8.0 * dx);
+      }
+      float3 bed = normalize(float3(-gradient, 0.83, 0.45 + span * 0.014));
+      float key = lerp(saturate(dot(bed,L)), 0.80, i.shading.y);
+      float packing = saturate(i.occ * 1.45) * (1.0 - i.shading.y);
+      float occlusion = (1.0 - 0.42 * rim) * (1.0 - 0.32 * i.shading.x);
+      float3 fill = float3(0.14,0.18,0.25) + float3(0.13,0.075,0.031) * (1.0 - n.y);
+      float3 keyColor = float3(1.40,1.26,1.10);
+      float back = pow(saturate(dot(n, normalize(float3(-L.x,0.55,0.12)))), 5.0);
+      lit = albedo * (fill * (1 - 0.24 * packing) + keyColor * key * (0.25 + 1.18 * diff) * ridge);
+      lit *= lerp(1.0, occlusion, 0.45 + 0.55 * packing);
+      lit += (keyColor * frost * key + float3(0.30,0.25,0.19) * back) * exposure * occlusion;
+      // Fine interstitial sand softens large grain boundaries at rest.
+      lit = lerp(lit, albedo * (fill + keyColor * key * 0.59) * (0.7 + 0.42 * groove), 0.22 * packing);
+      lit *= 0.48 + 0.52 * smoothstep(0.0, 3.0, i.gridF.y - iTime.z);
+    }
     // Compress bright facets without clipping their hue.
     float peak = max(lit.r, max(lit.g, lit.b));
     float excess = max(peak - 0.78, 0.0);

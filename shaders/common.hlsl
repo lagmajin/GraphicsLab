@@ -1,6 +1,6 @@
 // Common uniforms for ShaderLab. Same source compiles to DXIL (DX12) and SPIR-V (Vulkan).
 cbuffer Params : register(b0) {
-  float4 iTime;       // x: seconds, y: active dry-sand dust field
+  float4 iTime;       // x: seconds, y: dust active, z: studio floor height or zero
   float4 iResolution; // xy: viewport pixels, zw: optional dry-sand view size in cells
   float4 iMouse;      // xy: 0..1 (origin bottom-left), zw: dry-sand view origin (cells)
   float4 iTweakA;     // xyz: mouse drag offset (dx, dy, 0)

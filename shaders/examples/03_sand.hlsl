@@ -54,6 +54,42 @@ float impactDust(float2 grid, int2 dim) {
               lerp(dustAt(p + int2(0, 1), dim), dustAt(p + int2(1, 1), dim), f.x), f.y);
 }
 
+// A seamless backdrop and a matte tabletop. Project the supported pile
+// profile along the key direction, softening with distance from contact.
+float3 studioBackdrop(float2 p, float3 L) {
+  float floorY = iTime.z;
+  float2 q = p - float2(iSandGrid.x * 0.5, floorY);
+  float halo = exp(-dot((q + float2(38,-44)) / 100, (q + float2(38,-44)) / 100));
+  float3 back = lerp(float3(0.004,0.005,0.009), float3(0.058,0.071,0.089), halo);
+  float3 table = lerp(float3(0.070,0.063,0.056), float3(0.18,0.152,0.118), halo);
+  float edge = 1.0 - smoothstep(-1.0, 17.0, q.y);
+  if (edge > 0) {
+    int2 dim = gDim();
+    int base = dim.x * dim.y;
+    float z = abs(q.y);
+    float occlusion = 0, shadow = 0;
+    // Trace back from the tabletop to the pile cross-section. Integrate
+    // over a finite emitter so the shadow broadens away from its base.
+    float travel = max(0.0, -q.y) / max(0.08, L.z * 0.42);
+    float penumbra = 0.6 + travel * 0.16;
+    [unroll] for (int j = -6; j <= 6; ++j) {
+      float sx = p.x + travel * L.x + j * penumbra / 4.0;
+      int x = clamp(int(sx), 0, dim.x - 2);
+      float height = lerp(float(int(SandGrid[base+x])), float(int(SandGrid[base+x+1])), frac(sx)) + 1 - floorY;
+      shadow += smoothstep(-penumbra, penumbra, height - travel * L.y)
+              * saturate(height) * (7 - abs(j)) / 49.0;
+    }
+    shadow *= 1.0 - smoothstep(0.0, 1.6, q.y);
+    [unroll] for (int k=-4; k<=4; ++k) {
+      int x = clamp(int(p.x + k * (0.9 + z * 0.28)),0,dim.x-1);
+      occlusion += saturate((float(int(SandGrid[base+x])) + 1 - floorY) / 4.0) / 9.0;
+    }
+    table *= (1.0 - 0.72 * shadow) * (1.0 - 0.90 * occlusion * exp(-z * 0.34));
+    table *= 0.92 + 0.16 * vnoise(p * float2(0.8,4.0));
+  }
+  return lerp(back, table, edge);
+}
+
 float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
   int2 dim = gDim();
   float2 res = iResolution.xy;
@@ -77,6 +113,7 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
   float r2 = dot(sd, sd);
   float3 glow = lerp(float3(1.0, 0.85, 0.58), float3(1.0, 0.50, 0.16), lowSun);
   col += glow * (0.54 * exp(-r2 * 1250.0) + (0.08 + 0.25 * lowSun) * exp(-r2 * 24.0));
+  if (iTime.z > 0) col = studioBackdrop(gridF,L);
   // Light is scattered where falling grains actually struck the surface.
   // Break up the plume with two scales of wind-advected noise.
   if (iTime.y > 0.0) {
@@ -85,13 +122,13 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
       float2 drift = gridF - float2(23.0, 9.0) * t;
       float density = tau * (0.48 + fbm(drift * float2(0.07, 0.10)));
       float3 fines = lerp(float3(0.92, 0.70, 0.43), float3(1.0, 0.51, 0.19), lowSun);
-      col = lerp(col, fines, 0.64 * (1.0 - exp(-density * 1.5)));
+      col = lerp(col, fines, (iTime.z > 0 ? 0.24 : 0.64) * (1.0 - exp(-density * 1.5)));
     }
   }
 
   uint tp = gTypeAt(cell);
 
-  if (tp == 2u) {
+  if (tp == 2u && cell.y >= iTime.z) {
     int bs = 27;
     int2 bc = int2(cell.x / bs, cell.y / bs);
     int2 bl = int2(cell.x % bs, cell.y % bs);
@@ -125,11 +162,16 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
     float depth = gDistB(gridF - 0.5);
     float packedWeight = smoothstep(2.0, 6.0, depth);
     float3 earth = lerp(float3(0.092, 0.051, 0.027), float3(0.21, 0.135, 0.071), exp(-depth * 0.032));
+    if (iTime.z > 0) {
+      float compact = smoothstep(0.8, 3.8, depth);
+      packedWeight = max(compact, packedWeight);
+      earth = float3(0.091,0.055,0.029) * (0.84 + 0.32 * hash2i(int2(gridF * 5)));
+    }
     col = lerp(col, earth, packedWeight);
   }
 
-  float2 vc = uv01 - 0.5;
+  float2 vc = (iTime.z > 0 ? pos.xy / res : uv01) - 0.5;
   col *= 1.0 - 0.18 * dot(vc, vc) * 2.2;
-  col += (hashf((uint)(pos.x) * 12345u ^ (uint)pos.y * 6789u) - 0.5) * 0.012;
+  col += (hashf((uint)(pos.x) * 12345u ^ (uint)pos.y * 6789u) - 0.5) * (iTime.z > 0 ? 0.0016 : 0.012);
   return float4(pow(max(col, 0.0), 1.0 / 2.2), 1.0);
 }

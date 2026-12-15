@@ -68,5 +68,30 @@ int main() {
   frame.build(s);
   require(frame.instances.empty() && frame.crestY == -1 && !frame.hasDust, "Stale empty frame");
   require(frame.grid[pixels] == 0xffffffffu, "Stale column heights");
+  s.initStudio();
+  frame.build(s);
+  require(frame.instances.empty() && frame.crestY == s.studioFloor - 1, "Studio should start empty");
+  s.stamp(s.W / 2, s.studioFloor, 5, 1, true);
+  int emitted = 0;
+  for (int t = 0; t < 720; ++t) {
+    if (t < 350) {
+      s.pourStep();
+      for (int x = 0; x < s.W; ++x) emitted += s.typeOf(s.at(x, s.studioNozzle)) == 1;
+    }
+    s.step();
+    if (t == 79) {
+      frame.build(s);
+      require(!frame.hasDust && frame.crestY == s.studioFloor - 1, "Airborne grains cast a floor shadow");
+    }
+  }
+  frame.build(s);
+  require(emitted > 0 && frame.instances.size() == size_t(emitted) * 4, "Studio lost sand");
+  require(frame.crestY > s.studioFloor + 20 && frame.crestY < s.studioNozzle, "Unexpected pile height");
+  for (int x = 0; x < s.W; ++x) {
+    require(s.typeOf(s.at(x, s.studioFloor - 1)) == 2, "Brush erased the studio floor");
+    require(s.typeOf(s.at(x, s.studioFloor - 2)) == 0, "Sand escaped below the floor");
+  }
+  s.clear();
+  require(!s.studio, "Studio mode survived a clear");
   std::puts("Impact, decay, isolation and frame checks passed.");
 }

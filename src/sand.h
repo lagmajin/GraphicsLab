@@ -42,6 +42,10 @@ struct SandSim {
 
   void clear();
   void initScene();
+  void initStudio();
+  static constexpr int studioFloor = 36, studioNozzle = 145;
+  bool studio = false;
+  bool falling(int x, int y) const { return freeFall[y * W + x] != 0; }
   void pourStep(); // emit once per simulation tick, before step()
   static constexpr int nozzleY = H - 2;
   uint32_t pourTick = 0;
