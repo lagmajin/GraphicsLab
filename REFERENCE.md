@@ -11,7 +11,19 @@ To check motion, pour sand across the crest and follow the pale grains
 down the slope. With the scene settled, vary the horizontal light offset
 (`iTweakB.x`) across +0.36 to check that the brighter face switches sides.
 
-### Falling sand comparison
+### Narrow stream
+
+![Narrow stream hitting the dune](docs/sand/narrow.png)
+
+Run either sand launcher with `-Pour` after rebuilding. The source varies in
+width and position at 60 simulation steps per second. Grains start without
+sideways momentum and can slide after landing. The mouse brush is unchanged.
+
+The sample above shows step 292 with a cropped view of the ridge and a
+vertical light offset of −0.28. The older comparisons below predate the
+narrow stream and the revised grain normals.
+
+### Falling sand comparison (99a5c74)
 
 Both renders use identical positions for 343,076 grains after 340 simulation
 steps with one headless pour burst per step. These are 490×445 crops from
@@ -27,7 +39,7 @@ the projected grain size in the stream. The atlas coordinates follow the
 grain seed and spawn point. The dry height profile skips unsupported and
 falling grains so the dust plume stays on the dune.
 
-### Grain detail comparison
+### Grain detail comparison (99a5c74)
 
 Both crops show the same 570×480 pixels from the 1280×720 daylight frame.
 Open either image at full size to inspect individual grains.

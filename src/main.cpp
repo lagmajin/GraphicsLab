@@ -349,19 +349,6 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
       u.iSandGridX = (float)SandSim::W; u.iSandGridY = (float)SandSim::H;
       int gx = (int)(g_mouseX * SandSim::W), gy = (int)(g_mouseY * SandSim::H);
       bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-      if (pourMode && headless) {
-        // Headless pour: single-grain emitter (no solid stamp disc artifact in
-        // captures). Grains spawn jittered above the crest and free-fall.
-        int ex = (int)(SandSim::W * 0.42f), ey = (int)(SandSim::H * 0.85f);
-        for (int k = 0; k < 14; ++k)
-          sand.stamp(ex + (int)(sand.nextRand() % 31) - 15, ey + (int)(sand.nextRand() % 5) - 2, 1, 1, false);
-      } else if (pourMode) {
-        // Dense narrow stream: small emitter, jittered spawn points, 3 stamps/frame.
-        // Per-grain spawn velocity (rand -1..1) is assigned in stamp().
-        int ex = (int)(SandSim::W * 0.42f), ey = (int)(SandSim::H * 0.85f); // above the crest: grows it taller
-        for (int k = 0; k < 8; ++k)
-          sand.stamp(ex + (int)(sand.nextRand() % 11) - 5, ey + (int)(sand.nextRand() % 5) - 2, 10, 1, false);
-      }
       bool focused = !headless && (GetForegroundWindow() == g_hwnd);
       if (focused && (GetAsyncKeyState(VK_LBUTTON) & 0x8000)) sand.stamp(gx, gy, 13, 1, shift);
       if (focused && (GetAsyncKeyState(VK_RBUTTON) & 0x8000)) sand.stamp(gx, gy, 10, 2, shift);
@@ -372,7 +359,10 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
         simLast = simNow;
         int steps = (int)(simAcc * 60.0);
         if (steps > 3) steps = 3;
-        for (int s = 0; s < steps; ++s) sand.step();
+        for (int s = 0; s < steps; ++s) {
+          if (pourMode) sand.pourStep();
+          sand.step();
+        }
         simAcc -= steps / 60.0;
         if (simAcc > 0.25) simAcc = 0.0;
       } else {

@@ -85,7 +85,7 @@ float2 grainRadii(uint seed, float occupancy) {
                         1.60 + 1.80 * hashf(seed * 57u + 11u));
   radii *= 0.65 + 0.95 * hashf(seed * 777u + 3u);
   if (iTweakA.w > 0.5) return radii;
-  return radii * lerp(0.42, 0.49, occupancy);
+  return radii * lerp(0.36, 0.415, occupancy);
 }
 
 // Read the same sub-cell positions and seed depth order as the draw pass.
@@ -244,8 +244,8 @@ float4 PSMain(VIn i) : SV_TARGET {
   }
 
   float uwMode = iTweakA.w; // set by host from shader selection (1 = underwater)
-  float3 deepCol = uwMode > 0.5 ? float3(0.30, 0.27, 0.18) : float3(0.44, 0.27, 0.135);
-  float3 surfCol = uwMode > 0.5 ? float3(0.85, 0.76, 0.55) : float3(0.52, 0.33, 0.19);
+  float3 deepCol = uwMode > 0.5 ? float3(0.30, 0.27, 0.18) : float3(0.43, 0.28, 0.16);
+  float3 surfCol = uwMode > 0.5 ? float3(0.85, 0.76, 0.55) : float3(0.53, 0.365, 0.225);
   float3 albedo = lerp(deepCol, surfCol, pow(exposure, 0.75));
 
   // Material-space grain texture from THIS grain's advected (spawn) coords.
@@ -267,7 +267,14 @@ float4 PSMain(VIn i) : SV_TARGET {
     albedo *= (0.78 + 0.45 * atlas.r) * (0.66 + 0.50 * atlas.g);
     float3 nAtlas = normalize(float3((atlas.b * 2.0 - 1.0) * 1.4, (atlas.a * 2.0 - 1.0) * 1.4, 0.60));
     groove = saturate((atlas.g - 0.62) / 0.38);
-    n = normalize(lerp(n, nAtlas, dry ? 0.36 : 0.80 * (0.35 + 0.65 * exposure)));
+    if (dry) {
+      // Rotate local microfacets with the grain and vary their roughness.
+      float2 facet = float2(ca * nAtlas.x - sa * nAtlas.y, sa * nAtlas.x + ca * nAtlas.y);
+      float roughness = lerp(0.28, 0.49, hashf(i.seed ^ 0x53a29u));
+      n = normalize(lerp(n, float3(facet, nAtlas.z), roughness));
+    } else {
+      n = normalize(lerp(n, nAtlas, 0.80 * (0.35 + 0.65 * exposure)));
+    }
   }
 
   // Face-scale patterns now live in the splat layer (it is the primary surface):
@@ -319,7 +326,7 @@ float4 PSMain(VIn i) : SV_TARGET {
     float settled = smoothstep(0.25, 0.75, i.occ) * (1.0 - i.shading.y);
     float band = settled * exp(-depth * 0.006);
     float3 face = normalize(float3(-1.35 * slope, 1.0, 0.0));
-    float sun = lerp(0.58, saturate(dot(face, L)), band);
+    float sun = lerp(0.49, saturate(dot(face, L)), band);
     // Estimate how much sky the two sides of a hollow block together.
     float center = distBilinear(probe, dim) * 0.5;
     float hollow = saturate((min(left, right) - center) / radius);
@@ -340,7 +347,7 @@ float4 PSMain(VIn i) : SV_TARGET {
     float3 direct = sunlight * wrap * sun * (1.0 - 0.45 * hollow * band);
     // Approximate contact darkening where packed rims meet atlas grooves.
     float rim = smoothstep(0.50, 1.04, d);
-    float contact = settled * (0.25 * rim + 0.21 * (1.0 - groove));
+    float contact = settled * (0.33 * rim + 0.25 * (1.0 - groove));
     // Warm diffuse fill in packed layers approximates light scattered by
     // adjacent grains. Leave the deepest crevices and loose grains unfilled.
     float3 scatter = float3(0.19, 0.135, 0.085) * settled * (1.0 - rim) * groove;
@@ -350,7 +357,7 @@ float4 PSMain(VIn i) : SV_TARGET {
     // Broad frosted highlights with a tighter lobe on pale quartz.
     float3 H = normalize(L + float3(0, 0, 1));
     float nh = saturate(dot(n, H));
-    float frost = 0.055 * pow(nh, 12.0) + i.mineral.a * 0.72 * pow(nh, 48.0);
+    float frost = 0.035 * pow(nh, 14.0) + i.mineral.a * 1.15 * pow(nh, 72.0);
     lit += sunlight * 0.85 * frost * exposure * sun * (1.0 - contact);
     // Compress bright facets without clipping their hue.
     float peak = max(lit.r, max(lit.g, lit.b));

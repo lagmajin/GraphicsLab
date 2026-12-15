@@ -58,13 +58,15 @@ cbuffer Params : register(b0) {
 
 ## 砂シミュ着色モード (`--sand`)
 
-CPU側の最小砂シミュ（`src/sand.cpp`: 砂/水/壁、320x180）がグリッドをGPUに渡し、
-着色は全て `shaders/examples/03_sand.hlsl` 側で試せます。
+CPU側の最小砂シミュ（`src/sand.cpp`: 砂/水/壁、1280x720）がグリッドをGPUに渡し、
+砂粒の着色は `shaders/splat.hlsl`、背景と粒の隙間は `shaders/examples/03_sand.hlsl` で調整できます。
 
 ```powershell
 .\run_sand_dx12.ps1
 .\run_sand_vulkan.ps1
 ```
+
+どちらも `-Pour` を付けると、稜線の左に細い砂の流れを落とし続けます。例は `.\run_sand_vulkan.ps1 -Pour` です。C++ の更新後は先に `.\build.ps1` を実行してください。
 
 - 左ドラッグ: 砂を出す / 右ドラッグ: 壁 / `Shift`+ドラッグ: 消去 / `R`: 初期シーンに戻す
 - 砂漠では `A/D` で太陽を左右に移動、`W/S` で高度を調整。初期状態から `S` を約0.7秒押すと夕方の色合いになります。

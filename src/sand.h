@@ -40,6 +40,8 @@ struct SandSim {
   static uint32_t make(uint8_t type, uint32_t seed) { return (uint32_t)type | (seed << 8); }
 
   void initScene();
+  void pourStep(); // emit once per simulation tick, before step()
+  uint32_t pourTick = 0;
   void step();
   void stepRange(int x0, int x1, int y0, int y1); // bounded step (used by pour-growth)
   void stamp(int cx, int cy, int radius, uint8_t type, bool erase);

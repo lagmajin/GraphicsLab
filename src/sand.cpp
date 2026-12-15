@@ -77,6 +77,7 @@ void SandSim::initScene() {
   rposX.assign((size_t)W * H, 0.0f);
   rposY.assign((size_t)W * H, 0.0f);
   rngState = 12345;
+  pourTick = 0;
   const float S = W / 960.0f;
   const int ground = (int)(112.0f * S);
   for (int x = 0; x < W; ++x) {
@@ -139,6 +140,22 @@ void SandSim::stamp(int cx, int cy, int radius, uint8_t type, bool erase) {
         rposY[(size_t)y * W + x] = y + 0.5f;
       }
     }
+}
+
+void SandSim::pourStep() {
+  // A gently wandering feed with a dense core and sparse edges. Start with
+  // zero lateral momentum; contact with the slope supplies it on impact.
+  float t = float(pourTick++) / 60.0f;
+  float cx = W * 0.54f + 5.0f * sinf(2.4f * t) + 1.4f * sinf(7.1f * t);
+  float radius = 9.0f + 1.8f * sinf(4.1f * t) + 0.9f * sinf(11.3f * t);
+  int y = int(H * 0.94f);
+  for (int x = int(cx) - 13; x <= int(cx) + 13; ++x) {
+    float u = (x - cx) / radius;
+    float chance = 0.83f * expf(-2.0f * u * u);
+    if (nextRand() % 10000 >= chance * 10000.0f || typeOf(at(x, y)) != 0) continue;
+    stamp(x, y, 0, 1, false);
+    velx[(size_t)y * W + x] = 0;
+  }
 }
 
 void SandSim::step() { stepRange(0, W - 1, 1, H - 1); }
