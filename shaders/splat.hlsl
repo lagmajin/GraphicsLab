@@ -62,6 +62,22 @@ float caustic(float2 p, float t) {
   return pow(clamp(1.0 - edge * 1.6, 0.0, 1.0), 3.0);
 }
 
+// Evaluate once per vertex, constant across both triangles. Spawn-space
+// sediment layers break apart naturally as individual grains avalanche.
+float4 desertMineral(uint seed, float2 spawn) {
+  float warp = vnoise(spawn * float2(0.009, 0.021));
+  float bed = vnoise(float2(spawn.x * 0.015, spawn.y * 0.095 + warp * 2.2));
+  float iron = smoothstep(0.22, 0.84, bed);
+  float3 tint = lerp(float3(1.04, 1.09, 1.16), float3(1.04, 0.88, 0.70), iron);
+  float species = hashf(seed * 2654435761u + 97u);
+  float quartz = smoothstep(0.84, 0.96, species);
+  tint = lerp(tint, float3(1.16, 1.28, 1.48), quartz);
+  if (species < 0.025 + 0.035 * iron) tint *= float3(0.43, 0.48, 0.55); // heavy minerals
+  else if (species < 0.16) tint *= float3(1.10, 0.91, 0.89); // pink feldspar
+  tint *= 0.91 + 0.18 * hashf(seed ^ 0x91e10da5u);
+  return float4(tint, quartz);
+}
+
 struct VOut {
   float4 pos : SV_POSITION;
   float2 erel : TEXCOORD0;   // ellipse-frame coords (length 1 at grain edge)
@@ -71,7 +87,8 @@ struct VOut {
   float occ : TEXCOORD4;     // neighbour occupancy 0..1 (edge fade)
   float2 gridF : TEXCOORD5;  // current grid coords of this pixel (for bilinear dist)
   float vel : TEXCOORD6;     // per-grain horizontal velocity (texture advection)
-  float2 texOff : TEXCOORD7; // velocity-integrated texture offset (cells)
+  float2 texOff : TEXCOORD7;
+  nointerpolation float4 mineral : TEXCOORD8; // RGB tint and quartz weight
 };
 
 VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
@@ -85,6 +102,7 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   o.seed = seed;
   o.cellIdx = 0;
   o.adv = float2((float)(iv.z & 0xFFFFu), (float)((iv.z >> 16) & 0xFFFFu));
+  o.mineral = iTweakA.w > 0.5 ? float4(1, 1, 1, 0) : desertMineral(seed, o.adv);
   o.occ = (float)((iv.y >> 24) & 0xFFu) / 255.0;
   o.vel = (float)((iv.y >> 16) & 0xFFu) - 128.0;
   {
@@ -126,6 +144,7 @@ struct VIn {
   float2 gridF : TEXCOORD5;
   float vel : TEXCOORD6;
   float2 texOff : TEXCOORD7;
+  nointerpolation float4 mineral : TEXCOORD8;
 };
 
 float distAt(int2 c, uint2 dim) {
@@ -227,30 +246,35 @@ float4 PSMain(VIn i) : SV_TARGET {
   float diff = max(dot(n, L), 0.0);
   float wrap = pow(diff * 0.5 + 0.5, 1.6);
   float3 amb = lerp(float3(0.34, 0.22, 0.11), float3(0.32, 0.38, 0.50), n.y * 0.5 + 0.5);
-  float3 lit = albedo * (amb * 1.15 + float3(1.18, 1.04, 0.84) * wrap * 0.72);
+  float3 lit;
   if (uwMode <= 0.5) {
-    // Surface-band slope shading (replaces column shading, which drew a
-    // vertical curtain below the crest): the heightfield slope term applies
-    // only within ~70 cells of the surface (bandW from the distance field),
-    // while the deep interior keeps a neutral factor. Windward/stoss
-    // (slope>0) catches the sun from the left; slip face (slope<0) is darker.
-    // Tuned so surface-band output matches the reference photo palette:
-    // lit #B39169 vs shadow #A78559.
+    albedo *= i.mineral.rgb;
+
+    // Only settled grains inherit the dune normal. Keep airborne grains
+    // independent of the height field directly below them.
     int hx = clamp((int)i.gridF.x, 0, (int)dim.x - 1);
     float slopeRaw = (topSmoothAt(hx + 20, dim) - topSmoothAt(hx - 20, dim)) * (1.0 / 40.0);
-    float bandW = 1.0 - smoothstep(0.0, 70.0, distA);
-    float faceBand = 0.86 + clamp(slopeRaw, -1.0, 1.0) * 0.092;
-    float faceShade = lerp(0.90, faceBand, bandW);
-    // Crest-following ridge shadow: an extra shade just lee of the main
-    // crest, confined to the surface band so it tracks the profile line
-    // instead of extending down the interior column.
-    float gx = i.gridF.x;
-    float ridgeW = bandW * smoothstep(iSandGrid.z + 5.0, iSandGrid.z + 35.0, gx)
-                 * (1.0 - smoothstep(iSandGrid.z + 70.0, iSandGrid.z + 240.0, gx));
-    faceShade *= 1.0 - 0.10 * ridgeW;
-    lit *= faceShade;
-  }
-  if (uwMode > 0.5) {
+    float settled = smoothstep(0.25, 0.75, i.occ);
+    float band = settled * (1.0 - smoothstep(0.0, 70.0, distA));
+    float3 face = normalize(float3(-clamp(slopeRaw, -1.0, 1.0), 1.0, 0.0));
+    float sun = lerp(1.0, saturate(dot(face, L)), band);
+    float sky = lerp(0.42, 1.0, exposure);
+    float3 bounce = float3(0.29, 0.175, 0.090) * (1.0 - 0.45 * n.y);
+    float3 skylight = float3(0.25, 0.32, 0.46) * (0.70 + 0.30 * n.y) * sky;
+    float3 direct = float3(1.02, 0.88, 0.68) * wrap * sun;
+    lit = albedo * (bounce + skylight + direct);
+
+    // Broad frosted highlights with a tighter lobe on pale quartz.
+    float3 H = normalize(L + float3(0, 0, 1));
+    float nh = saturate(dot(n, H));
+    float frost = 0.035 * pow(nh, 10.0) + i.mineral.a * 0.32 * pow(nh, 36.0);
+    lit += float3(1.0, 0.93, 0.80) * frost * exposure * sun;
+    // Compress bright facets without clipping their hue.
+    float peak = max(lit.r, max(lit.g, lit.b));
+    float excess = max(peak - 0.78, 0.0);
+    lit *= (peak - excess + excess / (1.0 + excess / 0.22)) / max(peak, 1e-5);
+  } else {
+    lit = albedo * (amb * 1.15 + float3(1.18, 1.04, 0.84) * wrap * 0.72);
     float cy = i.gridF.y; // instance cellIdx is 0; use sub-cell pixel grid coords
     float depthBelow = max(dim.y * 0.92 - cy, 0.0);
     float ca2 = caustic(mPix * 0.08, iTime.x) * 1.1 + caustic(mPix * 0.22 + 31.0, iTime.x * 1.35) * 0.7;

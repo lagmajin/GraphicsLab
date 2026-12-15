@@ -1,12 +1,21 @@
 # Sand references used for the desert look
 
-Findings applied in `shaders/examples/03_sand.hlsl` (desert mode):
+In desert mode, `shaders/examples/03_sand.hlsl` fills the gaps between grains.
+Tune the visible grains in `shaders/splat.hlsl`. In `desertMineral`, the two
+`tint` endpoints control pale and iron-rich deposits, and the `species`
+thresholds set mineral proportions. The seed and spawn coordinates stay
+with the grain. In `PSMain`, `sun` controls slope lighting and `frost`
+controls surface highlights.
+
+To check motion, pour sand across the crest and follow the pale grains
+down the slope. With the scene settled, vary the horizontal light offset
+(`iTweakB.x`) across +0.36 to check that the brighter face switches sides.
 
 1. **Desert grains are frosted/matte** — wind-polished quartz, uniform in size,
    softer specular than beach sand.
    Source: https://www.microscopeworld.com/blog/sand-under-a-microscope-what-it-really-looks-like/
    Applied: frosted groove shading, rarer/dimmer glints, low per-grain contrast,
-   sparse dark/pale/feldspar-tint grains by Voronoi id.
+   sparse dark/pale/feldspar-tint grains by particle seed.
 
 2. **Dune anatomy** — long gentle windward (stoss) slope with wind ripples,
    sharp crest, steep lee slip face where grains avalanche down.
