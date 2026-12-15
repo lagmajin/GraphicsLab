@@ -22,6 +22,20 @@ advancing the simulation. Both images use the same camera, feed, grain
 seeds and dust. The key moves across the pile and the projected shadow
 should move to the opposite side of the floor.
 
+### Grain scale
+
+| Previous (63f349b) | Fine sand |
+| --- | --- |
+| ![Coarse](docs/sand/studio-coarse.png) | ![Fine](docs/sand/studio-left.png) |
+
+Both views show step 300. The fine feed is narrower and falls faster, so the
+two piles differ in mass. In studio mode the vertex shader draws 36 small
+grains per simulated cell. Only the parent participates in collisions.
+The low bit of the occupancy byte marks sustained free fall. Sliding grains
+keep a compact footprint while falling grains spread along their trajectory.
+Keep `studioGrains` in `src/renderer.h` and the radial divisor in
+`shaders/splat.hlsl` in sync. Rebuild the host before using this shader.
+
 The tabletop is a 2D approximation. The scene starts with a single
 protected row of wall cells. The supported column heights drive a slope
 filter that widens below the crest and a soft shadow on the tabletop.

@@ -72,6 +72,20 @@ int main() {
   frame.build(s);
   require(frame.instances.empty() && frame.crestY == s.studioFloor - 1, "Studio should start empty");
   s.stamp(s.W / 2, s.studioFloor, 5, 1, true);
+  // A fall through several cells in one tick must stop at a one-cell shelf.
+  for (int x = 559; x <= 720; ++x) s.stamp(x, 83, 0, 2, false);
+  for (int x = 560; x < 720; ++x) {
+    s.stamp(x, 125, 0, 1, false);
+    s.velx[125 * s.W + x] = 0;
+  }
+  for (int t = 0; t < 16; ++t) s.step();
+  frame.build(s);
+  require(frame.instances.size() == 160 * 4 && (frame.instances[1] & (1u << 24)), "Missing airborne flag");
+  for (int t = 0; t < 12; ++t) s.step();
+  require(peak(s) > 0, "Fast drop missed shelf impact");
+  for (int x = 560; x < 720; ++x)
+    require(s.typeOf(s.at(x, 84)) == 1, "Fast grain crossed a one-cell shelf");
+  s.initStudio();
   int emitted = 0;
   for (int t = 0; t < 720; ++t) {
     if (t < 350) {
@@ -79,7 +93,7 @@ int main() {
       for (int x = 0; x < s.W; ++x) emitted += s.typeOf(s.at(x, s.studioNozzle)) == 1;
     }
     s.step();
-    if (t == 79) {
+    if (t == 29) {
       frame.build(s);
       require(!frame.hasDust && frame.crestY == s.studioFloor - 1, "Airborne grains cast a floor shadow");
     }

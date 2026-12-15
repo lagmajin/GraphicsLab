@@ -4,6 +4,9 @@
 #include <vector>
 #include <string>
 
+// Keep in sync with the packet radius normalization in splat.hlsl.
+inline constexpr unsigned studioGrains = 36;
+
 // Shared uniform block. Layout is float4-only so HLSL cbuffer packing
 // matches in both DXIL and SPIR-V:
 //   cbuffer Params : register(b0) { float4 iTime; float4 iResolution; float4 iMouse; float4 iTweakA; float4 iTweakB; float4 iSandGrid; };

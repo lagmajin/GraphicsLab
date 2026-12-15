@@ -104,7 +104,7 @@ void SandSim::pourStep() {
   float radius = 9.0f + 1.8f * sinf(4.1f * t) + 0.9f * sinf(11.3f * t);
   if (studio) {
     cx = W * 0.5f + 1.6f * sinf(2.3f * t) + 0.55f * sinf(6.7f * t);
-    radius *= 0.80f;
+    radius *= 0.66f;
   }
   int y = studio ? studioNozzle : nozzleY;
   for (int x = int(cx) - 13; x <= int(cx) + 13; ++x) {
@@ -205,6 +205,13 @@ void SandSim::stepRange(int x0, int x1, int y0, int y1, bool dry) {
       if (t == 1) {
         // fall straight down, keeping horizontal velocity (pour-stream spread)
         if (moveFrom(x, y, x, y - 1)) {
+          // The studio camera is much closer. Accelerate through open
+          // air and test every crossed cell so even thin walls stop a drop.
+          if (studio && dry && !velx[(y - 1) * W + x]) {
+            int extra = std::min(2, int(freeFall[(y - 1) * W + x]) / 9);
+            for (int i = 1; i <= extra; ++i)
+              if (!moveFrom(x, y - i, x, y - i - 1)) break;
+          }
           int vx = velx[(size_t)(y - 1) * W + x];
           if (vx != 0) {
             // Larger grains retain more of the momentum acquired on a slope.
@@ -243,6 +250,20 @@ void SandSim::stepRange(int x0, int x1, int y0, int y1, bool dry) {
           }
         }
         if (moved) continue;
+        // Break the grid's 45-degree staircase. A surface grain can
+        // roll over a supported neighbor if the next two steps are clear.
+        if (studio && dry && typeOf(at(x, y + 1)) == 0) {
+          for (int d : {dir, -dir}) {
+            if (typeOf(at(x + d, y)) || typeOf(at(x + d, y - 1)) != 1 ||
+                typeOf(at(x + 2*d, y)) || typeOf(at(x + 3*d, y - 2))) continue;
+            if (moveFrom(x, y, x + 2*d, y - 1)) {
+              velx[(y - 1) * W + x + 2*d] = int8_t(d);
+              moved = true;
+              break;
+            }
+          }
+          if (moved) continue;
+        }
         velx[(size_t)y * W + x] = 0; // supported: lose momentum
       } else { // water
         if (moveFrom(x, y, x, y - 1)) continue;

@@ -306,7 +306,7 @@ void Dx12Renderer::draw(const Uniforms& u) {
   cmd_->DrawInstanced(3, 1, 0, 0);
   if (splatPso_ && instCount_ > 0) {
     cmd_->SetPipelineState(splatPso_.Get());
-    cmd_->DrawInstanced(6, (UINT)instCount_, 0, 0);
+    cmd_->DrawInstanced(u.sandFloor > 0 ? 6 * studioGrains : 6, (UINT)instCount_, 0, 0);
   }
   b.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
   b.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;

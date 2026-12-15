@@ -85,7 +85,7 @@ float2 grainRadii(uint seed, float occupancy) {
                         1.60 + 1.80 * hashf(seed * 57u + 11u));
   radii *= 0.65 + 0.95 * hashf(seed * 777u + 3u);
   if (iTweakA.w > 0.5) return radii;
-  if (iTime.z > 0) return radii * lerp(0.16, 0.31, occupancy);
+  if (iTime.z > 0) return radii * lerp(0.038, 0.058, occupancy);
   return radii * lerp(0.36, 0.415, occupancy);
 }
 
@@ -148,6 +148,10 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   // z = material (spawn) coords, w = velocity-integrated tex offset packed.
   uint4 iv = InstBuf[iid];
   uint seed = iv.y & 0xFFFFu;
+  // Rotate a low-discrepancy packet with the material, never screen space.
+  uint child = vid / 6;
+  float phase = hashf(seed * 11467u);
+  if (iTime.z > 0) seed = seed * 43u + child;
   o.seed = seed;
   o.shading = 0.0;
   o.adv = float2((float)(iv.z & 0xFFFFu), (float)((iv.z >> 16) & 0xFFFFu));
@@ -163,7 +167,7 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float2(-1, -1), float2(1, -1), float2(-1, 1),
     float2(1, -1), float2(1, 1), float2(-1, 1)
   };
-  float2 corner = corners[vid];
+  float2 corner = corners[vid % 6];
   o.erel = corner * 1.6;
   int rpx = (int)(iv.x & 0xFFFFu); if (rpx >= 32768) rpx -= 65536;
   int rpy = (int)((iv.x >> 16) & 0xFFFFu); if (rpy >= 32768) rpy -= 65536;
@@ -173,6 +177,7 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     // simulation cell even when the rendered grain trails it in free fall.
     int2 cell = int2(o.adv + o.texOff);
     float fall = smoothstep(0.38, 1.65, center.y - (cell.y + 0.5));
+    if (iTime.z > 0 && !(iv.y & (1u << 24))) fall *= 0.12;
     float3 L = desertSun(iTweakB.xy);
     float2 dir = normalize(L.xy);
     float layer = float((seed * 2654435761u) >> 16) / 65536.0;
@@ -185,11 +190,19 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   }
   float ang = hashf(seed * 974634u + 13u) * 6.2831;
   float ca = cos(ang), sa = sin(ang);
+  if (iTime.z > 0) {
+    float a = child * 2.39996323 + 6.2831853 * phase + 0.24 * hashf(seed + 33u);
+    float radius = sqrt((child + hashf(seed + 69u)) / 36.0);
+    float2 spread = lerp(float2(1.02, 1.02), float2(1.8, 7.2), o.shading.y);
+    center += float2(cos(a), sin(a)) * radius * spread;
+    center.y = max(center.y, iTime.z + 0.04);
+  }
   float2 radii = grainRadii(seed, o.occ);
   if (iTweakA.w > 0.5 && o.occ <= 0.5) radii *= 0.72;
   radii *= 1.0 - 0.20 * o.shading.y;
   float2 local = float2(corner.x * radii.x * 1.6, corner.y * radii.y * 1.6);
   float2 rot = float2(ca * local.x - sa * local.y, sa * local.x + ca * local.y);
+  if (iTime.z > 0) rot.y *= 1.0 + 1.75 * o.shading.y;
   float2 gp = center + rot;
   o.gridF = gp;
   float2 uv = gp / float2(dim);
@@ -412,6 +425,10 @@ float4 PSMain(VIn i) : SV_TARGET {
       lit += (keyColor * frost * key + float3(0.30,0.25,0.19) * back) * exposure * occlusion;
       // Fine interstitial sand softens large grain boundaries at rest.
       lit = lerp(lit, albedo * (fill + keyColor * key * 0.59) * (0.7 + 0.42 * groove), 0.22 * packing);
+      // Smooth the dense body while leaving glints on loose surface grains.
+      float3 body = float3(0.49,0.32,0.17) * (fill + keyColor * key * 0.69);
+      lit = lerp(lit, body, 0.36 * packing);
+      lit *= lerp(1.0, 0.74, i.shading.y);
       lit *= 0.48 + 0.52 * smoothstep(0.0, 3.0, i.gridF.y - iTime.z);
     }
     // Compress bright facets without clipping their hue.

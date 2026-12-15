@@ -122,6 +122,8 @@ void SandFrame::build(const SandSim& sand, bool underwaterMode, bool heightfield
       uint32_t seed = (sand.cells[(size_t)idx] >> 8) & 0xFFFF;
       uint32_t w1 = seed | ((uint32_t)(sand.velx[(size_t)idx] + 128) << 16) |
                     ((uint32_t)(occN * 63) << 24);
+      // Distinguish a sustained drop from the render lag of a sliding grain.
+      if (sand.studio) w1 = (w1 & ~(1u << 24)) | (uint32_t(sand.airborne(idx)) << 24);
       inst.push_back(grid[SW * SH * 5 + SW + idx]);
       inst.push_back(w1);
       inst.push_back(sand.adv[(size_t)idx]);

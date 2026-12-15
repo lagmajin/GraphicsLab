@@ -45,6 +45,7 @@ struct SandSim {
   void initStudio();
   static constexpr int studioFloor = 36, studioNozzle = 145;
   bool studio = false;
+  bool airborne(size_t i) const { return freeFall[i] >= 4; }
   bool falling(int x, int y) const { return freeFall[y * W + x] != 0; }
   void pourStep(); // emit once per simulation tick, before step()
   static constexpr int nozzleY = H - 2;

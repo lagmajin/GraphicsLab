@@ -421,7 +421,7 @@ void VulkanRenderer::draw(const Uniforms& u) {
       vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout_, 0, 1, &descSet_, 0, nullptr);
       vkCmdSetViewport(cmd_, 0, 1, &vp2);
       vkCmdSetScissor(cmd_, 0, 1, &sc);
-      vkCmdDraw(cmd_, 6, (uint32_t)instCount_, 0, 0);
+      vkCmdDraw(cmd_, u.sandFloor > 0 ? 6 * studioGrains : 6, (uint32_t)instCount_, 0, 0);
     }
     vkCmdEndRenderPass(cmd_);
   }
