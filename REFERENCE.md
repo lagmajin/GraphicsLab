@@ -11,6 +11,27 @@ To check motion, pour sand across the crest and follow the pale grains
 down the slope. With the scene settled, vary the horizontal light offset
 (`iTweakB.x`) across +0.36 to check that the brighter face switches sides.
 
+## Close-up lighting regression
+
+![Column shading before and after filtering](docs/sand/column-lighting.png)
+
+Left is e6a63a6, right is the filtered profile. Both crops start at
+(1080, 320) in the 1920 × 1080 uncompressed studio close-up at step 300.
+Look at the boundary between the lit and shaded grains below the stream.
+
+The 128-cell view magnifies one column to 15 pixels. Integer lookups
+in the slope and probe width made the light change in vertical strips.
+Keep both the profile coordinates and the probe distances fractional.
+The tabletop contact shadow uses the same cell-center convention. In
+the background pass the distance field blends across air and sand, so
+a binary material boundary cannot cut off a moving grain's shading.
+
+To check for a recurrence, use `-Studio -CloseUp` and step through the
+landing with **Space** and **.**. At 1920 × 1080, compare the mean absolute
+horizontal brightness difference across every 15th pixel boundary with
+the mean across all boundaries. Check several frames since real grain
+edges can also land on the grid.
+
 ## Studio motion
 
 | Step 220, close-up | Step 300, full view |

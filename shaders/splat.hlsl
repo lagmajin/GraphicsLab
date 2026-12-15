@@ -263,6 +263,15 @@ float2 advBilinear(float2 g, uint2 dim) {
   return lerp(lerp(advAtC(c0, dim), advAtC(c0 + int2(1, 0), dim), ff.x),
               lerp(advAtC(c0 + int2(0, 1), dim), advAtC(c0 + int2(1, 1), dim), ff.x), ff.y);
 }
+// The profile is stored at column centers. Sample between them even
+// when the probe radius varies with depth, avoiding full-cell light jumps.
+float profileHeight(float x, uint2 dim) {
+  float u = clamp(x - 0.5, 0.0, float(dim.x - 1));
+  uint a = uint(u), b = min(a + 1u, dim.x - 1u);
+  uint base = dim.x * dim.y;
+  return lerp(float(int(SandGrid[base+a])), float(int(SandGrid[base+b])), frac(u));
+}
+
 float4 PSMain(VIn i) : SV_TARGET {
   float d = length(i.erel);
   bool dry = iTweakA.w <= 0.5;
@@ -424,14 +433,14 @@ float4 PSMain(VIn i) : SV_TARGET {
       // Short probes follow a small heap even when its base is close to air.
       // Widen the slope filter toward the base to roll the highlight
       // across the pile instead of splitting it into two flat triangles.
-      int x = clamp(int(i.gridF.x), 48, int(dim.x)-49);
-      uint base = dim.x * dim.y;
-      float height = float(int(SandGrid[base+x])) + 1 - iTime.z;
-      float span = clamp(9 + 0.92 * (height - i.gridF.y + iTime.z), 9, 46);
+      float x = i.gridF.x;
+      float height = (profileHeight(x - 2.0, dim) + 2 * profileHeight(x, dim)
+                    + profileHeight(x + 2.0, dim)) * 0.25 + 1 - iTime.z;
+      float span = clamp(10 + 0.92 * (height - i.gridF.y + iTime.z), 10, 46);
       float gradient = 0;
       [unroll] for (int tap=1; tap<=4; ++tap) {
-        int dx = max(1, int(span * tap * 0.25));
-        gradient += (float(int(SandGrid[base+x+dx])) - float(int(SandGrid[base+x-dx]))) / (8.0 * dx);
+        float dx = span * (tap + 0.5) / 4.5;
+        gradient += (profileHeight(x+dx, dim) - profileHeight(x-dx, dim)) / (8.0 * dx);
       }
       float3 bed = normalize(float3(-gradient, 0.83, 0.45 + span * 0.014));
       float key = lerp(saturate(dot(bed,L)), 0.80, i.shading.y);

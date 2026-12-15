@@ -73,7 +73,7 @@ float3 studioBackdrop(float2 p, float3 L) {
     float travel = max(0.0, -q.y) / max(0.08, L.z * 0.42);
     float penumbra = 0.6 + travel * 0.16;
     [unroll] for (int j = -6; j <= 6; ++j) {
-      float sx = p.x + travel * L.x + j * penumbra / 4.0;
+      float sx = p.x - 0.5 + travel * L.x + j * penumbra / 4.0;
       int x = clamp(int(sx), 0, dim.x - 2);
       float height = lerp(float(int(SandGrid[base+x])), float(int(SandGrid[base+x+1])), frac(sx)) + 1 - floorY;
       shadow += smoothstep(-penumbra, penumbra, height - travel * L.y)
@@ -81,8 +81,10 @@ float3 studioBackdrop(float2 p, float3 L) {
     }
     shadow *= 1.0 - smoothstep(0.0, 1.6, q.y);
     [unroll] for (int k=-4; k<=4; ++k) {
-      int x = clamp(int(p.x + k * (0.9 + z * 0.28)),0,dim.x-1);
-      occlusion += saturate((float(int(SandGrid[base+x])) + 1 - floorY) / 4.0) / 9.0;
+      float u = clamp(p.x - 0.5 + k * (0.9 + z * 0.28), 0.0, float(dim.x-1));
+      int x = min(int(u), dim.x-2);
+      float h = lerp(float(int(SandGrid[base+x])), float(int(SandGrid[base+x+1])), u-x);
+      occlusion += saturate((h + 1 - floorY) / 4.0) / 9.0;
     }
     table *= (1.0 - 0.72 * shadow) * (1.0 - 0.90 * occlusion * exp(-z * 0.34));
     table *= 0.92 + 0.16 * vnoise(p * float2(0.8,4.0));
@@ -157,15 +159,17 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
       float wave = vnoise(float2(gridF.x * 0.6 - t * 2.2, 3.7));
       col += float3(0.35, 0.45, 0.45) * smoothstep(0.55, 0.95, wave) * 0.7 + 0.12;
     }
-  } else if (tp == 1u) {
+  } else if (tp == 1u || (iTime.z > 0 && tp == 0u)) {
     // Shade cracks over packed sand without filling the gaps in free fall.
     float depth = gDistB(gridF - 0.5);
     float packedWeight = smoothstep(2.0, 6.0, depth);
     float3 earth = lerp(float3(0.092, 0.051, 0.027), float3(0.21, 0.135, 0.071), exp(-depth * 0.032));
     if (iTime.z > 0) {
+      // The interpolated distance already falls to zero in air.
+      // A separate binary cell mask cuts moving squares into the silhouette.
       float compact = smoothstep(0.8, 3.8, depth);
       packedWeight = max(compact, packedWeight);
-      earth = float3(0.091,0.055,0.029) * (0.84 + 0.32 * hash2i(int2(gridF * 5)));
+      earth = float3(0.091,0.055,0.029) * (0.84 + 0.32 * vnoise(gridF * 5));
     }
     col = lerp(col, earth, packedWeight);
   }
