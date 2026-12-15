@@ -40,6 +40,14 @@ int main() {
   check((frame.instances[0]&65535) == 640*64);
   check(((frame.instances[1]>>16)&255) == 254);
   check(int16_t(frame.instances[7]) == -320);
+  // The second point lies to the right of the first. The two probes
+  // must preserve that asymmetry without corrupting material coordinates.
+  auto left = [](uint32_t word) { return (word >> 18) & 127u; };
+  auto right = [](uint32_t word) { return word >> 25; };
+  auto firstUV = frame.instances[2], secondUV = frame.instances[6];
+  check((firstUV & 1023u) == 640 && ((firstUV >> 10) & 255u) == 36);
+  check(right(firstUV) > left(firstUV));
+  check(left(secondUV) > right(secondUV));
   auto last = frame.instances;
   clip.build(0, bed, frame);
   check(frame.instances.empty() && frame.crestY == 35);

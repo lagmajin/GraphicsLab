@@ -136,11 +136,45 @@ private:
     }
   }
 
+  // A continuous optical density field in display cells. Quadratic
+  // splats keep the light probes smooth as points cross cell edges.
+  struct Density {
+    static constexpr int width = 320, height = 160;
+    std::vector<float> field = std::vector<float>(width*height);
+    static std::array<float,3> weights(float x) {
+      float a = 0.5f-x, b = 0.5f+x;
+      return {0.5f*a*a, 0.75f-x*x, 0.5f*b*b};
+    }
+    explicit Density(const std::vector<Point>& points) {
+      // Validated clip bounds leave at least three cells on every side.
+      for (auto p : points) {
+        int x = int(p.x+0.5f), y = int(p.y+0.5f);
+        auto wx = weights(p.x-x), wy = weights(p.y-y);
+        for (int j = -1; j <= 1; ++j)
+          for (int i = -1; i <= 1; ++i)
+            field[(y+j)*width + x+i-480] += wx[i+1]*wy[j+1];
+      }
+    }
+    float sample(float x, float y) const {
+      int k = int(y)*width + int(x)-480;
+      float u = x-int(x), v = y-int(y);
+      return std::lerp(std::lerp(field[k], field[k+1], u),
+                       std::lerp(field[k+width], field[k+width+1], u), v);
+    }
+    uint32_t probe(Point p, float side) const {
+      float nearMass = sample(p.x+side, p.y+0.85f);
+      float farMass = sample(p.x+side*2.1f, p.y+1.8f);
+      float tau = 0.65f*nearMass + 0.35f*farMass;
+      return uint32_t(127.f*tau/(tau+1.55f)+0.5f);
+    }
+  };
+
 public:
   void build(int tick, SandSim& bed, SandFrame& frame) const {
     tick = std::clamp(tick, 0, duration);
     const auto& points = frames[tick];
     auto top = surface(points, bed);
+    const Density density(points);
     std::fill(bed.dust.begin(), bed.dust.end(), 0.f);
     for (auto [j, density] : details[tick].dust) bed.dust[j] = density;
     bed.ejecta.clear();
@@ -155,7 +189,10 @@ public:
       uint32_t occ = uint32_t(std::clamp((top[int(p.x)]+1-p.y)*80,0.f,252.f));
       out.push_back(SandSim::packAdv(int(p.x*64+0.5f), int(p.y*64+0.5f)));
       out.push_back(seed | (254u << 16) | (occ << 24));
-      out.push_back(spawn[i]);
+      // Studio coordinates fit in 10+8 bits. Keep both 7-bit light
+      // probes in the instance so the light can move while paused.
+      uint32_t uv = (spawn[i] & 1023u) | (((spawn[i] >> 16) & 255u) << 10);
+      out.push_back(uv | (density.probe(p,-1) << 18) | (density.probe(p,1) << 25));
       out.push_back(SandSim::packAdv(int(p.vx*1024), int(p.vy*1024)));
     }
     bed.ejecta = details[tick].grains;

@@ -173,6 +173,7 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   o.seed = seed;
   o.shading = 0.0;
   o.adv = float2((float)(iv.z & 0xFFFFu), (float)((iv.z >> 16) & 0xFFFFu));
+  if (mpm) o.adv = float2(iv.z & 1023u, (iv.z >> 10) & 255u);
   o.disk = 0;
   if (single) {
     o.disk = float2(float(iv.w & 65535u) / 4096.0, float(iv.w >> 16) * (6.2831853 / 65536.0));
@@ -237,6 +238,10 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
                 + blocker(cell + int2(1, 0), dim, center, layer, dir)
                 + blocker(cell + int2(-1, 1), dim, center, layer, dir)
                 + blocker(cell + int2(1, 1), dim, center, layer, dir);
+    if (mpm) {
+      float2 cover = float2((iv.z >> 18) & 127u, iv.z >> 25) / 127.0;
+      shade = lerp(cover.x, cover.y, saturate(0.5 + 0.6 * dir.x));
+    }
     o.shading = float3(saturate(shade), fall, ridgeVisibility(center, dim, L));
   }
   if (single) {
@@ -520,25 +525,42 @@ float4 PSMain(VIn i) : SV_TARGET {
       float3 bed = normalize(float3(-gradient, 0.83, 0.45 + span * 0.014));
       float key = lerp(saturate(dot(bed,L)), 0.80, i.shading.y);
       float packing = saturate(i.occ * 1.45) * (1.0 - i.shading.y);
-      float occlusion = (1.0 - 0.42 * rim) * (1.0 - 0.32 * i.shading.x);
+      // Projected neighbor cover attenuates the key. Contact is strongest
+      // in grooves on the shaded side of a grain, fading below a pixel.
+      float cover = i.shading.x;
+      float detail = 1.0 / (1.0 + footprint * footprint);
+      float recess = saturate(1.0 - groove);
+      float seam = detail * (0.38 * rim + 0.48 * recess) * (1.0 - 0.6 * diff);
+      float occlusion = exp2(-1.10 * cover) * (1.0 - seam * (0.35 + 0.65 * packing));
       float3 fill = float3(0.14,0.18,0.25) + float3(0.13,0.075,0.031) * (1.0 - n.y);
       float3 keyColor = float3(1.40,1.26,1.10);
       float back = pow(saturate(dot(n, normalize(float3(-L.x,0.55,0.12)))), 5.0);
-      lit = albedo * (fill * (1 - 0.24 * packing) + keyColor * key * (0.25 + 1.18 * diff) * ridge);
-      lit *= lerp(1.0, occlusion, 0.45 + 0.55 * packing);
-      lit += (keyColor * frost * key + float3(0.30,0.25,0.19) * back) * exposure * occlusion;
-      // Fine interstitial sand softens large grain boundaries at rest.
-      lit = lerp(lit, albedo * (fill + keyColor * key * 0.59) * (0.7 + 0.42 * groove), 0.22 * packing);
-      // Smooth the dense body while leaving glints on loose surface grains.
-      float3 body = float3(0.49,0.32,0.17) * (fill + keyColor * key * 0.69);
-      lit = lerp(lit, body, 0.36 * packing);
+      // Approximate shallow multiple scattering. Optical path grows at
+      // grazing angles. Shorter wavelengths decay faster through the bed.
+      // The distance field also sees the underside of the table. Use
+      // overhead thickness to keep the base out of the thin surface layer.
+      float overburden = max(0, height + iTime.z - i.gridF.y);
+      float path = max(depth, 0.55 * overburden) / max(0.32, key);
+      float penetration = exp2(-0.065 * path);
+      key *= lerp(1.0, 0.62 + 0.59 * penetration, packing);
+      float3 through = exp2(-path * float3(0.17,0.29,0.46));
+      float3 diffuse = albedo * (fill * (1 - 0.25 * packing)
+                       + keyColor * key * ridge * (0.21 + 1.25 * diff) * occlusion);
+      float3 scatterColor = lerp(albedo, float3(0.50,0.355,0.22), 0.74);
+      float3 indirect = scatterColor * (fill + keyColor * key * (0.52 + 0.27 * through))
+                      * (1 - 0.27 * seam) * lerp(0.55, 1.0, ridge);
+      lit = lerp(diffuse, indirect, packing * (0.38 + 0.34 * cover));
+      float quartz = saturate(i.mineral.a);
+      float translucency = (0.09 + 0.39 * quartz) * (1.0 - diff) * (1.0 - 0.55 * seam);
+      lit += albedo * through * keyColor * key * ridge * translucency * (1 - 0.5 * cover);
+      lit += (keyColor * frost * key * ridge + float3(0.30,0.25,0.19) * back) * exposure * occlusion;
       lit *= lerp(1.0, 0.74, i.shading.y);
       if (i.mineral.a > 0.0) {
         float glint = quartzGlint(i.seed, ang, H, footprint);
         float mask = exposure * key * ridge * occlusion * (1 - rim) / i.stretch;
         lit += float3(1.0, 0.96, 0.86) * 2.7 * i.mineral.a * glint * mask;
       }
-      lit *= 0.48 + 0.52 * smoothstep(0.0, 3.0, i.gridF.y - iTime.z);
+      lit *= 0.49 + 0.51 * smoothstep(0.0, 4.0, i.gridF.y - iTime.z);
     }
     // Compress bright facets without clipping their hue.
     float peak = max(lit.r, max(lit.g, lit.b));

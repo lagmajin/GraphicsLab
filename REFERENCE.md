@@ -34,6 +34,23 @@ simulation data packed at 1/64 display-cell precision. Instance byte 254
 selects this path. The final word stores signed velocity at 1/1024 cell
 per frame. No cache is needed for the default CA scene.
 
+### Studio illumination
+
+In MPM mode the host deposits a quadratic footprint per material point
+on a display-cell density grid. Two weighted samples on each side estimate
+cover from above left and above right. The third instance word packs
+spawn X (10 bits), spawn Y (8 bits), left cover (7 bits) and right cover
+(7 bits), low to high. The shader interpolates cover using the light
+direction. This also works when a paused frame reuses its instance data.
+
+Both Studio modes use a shallow scattering approximation. The estimated
+light path depends on distance to air, overhead material and key angle.
+Blue decays fastest. Warm transmission is strongest on thin quartz edges.
+A footprint filter softens contact shading on small grains. The model
+is an artistic approximation with no measured absorption coefficients.
+
+![Studio MPM close-up at five seconds with previous lighting on the left and new lighting on the right](docs/sand/mpm-light.png)
+
 ### Secondary motion in MPM playback
 
 ![Same MPM frame at five seconds, before (left) and after (right) adding dust and loose grains](docs/sand/mpm-impact.png)
