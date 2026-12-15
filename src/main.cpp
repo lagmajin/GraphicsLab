@@ -418,6 +418,14 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
         for (int x = 0; x < SW; ++x)
           for (int y = SH - 1; y >= 0; --y) {
             uint8_t tt = SandSim::typeOf(sand.atRef(x, y));
+            // A falling stream must not move the dune crest (dust and wind masks).
+            // Settled centers lie 0.2..0.8 cells above the bottom. Allow a
+            // little settling lag and require support below the candidate.
+            if (tt == 1 && !underwaterMode && !heightfieldMode && y > 0) {
+              size_t idx = (size_t)y * SW + x;
+              if (sand.rposY[idx] > y + 0.9f || SandSim::typeOf(sand.cells[idx - SW]) == 0)
+                continue;
+            }
             if (tt == 1 || tt == 2) {
               upload[(size_t)SW * SH + x] = (uint32_t)y;
               if (y > bestY) { bestY = y; bestX = x; }

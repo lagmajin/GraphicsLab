@@ -11,26 +11,44 @@ To check motion, pour sand across the crest and follow the pale grains
 down the slope. With the scene settled, vary the horizontal light offset
 (`iTweakB.x`) across +0.36 to check that the brighter face switches sides.
 
+### Falling sand comparison
+
+Both renders use identical positions for 343,076 grains after 340 simulation
+steps with one headless pour burst per step. These are 490×445 crops from
+1280×720 SwiftShader Vulkan frames.
+
+| Previous (2267e0e) | Updated stream |
+| --- | --- |
+| ![Previous pour](docs/sand/pour-before.png) | ![Current pour](docs/sand/pour-after.png) |
+
+The smoothed render center trails the simulation cell during free fall.
+That separation estimates fall speed, fading out wind ripples and reducing
+the projected grain size in the stream. The atlas coordinates follow the
+grain seed and spawn point. The dry height profile skips unsupported and
+falling grains so the dust plume stays on the dune.
+
 ### Grain detail comparison
 
 Both crops show the same 570×480 pixels from the 1280×720 daylight frame.
 Open either image at full size to inspect individual grains.
 
-| Previous (f2e2c86) | Updated dry sand |
+| Previous (2267e0e) | Updated dry sand |
 | --- | --- |
 | ![Previous grain detail](docs/sand/grains-before.png) | ![Current grain detail](docs/sand/grains-after.png) |
 
 Dry grains use a seed-based draw order within a 12-cell vertical span.
 Their outlines rotate with the particle. The contact shadow approximation
-uses local occupancy, rim distance and atlas grooves. It does not trace
-individual neighbors. Pale quartz has a narrower highlight.
+uses local occupancy, rim distance and atlas grooves. Direct light and
+quartz highlights also respond to five neighboring cells. The vertex
+shader weights each by its position along the light direction, lateral
+overlap and relative draw depth. Pale quartz has a narrower highlight.
 
 Rebuild with `./build.ps1` after pulling changes to the CPU atlas or draw
 order. The shared atlas also affects underwater and heightfield tones.
 The standalone regression test in `tests/sand_atlas.cpp` checks the tone
 distribution before mip filtering.
 
-### Slope lighting comparison
+### Slope lighting comparison (2267e0e)
 
 The desert splat pass samples distance to air on both sides of a point
 inside the pile. Probe spacing increases with depth to smooth out small

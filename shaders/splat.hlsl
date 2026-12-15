@@ -88,11 +88,28 @@ float2 grainRadii(uint seed, float occupancy) {
   return radii * lerp(0.42, 0.49, occupancy);
 }
 
+// Read the same sub-cell positions and seed depth order as the draw pass.
+// Nearby grains behind the receiver contribute less than those in front.
+float blocker(int2 cell, uint2 dim, float2 center, float layer, float2 lightDir) {
+  if (any(cell < 0) || any(cell >= int2(dim))) return 0.0;
+  uint idx = cell.y * dim.x + cell.x;
+  uint grain = SandGrid[idx];
+  if ((grain & 255u) != 1u) return 0.0;
+  uint packed = SandGrid[5u * dim.x * dim.y + dim.x + idx];
+  float2 delta = float2(packed & 65535u, packed >> 16) / 16.0 - center;
+  float along = dot(delta, lightDir);
+  float across = abs(dot(delta, float2(-lightDir.y, lightDir.x)));
+  float other = float((((grain >> 8) & 65535u) * 2654435761u) >> 16) / 65536.0;
+  float overlap = smoothstep(0.0, 0.75, along) * (1.0 - smoothstep(1.1, 2.4, along));
+  return overlap * (1.0 - smoothstep(0.25, 1.35, across))
+       * smoothstep(-0.18, 0.18, other - layer + delta.y / 12.0);
+}
+
 struct VOut {
   float4 pos : SV_POSITION;
   float2 erel : TEXCOORD0;   // ellipse-frame coords (length 1 at grain edge)
   uint seed : TEXCOORD1;
-  uint cellIdx : TEXCOORD2;
+  nointerpolation float2 shading : TEXCOORD2; // neighbor occlusion, free-fall weight
   float2 adv : TEXCOORD3;
   float occ : TEXCOORD4;     // neighbour occupancy 0..1 (edge fade)
   float2 gridF : TEXCOORD5;  // current grid coords of this pixel (for bilinear dist)
@@ -110,7 +127,7 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   uint4 iv = InstBuf[iid];
   uint seed = iv.y & 0xFFFFu;
   o.seed = seed;
-  o.cellIdx = 0;
+  o.shading = 0.0;
   o.adv = float2((float)(iv.z & 0xFFFFu), (float)((iv.z >> 16) & 0xFFFFu));
   o.mineral = iTweakA.w > 0.5 ? float4(1, 1, 1, 0) : desertMineral(seed, o.adv);
   o.occ = (float)((iv.y >> 24) & 0xFFu) / 255.0;
@@ -129,10 +146,25 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   int rpx = (int)(iv.x & 0xFFFFu); if (rpx >= 32768) rpx -= 65536;
   int rpy = (int)((iv.x >> 16) & 0xFFFFu); if (rpy >= 32768) rpy -= 65536;
   float2 center = float2((float)rpx, (float)rpy) / 16.0;
+  if (iTweakA.w <= 0.5) {
+    // Accumulated displacement plus spawn coordinates recovers the exact
+    // simulation cell even when the rendered grain trails it in free fall.
+    int2 cell = int2(o.adv + o.texOff);
+    float fall = smoothstep(0.38, 1.65, center.y - (cell.y + 0.5));
+    float2 dir = normalize(desertSun(iTweakB.xy).xy);
+    float layer = float((seed * 2654435761u) >> 16) / 65536.0;
+    float shade = blocker(cell + int2(0, 1), dim, center, layer, dir)
+                + blocker(cell + int2(-1, 0), dim, center, layer, dir)
+                + blocker(cell + int2(1, 0), dim, center, layer, dir)
+                + blocker(cell + int2(-1, 1), dim, center, layer, dir)
+                + blocker(cell + int2(1, 1), dim, center, layer, dir);
+    o.shading = float2(saturate(shade), fall);
+  }
   float ang = hashf(seed * 974634u + 13u) * 6.2831;
   float ca = cos(ang), sa = sin(ang);
   float2 radii = grainRadii(seed, o.occ);
   if (iTweakA.w > 0.5 && o.occ <= 0.5) radii *= 0.72;
+  radii *= 1.0 - 0.20 * o.shading.y;
   float2 local = float2(corner.x * radii.x * 1.6, corner.y * radii.y * 1.6);
   float2 rot = float2(ca * local.x - sa * local.y, sa * local.x + ca * local.y);
   float2 gp = center + rot;
@@ -146,7 +178,7 @@ struct VIn {
   float4 pos : SV_POSITION;
   float2 erel : TEXCOORD0;
   uint seed : TEXCOORD1;
-  uint cellIdx : TEXCOORD2;
+  nointerpolation float2 shading : TEXCOORD2; // neighbor occlusion, free-fall weight
   float2 adv : TEXCOORD3;
   float occ : TEXCOORD4;
   float2 gridF : TEXCOORD5;
@@ -198,7 +230,7 @@ float4 PSMain(VIn i) : SV_TARGET {
                + distBilinear(i.gridF - float2(0.0, 2.0), dim)) / 6.0;
   float exposure = exp(-distA * 0.028);
 
-  float2 radii = grainRadii(i.seed, i.occ);
+  float2 radii = grainRadii(i.seed, i.occ) * (1.0 - 0.20 * i.shading.y);
   float ang = hashf(i.seed * 974634u + 13u) * 6.2831;
   float ca = cos(ang), sa = sin(ang);
   float2 woff = float2(ca * i.erel.x * radii.x - sa * i.erel.y * radii.y,
@@ -229,7 +261,9 @@ float4 PSMain(VIn i) : SV_TARGET {
   // hardware mipmapping in material space: photographic grain detail that
   // travels with the grain, replacing per-cell tone terms.
   {
-    float4 atlas = SandAtlas.Sample(SandSamp, mPix / 96.0);
+    // Keep the normal map fixed on each dry grain as it slides and falls.
+    float2 grainUV = i.adv + i.erel * radii + float2(i.seed & 63u, i.seed >> 6);
+    float4 atlas = SandAtlas.Sample(SandSamp, (dry ? grainUV : mPix) / 96.0);
     albedo *= (0.78 + 0.45 * atlas.r) * (0.66 + 0.50 * atlas.g);
     float3 nAtlas = normalize(float3((atlas.b * 2.0 - 1.0) * 1.4, (atlas.a * 2.0 - 1.0) * 1.4, 0.60));
     groove = saturate((atlas.g - 0.62) / 0.38);
@@ -241,12 +275,13 @@ float4 PSMain(VIn i) : SV_TARGET {
   {
     float cxp = i.gridF.x;
     float2 flowUV = float2(dot(mPix, float2(0.7071, 0.7071)), dot(mPix, float2(0.7071, -0.7071)));
-    float slipM = smoothstep(iSandGrid.z, iSandGrid.z + 60.0, cxp) * exposure;
+    float surface = exposure * (1.0 - i.shading.y);
+    float slipM = smoothstep(iSandGrid.z, iSandGrid.z + 60.0, cxp) * surface;
     float tongue = vnoise(float2(flowUV.x * 0.30, flowUV.y * 0.025));
     albedo *= 1.0 + (tongue - 0.5) * 0.35 * slipM;
     float dep2 = vnoise(float2(flowUV.x * 0.045, flowUV.y * 0.006));
     albedo *= lerp(float3(1.0, 1.0, 1.0), float3(0.86, 0.78, 0.70), smoothstep(0.52, 0.85, dep2) * slipM * 0.8);
-    float ripM = (1.0 - smoothstep(iSandGrid.z - 60.0, iSandGrid.z, cxp)) * exposure;
+    float ripM = (1.0 - smoothstep(iSandGrid.z - 60.0, iSandGrid.z, cxp)) * surface;
     float phase = mPix.x * 1.13 + vnoise(mPix * 0.03) * 7.0;
     if (uwMode > 0.5) {
       albedo *= 1.0 + sin(phase) * 0.13 * ripM;
@@ -257,7 +292,7 @@ float4 PSMain(VIn i) : SV_TARGET {
     }
     // wind streaks: elongated along-wind tonal bands on flats / windward face
     float wstreak = vnoise(float2(mPix.x * 0.02, mPix.y * 0.35));
-    albedo *= 1.0 + (wstreak - 0.5) * 0.18 * (1.0 - slipM) * exposure;
+    albedo *= 1.0 + (wstreak - 0.5) * 0.18 * (1.0 - slipM) * surface;
   }
 
   float3 L = normalize(float3(-0.36 + iTweakB.x, 0.86 + iTweakB.y, 0.36));
@@ -281,7 +316,7 @@ float4 PSMain(VIn i) : SV_TARGET {
     float left = distBilinear(probe - dx, dim) * 0.5;
     float right = distBilinear(probe + dx, dim) * 0.5;
     float slope = clamp((right - left) / (2.0 * radius), -1.0, 1.0);
-    float settled = smoothstep(0.25, 0.75, i.occ);
+    float settled = smoothstep(0.25, 0.75, i.occ) * (1.0 - i.shading.y);
     float band = settled * exp(-depth * 0.006);
     float3 face = normalize(float3(-1.35 * slope, 1.0, 0.0));
     float sun = lerp(0.58, saturate(dot(face, L)), band);
@@ -295,15 +330,22 @@ float4 PSMain(VIn i) : SV_TARGET {
     float lowSun = lowSunWeight(L);
     float3 sunlight = lerp(float3(1.20, 1.05, 0.82), float3(1.55, 0.69, 0.26), lowSun);
     skylight *= lerp(float3(1, 1, 1), float3(0.60, 0.62, 0.82), lowSun);
+    // Occlude the key and quartz highlight together, retaining sky fill.
+    float visibility = 1.0 - i.shading.x * (0.46 + 0.20 * i.shading.y);
+    // Dense strands get less direct light than isolated grains. Sample the
+    // continuous distance field so the transition survives cell crossings.
+    float streamCore = smoothstep(0.5, 5.0, depth);
+    float airborneSun = lerp(0.84, 0.35, streamCore);
+    sun = lerp(sun, airborneSun, i.shading.y) * visibility;
     float3 direct = sunlight * wrap * sun * (1.0 - 0.45 * hollow * band);
     // Approximate contact darkening where packed rims meet atlas grooves.
     float rim = smoothstep(0.50, 1.04, d);
-    float contact = settled * (0.31 * rim + 0.24 * (1.0 - groove));
+    float contact = settled * (0.25 * rim + 0.21 * (1.0 - groove));
     // Warm diffuse fill in packed layers approximates light scattered by
     // adjacent grains. Leave the deepest crevices and loose grains unfilled.
     float3 scatter = float3(0.19, 0.135, 0.085) * settled * (1.0 - rim) * groove;
     lit = albedo * ((bounce + skylight + scatter) * (1.0 - contact)
-                    + direct * 1.42 * (1.0 - 0.45 * contact));
+                    + direct * 1.49 * (1.0 - 0.45 * contact));
 
     // Broad frosted highlights with a tighter lobe on pale quartz.
     float3 H = normalize(L + float3(0, 0, 1));
@@ -316,7 +358,7 @@ float4 PSMain(VIn i) : SV_TARGET {
     lit *= (peak - excess + excess / (1.0 + excess / 0.22)) / max(peak, 1e-5);
   } else {
     lit = albedo * (amb * 1.15 + float3(1.18, 1.04, 0.84) * wrap * 0.72);
-    float cy = i.gridF.y; // instance cellIdx is 0; use sub-cell pixel grid coords
+    float cy = i.gridF.y;
     float depthBelow = max(dim.y * 0.92 - cy, 0.0);
     float ca2 = caustic(mPix * 0.08, iTime.x) * 1.1 + caustic(mPix * 0.22 + 31.0, iTime.x * 1.35) * 0.7;
     ca2 *= exp(-depthBelow * 0.002) * (0.35 + 0.65 * exposure);
