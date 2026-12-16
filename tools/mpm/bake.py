@@ -73,7 +73,7 @@ def simulate(scene, settings):
     buffers.append(device.create_buffer(size=16, usage=usage.UNIFORM | usage.COPY_DST))
     module = device.create_shader_module(code=Path(__file__).with_name('sand.wgsl').read_text())
     stages = []
-    for name, bindings in [('scatter', [0,1,3]), ('solve', [1,2]), ('gather', [0,2,3])]:
+    for name, bindings in [('scatter', [0,1,3]), ('solve', [1,2]), ('gather', [0,1,2,3])]:
         keys = {'scatter': ('friction','cohesion'), 'solve': ('gravity','floor','radius'),
                 'gather': ('radius',)}[name]
         pipe = device.create_compute_pipeline(layout='auto', compute=dict(

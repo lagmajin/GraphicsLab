@@ -97,17 +97,35 @@ fn gather(@builtin(global_invocation_id) id: vec3u) {
     let wx = weights(w.x);
     let wy = weights(w.y);
     var v = vec2f(0);
+    var density = 0.0;
     var C = mat2x2f();
     for(var j=0;j<3;j++) {
         for(var i=0;i<3;i++) {
             let off = vec2f(f32(i),f32(j));
             let n = vec2u(base+off);
-            let u = velocity[n.x+240u*n.y]*(wx[i]*wy[j]);
+            let k = n.x+240u*n.y;
+            let weight = wx[i]*wy[j];
+            density += weight*f32(atomicLoad(&grid[k].mass))/scale;
+            let u = velocity[k]*weight;
             let d = off-w;
             v += u;
             C += mat2x2f(u*d.x,u*d.y)*4;
         }
     }
+    // Plastic pore collapse. Relax only excess isotropic compression
+    // in loose material. Dense regions retain elastic load support.
+    let B = particles[id.x].B;
+    let loose = 1-smoothstep(2.4,3.5,density);
+    let crush = max(0,0.990-sqrt(max(0,determinant(B))));
+    particles[id.x].B = B*(1+0.12*loose*crush);
+
+    // Dissipate slow oscillations in packed contacts, leaving the
+    // falling jet and rapid avalanches free to accelerate.
+    let contact = smoothstep(0.65,1.8,density)*(1-smoothstep(0.015,0.09,length(v)));
+    v *= 1-0.035*contact;
+    // Static friction dead band below a fraction of one gravity kick.
+    v *= 1-contact*(1-smoothstep(0.00012,0.00055,length(v)));
+    C *= 1-0.10*contact;
     var next = clamp(x+v*dt,vec2f(2,3),vec2f(237,109));
     let delta = next-dome;
     if length(delta) < cfg_radius {

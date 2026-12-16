@@ -28,6 +28,19 @@ collider projects inward grid velocity onto the tangent, applies friction
 and corrects residual penetration after the particle update. Its radius
 in display cells is 1.25 times the solver radius.
 
+During gather, interpolate nodal mass with the velocity weights to
+estimate points per grid cell. Below 3.5 points per cell, relax excess
+elastic compression by scaling both eigenvalues of B equally. This
+allows loaded loose sand to pack without springing all the way back.
+The contact damping and small static dead band depend on local speed
+and density. New impacts can mobilize settled points at any time.
+These thresholds assume unit point mass and the current grid spacing.
+
+For a freshly baked default pour, run `python tools/mpm/check.py --settling`.
+It measures points per cell in the central 40 × 10 region at the floor,
+mean particle speed and the vertical range of the center of mass over
+the last 120 frames. Old clips still replay their original trajectories.
+
 This is an illustrative material with
 a compression cap, a speed bound and no hardening. It has no calibrated
 physical scale. The grid spacing maps to 1.25 display cells. For background

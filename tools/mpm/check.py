@@ -4,7 +4,7 @@ import numpy as np
 from scenes import ROOT, HEADER, LIMITS, SCENES, clip_name, defaults
 
 
-def check(path):
+def check(path, settling=False):
     with path.open('rb') as stream:
         magic = stream.read(4)
         scene = 'pour'
@@ -23,6 +23,8 @@ def check(path):
             raise ValueError('Unknown cache version')
         previous = 0
         peak = 0.
+        tail_speed = []
+        tail_height = []
         for tick in range(1, 721):
             n = int.from_bytes(stream.read(4), 'little')
             assert 0 < n <= 10000 and n >= previous, tick
@@ -44,11 +46,23 @@ def check(path):
                     assert abs(vx.mean()) < 0.001
                     if scene == 'jets':
                         assert ((x-120)*vx < 0).all()
+            if settling and tick > 600:
+                tail_speed.append(speed.mean())
+                tail_height.append(y.mean())
             peak = max(peak, speed.mean())
             previous = n
         assert not stream.read(1)
         width = np.quantile(x, 0.99) - np.quantile(x, 0.01)
-        if scene == 'pour' and all(abs(settings[k]-v) < 1e-6 for k,v in defaults('dry').items() if k != 'radius'):
+        standard = scene == 'pour' and all(abs(settings[k]-v) < 1e-6 for k,v in defaults('dry').items() if k != 'radius')
+        if settling:
+            assert standard, 'Settling thresholds require the default dry pour'
+            # Fixed 40 x 10 window at the base, in solver coordinates.
+            density = np.count_nonzero((abs(x-120) < 20) & (y < 13)) / 400
+            print(f'{path.stem}: base density {density:.3f}, last 2s mean speed '
+                  f'{np.mean(tail_speed):.6f}, vertical COM range {np.ptp(tail_height):.5f}')
+            assert 3 < density < 4.5, 'Unexpected packing at the base'
+            assert np.mean(tail_speed) < 0.0005 and np.ptp(tail_height) < 0.025, 'Residual motion'
+        if standard:
             assert speed.mean() < 0.05*peak and 15 < y.max() < 50 and width > 80
         print(f'{path.stem}: {n} points, 98% width {width:.2f}, height {y.max()-3:.2f}, '
               f'peak/final mean speed {peak:.4f}/{speed.mean():.4f}')
@@ -57,5 +71,7 @@ def check(path):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('names', type=clip_name, nargs='*', default=['studio'])
-    for name in parser.parse_args().names:
-        check(ROOT/'build'/f'{name}.mpm')
+    parser.add_argument('--settling', action='store_true', help='Check packing and rest for a fresh default dry pour')
+    args = parser.parse_args()
+    for name in args.names:
+        check(ROOT/'build'/f'{name}.mpm', args.settling)
