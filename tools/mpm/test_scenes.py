@@ -57,6 +57,26 @@ class SceneTests(unittest.TestCase):
                 self.assertTrue(np.all((emitted[:,0]-120)*emitted[:,2] < 0))
 
     @unittest.skipUnless(GPU, 'pass --gpu to run WebGPU')
+    def test_quiet_contact(self):
+        from pathlib import Path
+        from wgpu.utils.compute import compute_with_buffers
+
+        # Only a loaded, dense, slowly drifting patch should be damped.
+        shader = Path(__file__).with_name('sand.wgsl').read_text() + """
+        @group(0) @binding(4) var<storage,read> cases: array<vec4f>;
+        @group(0) @binding(5) var<storage,read_write> result: array<f32>;
+        @compute @workgroup_size(1)
+        fn main(@builtin(global_invocation_id) id: vec3u) {
+            let c = cases[id.x];
+            result[id.x] = quietContact(c.x,c.y,vec2f(c.z,0),mat2x2f(0,c.w,0,0));
+        }
+        """
+        cases = np.array([(1, 2, .002, 0), (0, 2, .002, 0), (1, .2, .002, 0),
+                          (1, 2, .09, 0), (1, 2, .002, .03)], np.float32)
+        out = compute_with_buffers({4: cases}, {5: (len(cases), 'f')}, shader, n=len(cases))
+        np.testing.assert_allclose(out[5], [1, 0, 0, 0, 0])
+
+    @unittest.skipUnless(GPU, 'pass --gpu to run WebGPU')
     def test_shear_return(self):
         from pathlib import Path
         from wgpu.utils.compute import compute_with_buffers

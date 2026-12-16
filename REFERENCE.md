@@ -33,7 +33,12 @@ estimate points per grid cell. Below 3.5 points per cell, relax excess
 elastic compression by scaling both eigenvalues of B equally. This
 allows loaded loose sand to pack without springing all the way back.
 The contact damping and small static dead band depend on local speed
-and density. New impacts can mobilize settled points at any time.
+and density. A second damping term approximates rolling resistance for
+slow, nearly rigid patches. It estimates support from the vertical
+velocity change relative to a free-fall substep, then tapers off with
+increasing speed or deviatoric strain rate. This local approximation
+does not latch points to a position or depend on the playback clock.
+New impacts can mobilize settled points at any time.
 These thresholds assume unit point mass and the current grid spacing.
 
 ### Rate-dependent granular friction
@@ -67,7 +72,8 @@ At ticks 400–500 it compares counts of descending, laterally moving
 points near the smoothed surface and more than six cells below it.
 This is a regression check for the default pour. It also measures points per cell in the central 40 × 10 region at the floor,
 mean particle speed and the vertical range of the center of mass over
-the last 120 frames. Old clips still replay their original trajectories.
+the last 120 frames. It also limits the fraction of points displaced by
+more than 0.1 cell between 10 and 12 seconds to under 2%. Old clips still replay their original trajectories.
 
 This is an illustrative material with
 a compression cap, a speed bound and no hardening. It has no calibrated

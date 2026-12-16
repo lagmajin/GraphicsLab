@@ -108,6 +108,15 @@ fn solve(@builtin(global_invocation_id) id: vec3u) {
     velocity[k] = v*min(1,2.6/max(length(v),0.001));
 }
 
+fn quietContact(support: f32, density: f32, v: vec2f, C: mat2x2f) -> f32 {
+    // Slow, nearly rigid contacts lose energy to rolling resistance.
+    // A velocity gradient or renewed impact releases the contact.
+    let strainRate = length(vec2f(C[0].x-C[1].y,C[0].y+C[1].x));
+    return support * smoothstep(0.36,0.95,density) *
+                (1-smoothstep(0.004,0.024,length(v))) *
+                (1-smoothstep(0.003,0.018,strainRate));
+}
+
 @compute @workgroup_size(64)
 fn gather(@builtin(global_invocation_id) id: vec3u) {
     if id.x >= count { return; }
@@ -141,11 +150,15 @@ fn gather(@builtin(global_invocation_id) id: vec3u) {
 
     // Dissipate slow oscillations in packed contacts, leaving the
     // falling jet and rapid avalanches free to accelerate.
+    // A freely falling packet receives the entire downward gravity kick.
+    let support = smoothstep(-1.0,-0.72,(v.y-particles[id.x].v.y)/(dt*cfg_gravity));
     let contact = smoothstep(0.65,1.8,density)*(1-smoothstep(0.015,0.09,length(v)));
     v *= 1-0.035*contact;
     // Static friction dead band below a fraction of one gravity kick.
     v *= 1-contact*(1-smoothstep(0.00024,0.00085,length(v)));
-    C *= 1-0.10*contact;
+    let quiet = quietContact(support, density, v, C);
+    v *= 1-0.82*quiet;
+    C *= 1-0.10*contact-0.48*quiet;
     var next = clamp(x+v*dt,vec2f(2,3),vec2f(237,109));
     let delta = next-dome;
     if length(delta) < cfg_radius {

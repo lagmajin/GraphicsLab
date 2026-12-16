@@ -57,6 +57,8 @@ def check(path, settling=False):
                 moving = slow & (vy < 0) & (abs(vx) > .08) & (top > 8)
                 runoff.append((np.count_nonzero(moving & (depth > -1) & (depth < 3)),
                                np.count_nonzero(moving & (depth > 6))))
+            if settling and tick == 600:
+                start = state[:, :2].copy()
             if settling and tick > 600:
                 tail_speed.append(speed.mean())
                 tail_height.append(y.mean())
@@ -74,6 +76,12 @@ def check(path, settling=False):
             density = np.count_nonzero((abs(x-120) < 20) & (y < 13)) / 400
             print(f'{path.stem}: base density {density:.3f}, last 2s mean speed '
                   f'{np.mean(tail_speed):.6f}, vertical COM range {np.ptp(tail_height):.5f}')
+            # Stable cache order lets us detect drifting surface patches
+            # even when opposite motions cancel in the center of mass.
+            drift = np.linalg.norm(state[:, :2] - start, axis=1)
+            movers = np.count_nonzero(drift > .1)
+            print(f'{path.stem}: {movers}/{n} moved over 0.1 cell from 10s to 12s')
+            assert movers < .02*n, 'Excess late drift'
             assert 3 < density < 4.5, 'Unexpected packing at the base'
             assert np.mean(tail_speed) < 0.0005 and np.ptp(tail_height) < 0.025, 'Residual motion'
         if standard:

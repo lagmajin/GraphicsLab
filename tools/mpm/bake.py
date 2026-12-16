@@ -75,7 +75,7 @@ def simulate(scene, settings):
     stages = []
     for name, bindings in [('scatter', [0,1,3]), ('solve', [1,2]), ('gather', [0,1,2,3])]:
         keys = {'scatter': ('friction','cohesion'), 'solve': ('gravity','floor','radius'),
-                'gather': ('radius',)}[name]
+                'gather': ('radius','gravity')}[name]
         pipe = device.create_compute_pipeline(layout='auto', compute=dict(
             module=module, entry_point=name, constants={'cfg_'+k: settings[k] for k in keys}))
         group = device.create_bind_group(layout=pipe.get_bind_group_layout(0), entries=[
