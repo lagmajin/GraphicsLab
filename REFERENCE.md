@@ -45,6 +45,26 @@ simulation data packed at 1/64 display-cell precision. Instance byte 254
 selects this path. The final word stores signed velocity at 1/1024 cell
 per frame. No cache is needed for the default CA scene.
 
+### Falling stream
+
+![Five seconds into the pour, original, shader only and revised source plus shader](docs/sand/mpm-stream.png)
+
+Left to right, the original pour, the same cache under the shorter shutter,
+and a new bake with individual releases. The original source repeated each
+lateral sample four times, each visualized with nine splats. At zero
+horizontal speed the clusters stayed together throughout free fall.
+The new source distributes the same total over 350 frames, stratifies the
+nozzle width and varies launch phases and velocities. Each frame retains
+a mean velocity of (0, -0.8). The jets retain balanced opposing impulses.
+The child splats also disperse a little with travel, with stretch capped
+at 1.32. They remain visual samples of the same material point.
+
+For a repeatable comparison, count points in 16 horizontal strips of
+height 2 between grid Y=54 and 86. For each frame from 70 through 350,
+divide the population standard deviation of the counts by their mean.
+Averaged over frames, this fell from 0.237 to 0.132 on the default dry pour.
+This measures variation along the falling stream, not real material accuracy.
+
 ### Studio illumination
 
 In MPM mode the host deposits a quadratic footprint per material point

@@ -29,18 +29,35 @@ def feed(frame, rng, scene):
     x += 2.3*np.sin(2.3*t) + 0.55*np.sin(6.7*t)
     if scene == 'dome':
         x = 7*np.sin(1.35*t) + 1.5*np.sin(3.8*t)
-    radius = (9 + 1.8*np.sin(4.1*t) + 0.9*np.sin(11.3*t)) * (0.66 + 0.09*np.sin(3.3*t+1.1))
-    dx = np.arange(-13, 14)
-    dx = dx[rng.random(27) < 0.83*np.exp(-2*(dx/radius)**2)]
-    dx = np.repeat(dx, 4)
-    p = np.zeros((len(dx), 12), np.float32)
-    p[:, 0] = 120 + (x+dx+rng.uniform(-0.5, 0.5, len(dx)))/1.25
-    p[:, 1] = 90.2 + rng.uniform(-0.4, 0.4, len(dx))
-    p[:, 3] = -0.8
+    # Meter individual points over the nozzle cross-section. A cumulative
+    # count keeps total mass fixed without four-point bursts at one x.
+    total = 8876 if scene == 'jets' else 8724
+    batch = 2 if scene == 'jets' else 1
+    n = batch * (((frame+1)*total)//(350*batch) - (frame*total)//(350*batch))
+    p = np.zeros((n, 12), np.float32)
+    # Jitter within a frame of emission, independent of the lateral strata.
+    phase = (rng.permutation(n)+rng.random(n))/n - 0.5
+    width = 4.35 + 0.48*np.sin(4.1*t) + 0.20*np.sin(11.3*t)
     if scene == 'jets':
-        side = np.where(np.arange(len(p)) % 2, 1., -1.)
-        p[:, 0] = 120 + side*33 + rng.uniform(-3,3,len(p))
+        side = np.where(np.arange(n) % 2, 1., -1.)
+        p[:, 0] = 120 + side*33 + rng.uniform(-2.7,2.7,n)
         p[:, 2] = -side*0.75
+    else:
+        strata = 2*(np.arange(n)+rng.random(n))/n-1
+        p[:, 0] = 120 + x/1.25 + width*strata*(0.66 + 0.34*strata**2)/1.25
+        # A few grains break away beyond the dense core. Stagger the
+        # sides so silhouettes do not acquire paired, symmetric lobes.
+        edge = 0 if frame%2 else n-1
+        p[edge, 0] += np.sign(strata[edge])*rng.uniform(0.4, 2.2)
+        # Edge grains are less confined. Balance their small outward
+        # impulses so the source does not steer the whole stream sideways.
+        spread = strata**7 * rng.uniform(0.015, 0.13, n)
+        p[:, 2] = spread - spread.mean()
+    jitter = rng.uniform([-0.055, -0.075], [0.055, 0.075], (n, 2))
+    p[:, 3] = -0.8
+    p[:, 2:4] += jitter - jitter.mean(axis=0)
+    p[:, 0] += phase*p[:, 2]
+    p[:, 1] = 90.2 + phase*p[:, 3]
     p[:, 8] = p[:, 11] = 1
     return p
 

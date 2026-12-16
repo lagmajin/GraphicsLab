@@ -31,6 +31,19 @@ class SceneTests(unittest.TestCase):
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 options(args)
 
+    def test_metered_flow(self):
+        for scene, total in [('pour', 8724), ('dome', 8724), ('jets', 8876)]:
+            rng = np.random.default_rng(731)
+            count = 0
+            for frame in range(350):
+                p = feed(frame, rng, scene)
+                count += len(p)
+                self.assertLess(abs(count - (frame+1)*total/350), 2)
+                np.testing.assert_allclose(p[:, 2:4].mean(axis=0), [0, -0.8], atol=1e-6)
+                self.assertGreater(np.std(p[:, 2]), 0.01)
+                self.assertGreater(np.std(p[:, 3]), 0.01)
+            self.assertEqual(count, total)
+
     def test_source(self):
         for scene in SCENES:
             rng = np.random.default_rng(731)

@@ -131,6 +131,7 @@ python tools/mpm/check.py column-damp arch
 `--friction`、`--cohesion`、`--floor` で砂質の初期値を個別に変更できます。
 `--radius` は半円のシーン専用です。範囲は `python tools/mpm/bake.py --help` で確認できます。
 保存先は `build/<保存名>.mpm` です。同名で再計算すると置き換わります。
+落下中の粒の偏りを減らした放出方法を使うには、軌道を再計算してください。
 引数なしの計算は従来の `studio.mpm` を更新します。以前の MPM1 形式も読み込めます。
 
 `python tools/mpm/test_scenes.py --gpu` で全 16 通りの最初の 2 フレームを検査できます。

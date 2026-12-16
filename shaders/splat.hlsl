@@ -85,7 +85,12 @@ float2 grainRadii(uint seed, float occupancy) {
                         1.60 + 1.80 * hashf(seed * 57u + 11u));
   radii *= 0.65 + 0.95 * hashf(seed * 777u + 3u);
   if (iTweakA.w > 0.5) return radii;
-  if (iTime.z > 0) return radii * lerp(0.038, 0.058, occupancy);
+  if (iTime.z > 0) {
+    // Preserve projected area but temper needle-like aspect ratios in air.
+    float average = sqrt(radii.x * radii.y);
+    radii = lerp(average.xx, radii, lerp(0.46, 1.0, occupancy));
+    return radii * lerp(0.041, 0.058, occupancy);
+  }
   return radii * lerp(0.36, 0.415, occupancy);
 }
 
@@ -272,7 +277,11 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     if (mpm) radius *= 2.0;
     float2 bed = 1.02 * float2(cos(a), sin(a));
     if (mpm) {
-      center += radius * flight * lerp(float2(0.95,0.95), float2(1.15,1.65), o.shading.y);
+      // Separate sub-grains progressively in flight. Use travel from
+      // the source, never wall time, so pausing and seeking remain stable.
+      float travel = saturate((o.adv.y - center.y) / 90.0);
+      float2 drift = float2(hashf(seed + 727u), hashf(seed + 947u)) - 0.5;
+      center += 0.95 * radius * flight + drift * float2(2.2, 3.6) * travel * o.shading.y;
     } else {
       center += radius * lerp(bed, flight * float2(1.8, 5.5), o.shading.y);
     }
@@ -289,7 +298,8 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     // onto the travel direction, leaving its cross-section intact.
     float speed = length(motion);
     float2 axis = motion / max(speed, 0.001);
-    o.stretch = 1.0 + 0.65 * max(0.0, speed - 0.05);
+    // Short shutter with a bounded footprint for fast streams.
+    o.stretch = 1.0 + min(0.32, 0.135 * max(0.0, speed - 0.05));
     rot += axis * dot(rot, axis) * (o.stretch - 1.0);
   }
   float2 gp = center + rot;
