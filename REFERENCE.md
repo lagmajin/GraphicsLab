@@ -89,8 +89,22 @@ a uint32 count and a float32 (x, y, vx, vy) tuple per point in grid units
 and frames. Array order preserves identity. The playback code builds a
 height proxy for shading and draws sixteen grains per point from unrounded
 simulation data packed at 1/64 display-cell precision. Instance byte 254
-selects this path. The final word stores signed velocity at 1/1024 cell
+selects flat playback and 253 selects layered playback. The final word stores signed velocity at 1/1024 cell
 per frame. No cache is needed for the default CA scene.
+
+### Layered playback (V)
+
+The viewer uses a stable material seed to distribute points across 16
+back-to-front draw bins. The same seed gives a continuous projected
+depth. Rear points sample up to 3.5 ticks earlier on their own 60 Hz
+path, with fractional interpolation of position and shutter velocity.
+The sample clamps at birth. The vertex shader offsets the projected
+sheet, darkens distant grains and lowers the near side of the bed.
+No new particles are emitted. The original 2D cache, collision times,
+dust and light probes stay unchanged. This can leave a small timing
+difference between the rear grains and the impact effects. Use flat
+playback to inspect exact simulation positions. Neither mode requires
+a camera setup or a separate bake.
 
 ### Falling stream
 

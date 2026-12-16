@@ -38,7 +38,7 @@ int main() {
   check(frame.instances.size() == 8);
   check(frame.instances[0] != frame.instances[4]);
   check((frame.instances[0]&65535) == 640*64);
-  check(((frame.instances[1]>>16)&255) == 254);
+  check(((frame.instances[1]>>16)&255) == 253);
   check(int16_t(frame.instances[7]) == -320);
   // The second point lies to the right of the first. The two probes
   // must preserve that asymmetry without corrupting material coordinates.
@@ -53,6 +53,31 @@ int main() {
   check(frame.instances.empty() && frame.crestY == 35);
   clip.build(1, bed, frame);
   check(frame.instances == last);
+
+  // Three co-moving points, with a new ID born at tick 8. Depth
+  // orders IDs 0,2,1. A seek must reconstruct the same draw list.
+  bytes = "MPM1";
+  for (int t = 1; t <= MpmClip::duration; ++t) {
+    count = t < 8 ? 2 : 3;
+    float x = 120 + 0.2f*std::min(t, 10);
+    float line[] = {x,4,.2f,0, x,4,.2f,0, x,4,.2f,0};
+    bytes.append(reinterpret_cast<char*>(&count), 4);
+    bytes.append(reinterpret_cast<char*>(line), count*16);
+  }
+  check(load(bytes));
+  clip.build(8, bed, frame);
+  auto layered = frame.instances;
+  check(layered.size() == 12);
+  check((layered[0]&65535) < (layered[8]&65535));
+  check((layered[8]&65535) < (layered[4]&65535));
+  check((layered[5]&65535) == ((2*40503+71)&65535));
+  clip.build(8, bed, frame, false);
+  check(((frame.instances[1]>>16)&255) == 254);
+  check(frame.instances[0] == frame.instances[4] && frame.instances[4] == layered[4]);
+  clip.build(720, bed, frame);
+  check(frame.instances[0] == frame.instances[8]);
+  clip.build(8, bed, frame);
+  check(frame.instances == layered);
 
   // One landing and one lateral release, separated on the surface.
   bytes = "MPM1";

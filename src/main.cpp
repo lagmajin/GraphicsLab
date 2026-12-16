@@ -244,6 +244,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
 
   studio = studio && fs::path(shaderPath).filename() == "03_sand.hlsl";
   MpmClip clip;
+  bool depthLayers = true;
   if (mpm) {
     std::ifstream input("build/"+clipName+".mpm", std::ios::binary);
     if (!studio || pourMode || !clip.load(input)) {
@@ -353,7 +354,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     if (sandMode && !heightfieldMode && !underwaterMode) {
       std::string title = useVulkan ? "ShaderLab [Vulkan]" : "ShaderLab [DX12]";
       if (mpm) title += " - " + clipName;
-      title += mpm ? " - MLS-MPM   C: close-up   Space: pause   Arrows: step   1/2/3: speed   R: restart" : " - P: pour   C: close-up   Space: pause   .: step   R: restart   WASD: sun";
+      title += mpm ? " - MLS-MPM   V: depth   C: close-up   Space: pause   Arrows: step   1/2/3: speed   R: restart" : " - P: pour   C: close-up   Space: pause   .: step   R: restart   WASD: sun";
       if (studio) title += "   L: switch key light";
       SetWindowTextA(g_hwnd, title.c_str());
     } else SetWindowTextA(g_hwnd, useVulkan ? "ShaderLab [Vulkan] OK - drag=mouse, WASD/QE=tweakB, R=reset, F=fullscreen, Esc=quit"
@@ -430,6 +431,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     }
     if (key(VK_SPACE) & 1) paused = !paused;
     if (mpm && focused) {
+      if (key('V') & 1) { depthLayers = !depthLayers; frameDirty = true; }
       if (key('1') & 1) playbackRate = 0.25;
       if (key('2') & 1) playbackRate = 0.5;
       if (key('3') & 1) playbackRate = 1.0;
@@ -521,7 +523,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
       }
       if (!underwaterMode && !heightfieldMode) u.iTime = sceneStep / 60.0f;
       if (frameDirty) {
-        if (mpm) clip.build(sceneStep, sand, frame);
+        if (mpm) clip.build(sceneStep, sand, frame, depthLayers);
         else frame.build(sand, underwaterMode, heightfieldMode);
         renderer->setSandData(frame.grid.data(), int(frame.grid.size()), 1);
         renderer->setSplatInstances(frame.instances.empty() ? nullptr : frame.instances.data(),

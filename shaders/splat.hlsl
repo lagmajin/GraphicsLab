@@ -173,7 +173,8 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   // x = float render pos packed /16, y = seed|vel+128<<16|occ255<<24,
   // z = material (spawn) coords, w = velocity-integrated tex offset packed.
   uint4 iv = InstBuf[iid];
-  bool mpm = iTime.z > 0 && ((iv.y >> 16) & 255u) == 254u;
+  bool layered = iTime.w > 0 && ((iv.y >> 16) & 255u) == 253u;
+  bool mpm = layered || (iTime.z > 0 && ((iv.y >> 16) & 255u) == 254u);
   bool single = iTime.z > 0 && ((iv.y >> 16) & 255u) == 255u;
   if ((single && vid >= 6) || (mpm && vid >= 96)) {
     VOut hidden = (VOut)0;
@@ -183,6 +184,7 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   uint seed = iv.y & 0xFFFFu;
   // Rotate a low-discrepancy packet with the material, never screen space.
   uint child = vid / 6;
+  float front = seed / 65535.0;
   float phase = hashf(seed * 11467u);
   if (iTime.z > 0) seed = seed * 43u + child;
   o.seed = seed;
@@ -256,6 +258,10 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     if (mpm) {
       float2 cover = float2((iv.z >> 18) & 127u, iv.z >> 25) / 127.0;
       shade = lerp(cover.x, cover.y, saturate(0.5 + 0.6 * dir.x));
+      if (layered) {
+        shade *= 1.35 - 0.50 * front;
+        o.mineral.rgb *= lerp(float3(0.68,0.72,0.78), float3(1.06,1.04,1.01), front);
+      }
     }
     o.shading = float3(saturate(shade), fall, ridgeVisibility(center, dim, L));
   }
@@ -293,6 +299,14 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
       float2 drift = float2(hashf(seed + 727u), hashf(seed + 947u)) - 0.5;
       // Keep the footprint tight against the bed as the jet lands.
       float air = o.shading.y * smoothstep(0.0, 3.5, gap);
+      if (layered) {
+        // Oblique projection of a thin sheet. Slip is tied to travel,
+        // keeping still grains fixed during pause and after settling.
+        float z = 2 * front - 1;
+        float run = center.x - o.adv.x;
+        center.x += z * (0.65 + 1.3 * air * travel + 0.34 * sin(run * 0.23));
+        center.y -= (1 - air) * (1.55 * front * front);
+      }
       float2 footprint = lerp(float2(1.15, 0.94), float2(0.95, 0.95), air);
       float slope = clamp((profileHeight(center.x + 2, dim) - profileHeight(center.x - 2, dim)) * 0.25, -0.7, 0.7);
       center.y += (1 - air) * (slope * flight.x * radius - 0.22);
