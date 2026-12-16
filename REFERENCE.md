@@ -34,11 +34,33 @@ elastic compression by scaling both eigenvalues of B equally. This
 allows loaded loose sand to pack without springing all the way back.
 The contact damping and small static dead band depend on local speed
 and density. New impacts can mobilize settled points at any time.
-At low pressure a smooth speed window lowers the friction coefficient
-by up to 26% for sliding material. Full friction returns as motion dies
-away or approaches impact speeds. Pressure approximates confinement,
-so this can also affect exposed edges and thin deposits.
 These thresholds assume unit point mass and the current grid spacing.
+
+### Rate-dependent granular friction
+
+[Jop, Forterre & Pouliquen (2006), equations 1–2](https://arxiv.org/abs/cond-mat/0612110)
+relate friction to the inertial number. Equal translation of an entire
+packet contributes no shear to this law. In solver units with unit solid
+density, use `I = d * plasticShearRate / sqrt(P)` for positive pressure.
+The flowing friction is `mu_s + (mu_2 - mu_s) * I / (I_0 + I)`.
+
+Following [Dunatunga & Kamrin (2015), section 3](https://arxiv.org/abs/1411.5447),
+`returnShear` solves for shear stress and plastic rate together. The
+difference between trial and returned shear stress is G times the
+substep duration times plastic shear rate. Below yield, retain the trial
+stress. Above yield, solve the quadratic for stress above the static
+limit using the rationalized smaller root. At zero or negative pressure,
+skip the inertial term and retain the existing cohesive limit.
+
+ShaderLab keeps its 2D elastic log-strain update, compaction and contact
+damping. Only the shear return uses this implicit law. The pressure ramp
+for static friction (0.61 to 1 times the preset), dynamic increment
+(0.38 times the preset) and effective diameter (0.48 grid cells) are
+scene tuning. I_0 = 0.279 comes from the glass bead example in Jop et al.
+These values do not establish a physical calibration for real sand.
+
+Run `python tools/mpm/test_scenes.py --gpu` to compare the shader's
+returned stress with the flow equation for 60 dry and cohesive cases.
 
 For a freshly baked default pour, run `python tools/mpm/check.py --settling`.
 At ticks 400–500 it compares counts of descending, laterally moving

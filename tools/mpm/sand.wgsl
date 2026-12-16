@@ -26,6 +26,25 @@ fn weights(x: f32) -> vec3f {
     return vec3f(0.5*a*a,0.75-(x-1)*(x-1),0.5*b*b);
 }
 
+// Implicit mu(I) return, adapted from Dunatunga & Kamrin (2015),
+// section 3. Trial shear is 2G times principal deviatoric strain.
+fn returnShear(trialShear: f32, pressure: f32) -> f32 {
+    // Studio calibration for weakly confined surface layers.
+    let confinement = smoothstep(0.012,0.14,pressure);
+    let limit = mix(0.61,1.0,confinement)*cfg_friction*pressure + cfg_cohesion;
+    var tau = min(trialShear,limit);
+    if trialShear > limit && pressure > 0 {
+        // y = tau - limit, x - y = G*dt*plastic shear rate.
+        // Solve y*(q+x-y) = span*(x-y) using the stable smaller root.
+        let x = trialShear-limit;
+        let span = 0.38*cfg_friction*pressure;
+        let q = 10*dt*0.279*sqrt(pressure)/0.48;
+        let sum = x+span+q;
+        tau += 2*x*span/(sum+sqrt(max(0,sum*sum-4*x*span)));
+    }
+    return tau;
+}
+
 @compute @workgroup_size(64)
 fn scatter(@builtin(global_invocation_id) id: vec3u) {
     if id.x >= count { return; }
@@ -42,13 +61,8 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
     // Moist grains sustain a limited tensile stress and shear at zero pressure.
     let compression = clamp(-0.5*(eps.x+eps.y),-cfg_cohesion/80,0.35);
     let pressure = 40*compression;
-    // A moving, lightly confined skin yields more readily than the
-    // static core. Keep cohesion and recover full friction at rest.
-    let skin = (1-smoothstep(0.035,0.13,pressure)) *
-               smoothstep(0.012,0.09,length(p.v)) *
-               (1-smoothstep(0.38,0.8,length(p.v)));
-    let friction = cfg_friction*(1-0.26*skin);
-    let shear = min(0.5*(eps.x-eps.y),(friction*pressure+cfg_cohesion)/20);
+    let tau = returnShear(10*(eps.x-eps.y), pressure);
+    let shear = tau/20;
     let b = exp(2*(vec2f(shear,-shear)-compression));
     particles[id.x].B = identity*(0.5*(b.x+b.y)) + axis*(0.5*(b.x-b.y));
     let stress = axis*(20*shear)-identity*pressure;
@@ -130,7 +144,7 @@ fn gather(@builtin(global_invocation_id) id: vec3u) {
     let contact = smoothstep(0.65,1.8,density)*(1-smoothstep(0.015,0.09,length(v)));
     v *= 1-0.035*contact;
     // Static friction dead band below a fraction of one gravity kick.
-    v *= 1-contact*(1-smoothstep(0.00012,0.00055,length(v)));
+    v *= 1-contact*(1-smoothstep(0.00024,0.00085,length(v)));
     C *= 1-0.10*contact;
     var next = clamp(x+v*dt,vec2f(2,3),vec2f(237,109));
     let delta = next-dome;
