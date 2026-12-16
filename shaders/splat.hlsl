@@ -14,6 +14,7 @@ cbuffer Params : register(b0) {
 };
 #include "desert_light.hlsli"
 StructuredBuffer<uint> SandGrid : register(t1);
+#include "sand_dust.hlsli"
 StructuredBuffer<uint4> InstBuf : register(t2); // sorted per-grain instances (rpos, seed/vel/occ, adv, texOff)
 Texture2D SandAtlas : register(t3);
 SamplerState SandSamp : register(s4);
@@ -76,6 +77,12 @@ float4 desertMineral(uint seed, float2 spawn) {
   if (species < 0.025 + 0.035 * iron) tint *= float3(0.43, 0.48, 0.55); // heavy minerals
   else if (species < 0.16) tint *= float3(1.10, 0.91, 0.89); // pink feldspar
   tint *= 0.91 + 0.18 * hashf(seed ^ 0x91e10da5u);
+  if (iTime.z > 0) {
+    // Iron-coated grains, a few heavy minerals and rare exposed facets.
+    tint *= lerp(float3(0.89,0.79,0.64), float3(1.02,0.98,0.89), hashf(seed ^ 0xc59u));
+    if (species < 0.11) tint *= float3(0.66,0.69,0.72);
+    quartz *= smoothstep(0.948, 0.995, species);
+  }
   return float4(tint, quartz);
 }
 
@@ -89,6 +96,9 @@ float2 grainRadii(uint seed, float occupancy) {
     // Preserve projected area but temper needle-like aspect ratios in air.
     float average = sqrt(radii.x * radii.y);
     radii = lerp(average.xx, radii, lerp(0.46, 1.0, occupancy));
+    // Sixteen smaller grains replace nine per MPM point. Restrict
+    // the coarse tail so a handful of bright grains cannot dominate.
+    if (iTime.w > 0) radii *= 0.76 * min(1.0, 4.15 / average);
     return radii * lerp(0.041, 0.058, occupancy);
   }
   return radii * lerp(0.36, 0.415, occupancy);
@@ -165,7 +175,7 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   uint4 iv = InstBuf[iid];
   bool mpm = iTime.z > 0 && ((iv.y >> 16) & 255u) == 254u;
   bool single = iTime.z > 0 && ((iv.y >> 16) & 255u) == 255u;
-  if ((single && vid >= 6) || (mpm && vid >= 54)) {
+  if ((single && vid >= 6) || (mpm && vid >= 96)) {
     VOut hidden = (VOut)0;
     hidden.pos = float4(-2,-2,0,1);
     return hidden;
@@ -274,7 +284,7 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     float gap = clamp(center.y - h, 0.0, 4.0);
     center.y += slide * (hashf(seed + 53u) * 0.55 - 0.84 * gap);
     float radius = sqrt((child + hashf(seed + 69u)) / 36.0);
-    if (mpm) radius *= 2.0;
+    if (mpm) radius *= 1.5;
     float2 bed = 1.02 * float2(cos(a), sin(a));
     if (mpm) {
       // Separate sub-grains progressively in flight. Use travel from
@@ -566,24 +576,31 @@ float4 PSMain(VIn i) : SV_TARGET {
       float3 through = exp2(-path * float3(0.17,0.29,0.46));
       float3 diffuse = albedo * (fill * (1 - 0.25 * packing)
                        + keyColor * key * ridge * (0.21 + 1.25 * diff) * occlusion);
-      float3 scatterColor = lerp(albedo, float3(0.50,0.355,0.22), 0.74);
+      float3 scatterColor = lerp(albedo, float3(0.44,0.287,0.151), 0.74);
       float3 indirect = scatterColor * (fill + keyColor * key * (0.52 + 0.27 * through))
                       * (1 - 0.27 * seam) * lerp(0.55, 1.0, ridge);
       lit = lerp(diffuse, indirect, packing * (0.38 + 0.34 * cover));
       float quartz = saturate(i.mineral.a);
-      float translucency = (0.09 + 0.39 * quartz) * (1.0 - diff) * (1.0 - 0.55 * seam);
+      float translucency = (0.06 + 0.23 * quartz) * (1.0 - diff) * (1.0 - 0.55 * seam);
       lit += albedo * through * keyColor * key * ridge * translucency * (1 - 0.5 * cover);
-      lit += (keyColor * frost * key * ridge + float3(0.30,0.25,0.19) * back) * exposure * occlusion;
+      lit += (keyColor * 0.45 * frost * key * ridge + float3(0.30,0.25,0.19) * back) * exposure * occlusion;
       lit *= lerp(1.0, 0.74, i.shading.y);
       if (i.mineral.a > 0.0) {
         float glint = quartzGlint(i.seed, ang, H, footprint);
         float mask = exposure * key * ridge * occlusion * (1 - rim) / i.stretch;
-        lit += float3(1.0, 0.96, 0.86) * 2.7 * i.mineral.a * glint * mask;
+        lit += float3(1.0, 0.96, 0.86) * 1.45 * i.mineral.a * glint * mask;
       }
       if (iTime.w > 0) {
         float wet = saturate(iTweakA.z);
         lit *= lerp(float3(1,1,1), float3(0.55,0.48,0.42), wet);
         lit += wet * keyColor * pow(nh, 42.0) * 0.36 * exposure * key * occlusion;
+      }
+      if (iTime.w > 0 && iTime.y > 0) {
+        // Dust also passes in front of the visible surface. Attenuate
+        // the foreground contribution inside tightly packed regions.
+        float tau = impactDust(i.gridF, int2(dim));
+        float veil = (1 - exp(-tau * 0.60)) * exp2(-depth * 0.42);
+        lit = lerp(lit, float3(0.55,0.36,0.19), 0.38 * veil);
       }
       lit *= 0.49 + 0.51 * smoothstep(0.0, 4.0, i.gridF.y - iTime.z);
     }

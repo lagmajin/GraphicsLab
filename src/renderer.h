@@ -20,7 +20,7 @@ struct Uniforms {
 };
 static_assert(sizeof(Uniforms) == 96, "uniform block must be 6x float4");
 inline unsigned splatVertices(const Uniforms& u) {
-  return 6 * (u.sandFloor <= 0 ? 1u : u.mpmPlayback > 0 ? 9u : studioGrains);
+  return 6 * (u.sandFloor <= 0 ? 1u : u.mpmPlayback > 0 ? 16u : studioGrains);
 }
 
 struct IRenderer {

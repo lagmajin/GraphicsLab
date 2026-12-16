@@ -40,7 +40,7 @@ radius). Radius is zero outside the dome scene. Legacy MPM1 files omit
 these 24 bytes and use dry pour defaults. Each of 720 frames contains
 a uint32 count and a float32 (x, y, vx, vy) tuple per point in grid units
 and frames. Array order preserves identity. The playback code builds a
-height proxy for shading and draws nine grains per point from unrounded
+height proxy for shading and draws sixteen grains per point from unrounded
 simulation data packed at 1/64 display-cell precision. Instance byte 254
 selects this path. The final word stores signed velocity at 1/1024 cell
 per frame. No cache is needed for the default CA scene.
@@ -90,10 +90,19 @@ Loading a clip also builds a CPU cache of loose disks and sparse optical
 depth samples. A downward speed threshold crossing near the supported
 surface triggers an impact. Loss of vertical kinetic energy over three
 ticks controls its strength. Lateral acceleration near the surface can
-release a rolling grain without raising dust. Each two-cell interval emits
+release a rolling grain and a weaker puff. A low sheet settles first,
+while finer particles drift for up to 172 ticks. Cohesion suppresses
+both the event rate and optical density. The background and grain
+shader sample the same field to veil the surface near impact. Each two-cell interval emits
 at most once per tick. The disks use the Studio friction solver and a
 filtered height profile for contact. Neither disks nor dust feed back
 into the recorded material points. The cache format on disk is unchanged.
+
+![Same trajectories at five seconds, previous shading on the left and finer grains with dust on the right](docs/sand/mpm-fines.png)
+
+The sixteen visual grains replace nine per point, reducing the apparent
+grain diameter and limiting coarse quartz highlights. This increases
+vertex work while leaving the simulation grid and point count unchanged.
 
 ## Studio surface contacts and quartz (`-Studio`)
 

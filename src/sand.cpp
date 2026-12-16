@@ -262,13 +262,18 @@ void SandSim::advanceDust() {
   for (Puff& p : puffs) {
     p.x += p.vx;
     p.y += p.vy;
-    if (studio) {
+    if (p.suspended) {
+      // Fine dust gradually follows the air instead of falling like ejecta.
+      p.vx += (0.115f - p.vx) * 0.023f;
+      p.vy -= 0.0014f;
+    } else if (studio) {
       p.vx += (0.17f - p.vx) * 0.042f;
       p.vy -= 0.0025f;
     } else p.vx += (0.55f - p.vx) * 0.026f;
-    p.vy *= 0.962f;
-    float t = float(++p.age) / 108.0f;
+    p.vy *= p.suspended ? 0.981f : 0.962f;
+    float t = float(++p.age) / (p.suspended ? 172.0f : 108.0f);
     float radius = (studio ? 4.0f + 11.0f * t : 5.0f + 24.0f * t) / DustScale;
+    if (p.suspended) radius = (4.6f + 17.f*t) / DustScale;
     float strength = p.strength * 0.085f * (1.0f - t) * (1.0f - t) * std::min(1.0f, t * 20.0f);
     float x = p.x / DustScale - 0.5f, y = p.y / DustScale - 0.5f;
     for (int j = std::max(0, int(y - radius)); j <= std::min(DustH - 1, int(y + radius)); ++j)
@@ -277,7 +282,7 @@ void SandSim::advanceDust() {
         dust[j * DustW + i] += strength * w * w;
       }
   }
-  std::erase_if(puffs, [](const Puff& p) { return p.age >= 108; });
+  std::erase_if(puffs, [](const Puff& p) { return p.age >= (p.suspended ? 172 : 108); });
 }
 
 void SandSim::step(bool dry) {

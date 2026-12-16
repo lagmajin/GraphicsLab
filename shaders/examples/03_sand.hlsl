@@ -38,21 +38,7 @@ float gDistB(float2 g) {
   return lerp(lerp(gDistAir(c0), gDistAir(c0 + int2(1, 0)), ff.x),
               lerp(gDistAir(c0 + int2(0, 1)), gDistAir(c0 + int2(1, 1)), ff.x), ff.y);
 }
-// SandFrame appends a 1:4 optical depth grid after the six full-size
-// fields and column heights. The host leaves iTime.y zero without dust.
-float dustAt(int2 p, int2 dim) {
-  int2 size = dim / 4;
-  p = clamp(p, int2(0, 0), size - 1);
-  return asfloat(SandGrid[6 * dim.x * dim.y + dim.x + p.y * size.x + p.x]);
-}
-
-float impactDust(float2 grid, int2 dim) {
-  float2 g = grid * 0.25 - 0.5;
-  int2 p = int2(floor(g));
-  float2 f = frac(g);
-  return lerp(lerp(dustAt(p, dim), dustAt(p + int2(1, 0), dim), f.x),
-              lerp(dustAt(p + int2(0, 1), dim), dustAt(p + int2(1, 1), dim), f.x), f.y);
-}
+#include "../sand_dust.hlsli"
 
 // A seamless backdrop and a matte tabletop. Project the supported pile
 // profile along the key direction, softening with distance from contact.
@@ -123,8 +109,13 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
     if (tau > 0.001) {
       float2 drift = gridF - float2(23.0, 9.0) * t;
       float density = tau * (0.48 + fbm(drift * float2(0.07, 0.10)));
+      if (iTime.w > 0) {
+        float2 air = gridF - float2(7.0, 3.0)*t;
+        density = tau * (0.20 + 1.32*fbm(air*float2(0.10,0.15)));
+      }
       float3 fines = lerp(float3(0.92, 0.70, 0.43), float3(1.0, 0.51, 0.19), lowSun);
-      col = lerp(col, fines, (iTime.z > 0 ? 0.24 : 0.64) * (1.0 - exp(-density * 1.5)));
+      if (iTime.w > 0) fines = float3(0.65,0.46,0.28);
+      col = lerp(col, fines, (iTime.w > 0 ? 0.32 : iTime.z > 0 ? 0.24 : 0.64) * (1.0 - exp(-density * 1.5)));
     }
   }
 

@@ -139,10 +139,18 @@ private:
                      (downhill != 0 ? std::copysign(1.f,downhill) : (id & 1u ? 1.f : -1.f));
         float y = float(h[x]+1);
         float fines = 1.f - SandSim::grainSize(id);
-        if (landing && fx.puffs.size() < 512 && (id & 2u)) {
-          float drift = 0.24f*p.vx + sign*(0.12f + 0.36f*fines);
-          fx.puffs.push_back({p.x,y+1.5f,drift,0.13f+0.25f*energy*fines,
-                              energy*(0.16f+0.38f*fines)*(1-0.88f*moisture()),0});
+        // A low, fast sheet and a slower fine fraction. Reserve space
+        // for new collisions while older fines linger above the bed.
+        float dry = 1.f - 0.94f*moisture();
+        if (fx.puffs.size() < 1536) {
+          float drift = 0.32f*p.vx + sign*(0.20f + 0.45f*fines);
+          float abrasion = std::min(1.f, std::abs(p.vx));
+          float strength = landing ? energy : 0.46f*abrasion;
+          fx.puffs.push_back({p.x,y+1.3f,drift,0.11f+0.24f*strength,
+                              strength*(0.19f+0.35f*fines)*dry,0});
+          if (fx.puffs.size() < 1536 && (fines > 0.35f || (id & 2u)))
+            fx.puffs.push_back({p.x,y+1.7f,drift*0.70f,0.14f+0.29f*strength*fines,
+                                strength*(0.10f+0.26f*fines)*dry,0,true});
         }
         if (fx.ejecta.size() >= SandSim::maxEjecta) continue;
         float radius = 0.19f - 0.085f*fines;

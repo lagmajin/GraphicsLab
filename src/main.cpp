@@ -305,6 +305,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     auto root = fs::path(splatPath).parent_path();
     watch(root / "common.hlsl");
     watch(root / "desert_light.hlsli");
+    watch(root / "sand_dust.hlsli");
   }
   auto tryCompileAndSet = [&]() -> bool {
     traceLog("compile start");

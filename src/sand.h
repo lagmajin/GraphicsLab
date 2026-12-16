@@ -77,7 +77,7 @@ struct SandSim {
   static uint32_t packAdv(int x, int y) { return (uint32_t)(x & 0xFFFF) | ((uint32_t)(y & 0xFFFF) << 16); }
 private:
   friend class MpmClip;
-  struct Puff { float x, y, vx, vy, strength; int age; };
+  struct Puff { float x, y, vx, vy, strength; int age; bool suspended = false; };
   std::vector<Puff> puffs;
   std::vector<uint8_t> freeFall;
   void impact(int x, int y, uint32_t seed, int distance);

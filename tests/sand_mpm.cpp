@@ -72,6 +72,10 @@ int main() {
   check(bed.ejecta.back().vx > 0);
   auto dust = bed.dust;
   auto impact = frame.instances;
+  clip.build(125, bed, frame);
+  check(frame.hasDust);
+  clip.build(185, bed, frame);
+  check(!frame.hasDust);
   clip.build(720, bed, frame);
   check(!frame.hasDust && bed.ejecta.empty() && frame.instances.size() == 8);
   clip.build(5, bed, frame);
@@ -86,6 +90,22 @@ int main() {
     return data + bytes.substr(4);
   };
   check(clip.playbackMode() == 1.f && clip.moisture() == 0);
+  auto totalDust = [&]() {
+    clip.build(5, bed, frame);
+    float sum = 0;
+    for (float density : bed.dust) sum += density;
+    return sum;
+  };
+  float dry = totalDust();
+  check(load(experiment(0, 0, 0.18f)));
+  check(totalDust() < dry * 0.1f);
+  // Remove the landing, leaving only the sliding contact.
+  auto sliding = bytes;
+  float zero = 0;
+  for (int t = 0; t < 4; ++t)
+    sliding.replace(20 + t * 36, 4, reinterpret_cast<char*>(&zero), 4);
+  check(load(sliding));
+  check(totalDust() > 0);
   check(load(experiment(1, 0, 0.09f)));
   check(clip.playbackMode() == 0.5f && clip.moisture() == 0.5f);
   check(load(experiment(2, 28, 0)));
