@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>砂の実験室 | MPM 比較</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#11171b;color:#f4f0e7;font:15px/1.6 system-ui,sans-serif}
+main{width:min(1280px,94%);margin:4vh auto}header,section,footer,.run{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header,.run{justify-content:space-between}h1{font-size:clamp(24px,3vw,38px);margin:0;font-weight:550}
+small,footer,p{color:#adbac0}small{letter-spacing:.12em}b{font-variant-numeric:tabular-nums}
+#cards{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:14px}
+article{background:#1c252a;border-radius:12px;overflow:hidden;padding:14px}
+canvas{display:block;width:100%}article canvas{margin:8px 0;background:#121a1e}
+button,select{font:inherit;color:inherit;background:#24333b;border:1px solid #40515b;border-radius:7px;padding:6px 14px;cursor:pointer}
+button{background:#edbb76;color:#141718;min-width:90px}section{margin:20px 0}input{flex:1;min-width:100px;accent-color:#edbb76}
+#graph{height:215px;cursor:crosshair}footer{font-size:13px;margin-top:14px}em{font-style:normal;color:#ffaf85}
+#params{font-size:13px}#status{min-height:24px}#stamp{min-width:110px}
+@media(max-width:850px){#cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){#cards{grid-template-columns:1fr}article{padding:9px}section{gap:8px}}
+</style>
+<main>
+<header><h1>砂の実験室</h1><small>2D MLS-MPM　/　12 s</small></header>
+<p id="params"></p>
+<div id="cards"></div>
+<section><button id="play">再生</button><input type="range" min="0" max="120" value="20" aria-label="時刻" id="time"><b id="stamp"></b>
+<select id="rate" aria-label="速度"><option value=".25">0.25 倍速</option><option value=".5">0.5 倍速</option><option value="1" selected>等速</option></select></section>
+<section><select id="metric" aria-label="計測項目"><option value="3">幅・中央 98%</option><option value="4">高さ・99 百分位</option><option value="5">平均速度</option><option value="6">左右の壁付近の点数</option></select>
+<span id="unit"></span></section>
+<canvas id="graph" aria-label="全条件の時系列"></canvas>
+<p id="status"></p>
+<footer>各図は同じ縮尺で、明るいセルほど物質点が多く、3 点以上で同じ色になります。図は初回と 0.1 秒ごと、グラフは毎秒 60 回の記録です。幅は横位置の第 99 百分位と第 1 百分位の差、高さは床からの距離です。</footer>
+</main>
+<script>
+const {runs,changed}=__REPORT__;
+const $=id=>document.getElementById(id);
+const labels={friction:'内部摩擦',floor:'床摩擦',cohesion:'粘着力',gravity:'重力',radius:'半径'};
+const scenes={column:'砂柱の崩落',pour:'移動する注ぎ口',jets:'対向噴流',dome:'半円の障害物'};
+const colors=['#ffc780','#76ded4','#c1a1ff','#fc9191'];
+const params=(r,keys)=>keys.map(k=>labels[k]+' '+Number(r.settings[k].toPrecision(6))).join('　');
+$('params').textContent=scenes[runs[0].scene]+'　/　共通条件　'+params(runs[0],Object.keys(labels).filter(k=>!changed.includes(k)));
+$('cards').style.setProperty('--cols',runs.length===4?2:runs.length);
+const wall=runs.filter(r=>r.rows.some(a=>a[6])).map(r=>r.name);
+$('status').textContent=(changed.length!==1?'変更された記録項目は '+changed.length+' 件です。単一要因の比較には注意してください。 ':'')+
+ (wall.length?wall.join('、')+' で左右の制限位置から 1.5 セル以内に粒が入りました。広がりが壁の影響を受ける可能性があります。':'左右の制限位置から 1.5 セル以内に入った粒はありません。');
+runs.forEach((r,i)=>{
+ const box=document.createElement('article');
+ box.innerHTML='<div class="run"><b></b><small></small></div><canvas width="240" height="112"></canvas><div class="run"><strong></strong><em></em></div>';
+ box.querySelector('b').style.color=colors[i];
+ box.querySelector('b').textContent=params(r,changed)||r.name;
+ box.querySelector('small').textContent=r.name;
+ $('cards').append(box);
+ r.ctx=box.querySelector('canvas').getContext('2d');
+ r.value=box.querySelector('strong');
+ r.warning=box.querySelector('em');
+});
+const graph=$('graph'),slider=$('time');
+function draw(){
+ const index=+slider.value,tick=Math.max(1,index*6),k=+$('metric').value;
+ $('stamp').textContent=(tick/60).toFixed(2)+' / 12 s';
+ $('unit').textContent=k===5?'セル / フレーム':k===6?'物質点':'セル';
+ const w=graph.clientWidth,h=graph.clientHeight,scale=devicePixelRatio||1;
+ graph.width=w*scale;graph.height=h*scale;
+ const c=graph.getContext('2d');c.scale(scale,scale);
+ const max=Math.max(.001,...runs.flatMap(r=>r.rows.map(row=>row[k])));
+ const x=t=>55+t/720*(w-72),y=v=>h-30-v/max*(h-48);
+ c.font='12px system-ui';c.fillStyle='#adbac0';
+ for(let j=0;j<=4;j++){
+  const v=j*max/4;
+  c.fillText(Number(v.toPrecision(3)),0,y(v)+4);
+  c.fillRect(55,y(v),w-72,.3);
+  c.fillText(3*j+'s',x(180*j)-8,h-8);
+ }
+ runs.forEach((r,i)=>{
+  const row=r.rows[tick-1],s=atob(r.frames[index]),img=r.ctx.createImageData(240,112);
+  const palette=[[18,26,30,255],[117,85,58,255],[202,149,87,255],[255,215,155,255]];
+  for(let j=0;j<26880;j++){
+   const n=(s.charCodeAt(j>>2)>>(2*(j%4)))&3;
+   img.data.set(palette[n],4*((111-Math.floor(j/240))*240+j%240));
+  }
+  r.ctx.putImageData(img,0,0);
+  r.value.textContent=Number(row[k].toPrecision(5))+' '+$('unit').textContent;
+  r.warning.textContent=row[6]?'壁付近 '+row[6]+' 点':'';
+  c.strokeStyle=colors[i];c.lineWidth=2;c.beginPath();
+  for(const a of r.rows)c.lineTo(x(a[0]),y(a[k]));
+  c.stroke();c.fillStyle=colors[i];c.beginPath();c.arc(x(tick),y(row[k]),4,0,7);c.fill();
+ });
+ c.fillStyle='#ffffff88';c.fillRect(x(tick),6,1,h-36);
+}
+let timer;
+function stop(){clearInterval(timer);timer=null;$('play').textContent='再生'}
+$('play').onclick=()=>{
+ if(timer)return stop();
+ if(+slider.value===120)slider.value=0;
+ $('play').textContent='一時停止';
+ timer=setInterval(()=>{slider.stepUp();draw();if(+slider.value===120)stop()},100/+$('rate').value);
+};
+$('rate').onchange=()=>{if(timer){stop();$('play').click()}};
+slider.oninput=()=>{stop();draw()};
+graph.onclick=e=>{stop();slider.value=Math.round((e.offsetX-55)/(graph.clientWidth-72)*120);draw()};
+$('metric').onchange=draw;window.onresize=draw;draw();
+</script></html>

@@ -3,6 +3,7 @@ import argparse
 from pathlib import Path
 import subprocess
 import sys
+import webbrowser
 import tkinter as tk
 from tkinter import ttk, messagebox
 
@@ -65,6 +66,9 @@ class Lab:
         self.backend = combo(13, '描画', ('Vulkan', 'DX12'))
         ttk.Button(box, text='選択した軌道を再生', command=self.play).grid(
             row=14, column=0, columnspan=3, sticky='ew', pady=(8,0))
+        self.other = combo(15, '比較する軌道', ())
+        self.compare = ttk.Button(box, text='2 条件をブラウザーで比較', command=self.compare_saved)
+        self.compare.grid(row=16, column=0, columnspan=3, sticky='ew', pady=(4,0))
         self.refresh()
 
     def choose_scene(self, event=None):
@@ -82,8 +86,34 @@ class Lab:
     def refresh(self, selected=''):
         clips = sorted(p.stem for p in (ROOT/'build').glob('*.mpm'))
         self.saved.configure(values=clips)
+        self.other.configure(values=clips)
         if clips:
             self.saved.set(selected if selected in clips else clips[0])
+            if self.other.get() not in clips or self.other.get() == self.saved.get():
+                self.other.set(next((name for name in clips if name != self.saved.get()), ''))
+
+    def compare_saved(self):
+        names = [self.saved.get(), self.other.get()]
+        if not all(names) or names[0] == names[1]:
+            messagebox.showerror('比較', '同じシーンの異なる軌道を 2 件選んでください。')
+            return
+        script = Path(__file__).with_name('compare.py')
+        log_path = ROOT/'build/comparison.log'
+        with log_path.open('wb') as log:
+            job = subprocess.Popen([sys.executable, str(script), *names], cwd=ROOT,
+                                   stdout=log, stderr=subprocess.STDOUT)
+        self.compare.configure(state='disabled', text='比較中…')
+
+        def done():
+            if job.poll() is None:
+                self.root.after(250, done)
+                return
+            self.compare.configure(state='normal', text='2 条件をブラウザーで比較')
+            if job.returncode:
+                messagebox.showerror('比較', '同じシーンの MPM2 軌道を選んでください。詳細は build/comparison.log を確認してください。')
+            else:
+                webbrowser.open((ROOT/'build/comparison.html').as_uri())
+        done()
 
     def arguments(self):
         scene = SCENES[self.scene.current()]
