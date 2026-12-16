@@ -291,7 +291,12 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
       // the source, never wall time, so pausing and seeking remain stable.
       float travel = saturate((o.adv.y - center.y) / 90.0);
       float2 drift = float2(hashf(seed + 727u), hashf(seed + 947u)) - 0.5;
-      center += 0.95 * radius * flight + drift * float2(2.2, 3.6) * travel * o.shading.y;
+      // Keep the footprint tight against the bed as the jet lands.
+      float air = o.shading.y * smoothstep(0.0, 3.5, gap);
+      float2 footprint = lerp(float2(1.15, 0.94), float2(0.95, 0.95), air);
+      float slope = clamp((profileHeight(center.x + 2, dim) - profileHeight(center.x - 2, dim)) * 0.25, -0.7, 0.7);
+      center.y += (1 - air) * (slope * flight.x * radius - 0.22);
+      center += footprint * radius * flight + drift * float2(2.2, 3.6) * travel * air;
     } else {
       center += radius * lerp(bed, flight * float2(1.8, 5.5), o.shading.y);
     }

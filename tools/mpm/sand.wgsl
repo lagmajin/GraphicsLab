@@ -42,7 +42,13 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
     // Moist grains sustain a limited tensile stress and shear at zero pressure.
     let compression = clamp(-0.5*(eps.x+eps.y),-cfg_cohesion/80,0.35);
     let pressure = 40*compression;
-    let shear = min(0.5*(eps.x-eps.y),(cfg_friction*pressure+cfg_cohesion)/20);
+    // A moving, lightly confined skin yields more readily than the
+    // static core. Keep cohesion and recover full friction at rest.
+    let skin = (1-smoothstep(0.035,0.13,pressure)) *
+               smoothstep(0.012,0.09,length(p.v)) *
+               (1-smoothstep(0.38,0.8,length(p.v)));
+    let friction = cfg_friction*(1-0.26*skin);
+    let shear = min(0.5*(eps.x-eps.y),(friction*pressure+cfg_cohesion)/20);
     let b = exp(2*(vec2f(shear,-shear)-compression));
     particles[id.x].B = identity*(0.5*(b.x+b.y)) + axis*(0.5*(b.x-b.y));
     let stress = axis*(20*shear)-identity*pressure;

@@ -23,6 +23,7 @@ def check(path, settling=False):
             raise ValueError('Unknown cache version')
         previous = 0
         peak = 0.
+        runoff = []
         tail_speed = []
         tail_height = []
         for tick in range(1, 721):
@@ -46,6 +47,16 @@ def check(path, settling=False):
                     assert abs(vx.mean()) < 0.001
                     if scene == 'jets':
                         assert ((x-120)*vx < 0).all()
+            if settling and 400 <= tick <= 500:
+                # Estimate the moving surface without the fast falling jet.
+                profile = np.zeros(240)
+                slow = abs(vy) < .45
+                np.maximum.at(profile, x[slow].astype(int), y[slow])
+                top = np.convolve(profile, np.ones(5)/5, 'same')[x.astype(int)]
+                depth = top - y
+                moving = slow & (vy < 0) & (abs(vx) > .08) & (top > 8)
+                runoff.append((np.count_nonzero(moving & (depth > -1) & (depth < 3)),
+                               np.count_nonzero(moving & (depth > 6))))
             if settling and tick > 600:
                 tail_speed.append(speed.mean())
                 tail_height.append(y.mean())
@@ -56,6 +67,9 @@ def check(path, settling=False):
         standard = scene == 'pour' and all(abs(settings[k]-v) < 1e-6 for k,v in defaults('dry').items() if k != 'radius')
         if settling:
             assert standard, 'Settling thresholds require the default dry pour'
+            skin, core = np.mean(runoff, axis=0)
+            print(f'{path.stem}: mean sliding points at ticks 400-500, skin {skin:.1f}, core {core:.1f}')
+            assert skin > 190 and skin > 1.7*core, 'Expected a flowing surface over a quieter core'
             # Fixed 40 x 10 window at the base, in solver coordinates.
             density = np.count_nonzero((abs(x-120) < 20) & (y < 13)) / 400
             print(f'{path.stem}: base density {density:.3f}, last 2s mean speed '

@@ -34,10 +34,16 @@ elastic compression by scaling both eigenvalues of B equally. This
 allows loaded loose sand to pack without springing all the way back.
 The contact damping and small static dead band depend on local speed
 and density. New impacts can mobilize settled points at any time.
+At low pressure a smooth speed window lowers the friction coefficient
+by up to 26% for sliding material. Full friction returns as motion dies
+away or approaches impact speeds. Pressure approximates confinement,
+so this can also affect exposed edges and thin deposits.
 These thresholds assume unit point mass and the current grid spacing.
 
 For a freshly baked default pour, run `python tools/mpm/check.py --settling`.
-It measures points per cell in the central 40 × 10 region at the floor,
+At ticks 400–500 it compares counts of descending, laterally moving
+points near the smoothed surface and more than six cells below it.
+This is a regression check for the default pour. It also measures points per cell in the central 40 × 10 region at the floor,
 mean particle speed and the vertical range of the center of mass over
 the last 120 frames. Old clips still replay their original trajectories.
 
@@ -103,7 +109,8 @@ Loading a clip also builds a CPU cache of loose disks and sparse optical
 depth samples. A downward speed threshold crossing near the supported
 surface triggers an impact. Loss of vertical kinetic energy over three
 ticks controls its strength. Lateral acceleration near the surface can
-release a rolling grain and a weaker puff. A low sheet settles first,
+release a rolling grain and a weaker puff. Sustained downhill motion
+also sheds dust at speeds below the disk launch threshold. A low sheet settles first,
 while finer particles drift for up to 172 ticks. Cohesion suppresses
 both the event rate and optical density. The background and grain
 shader sample the same field to veil the surface near impact. Each two-cell interval emits

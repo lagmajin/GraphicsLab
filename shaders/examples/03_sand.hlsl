@@ -115,7 +115,7 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
       }
       float3 fines = lerp(float3(0.92, 0.70, 0.43), float3(1.0, 0.51, 0.19), lowSun);
       if (iTime.w > 0) fines = float3(0.65,0.46,0.28);
-      col = lerp(col, fines, (iTime.w > 0 ? 0.32 : iTime.z > 0 ? 0.24 : 0.64) * (1.0 - exp(-density * 1.5)));
+      col = lerp(col, fines, (iTime.w > 0 ? 0.49 : iTime.z > 0 ? 0.24 : 0.64) * (1.0 - exp(-density * 1.5)));
     }
   }
 

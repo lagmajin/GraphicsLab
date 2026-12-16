@@ -127,14 +127,18 @@ private:
         bool landing = prev.vy < -1.2f && p.vy >= -1.2f && before.vy < -1.6f;
         bool sliding = std::abs(prev.vx) < 0.38f && std::abs(p.vx) >= 0.38f &&
                        gap > -1.2f && gap < 1.5f;
-        if (!landing && !sliding) continue;
+        // A thin moving skin can abrade continuously below the speed
+        // needed to launch a separate disk. Sample only downhill motion.
+        float downhill = float(h[x-3] - h[x+3]);
+        bool scuff = gap > -2 && gap < 0.6f && p.vx*downhill > 0.15f &&
+                     std::abs(p.vx) > 0.09f && p.vy < 0.02f && (i+7*t)%23 == 0;
+        if (!landing && !sliding && !scuff) continue;
         uint32_t id = uint32_t(i*40503 + t*7919) & 65535u;
         if (sliding && !landing && id%2 != 0) continue;
         if (float((id*2654435761u) >> 16) < 44000.f*moisture()) continue;
         used[x/2] = true;
         float loss = std::max(0.f, before.vy*before.vy - p.vy*p.vy);
         float energy = landing ? std::clamp(loss/3.f, 0.15f, 1.f) : 0.16f;
-        float downhill = float(h[x-3] - h[x+3]);
         float sign = std::abs(p.vx) > 0.1f ? std::copysign(1.f,p.vx) :
                      (downhill != 0 ? std::copysign(1.f,downhill) : (id & 1u ? 1.f : -1.f));
         float y = float(h[x]+1);
@@ -145,13 +149,14 @@ private:
         if (fx.puffs.size() < 1536) {
           float drift = 0.32f*p.vx + sign*(0.20f + 0.45f*fines);
           float abrasion = std::min(1.f, std::abs(p.vx));
-          float strength = landing ? energy : 0.46f*abrasion;
+          float strength = landing ? energy : 0.68f*abrasion;
           fx.puffs.push_back({p.x,y+1.3f,drift,0.11f+0.24f*strength,
                               strength*(0.19f+0.35f*fines)*dry,0});
           if (fx.puffs.size() < 1536 && (fines > 0.35f || (id & 2u)))
-            fx.puffs.push_back({p.x,y+1.7f,drift*0.70f,0.14f+0.29f*strength*fines,
-                                strength*(0.10f+0.26f*fines)*dry,0,true});
+            fx.puffs.push_back({p.x,y+1.7f,drift*0.70f,0.21f+0.36f*strength*fines,
+                                strength*(0.19f+0.42f*fines)*dry,0,true});
         }
+        if (!landing && !sliding) continue;
         if (fx.ejecta.size() >= SandSim::maxEjecta) continue;
         float radius = 0.19f - 0.085f*fines;
         float vx = 0.34f*p.vx + sign*(0.2f+energy*(0.21f+0.54f*fines));
@@ -160,9 +165,9 @@ private:
         bool bounce = landing && energy > 0.4f && id%4 == 0;
         if (bounce) {
           vx += sign*(0.35f+0.38f*fines);
-          vy += 0.52f+0.44f*energy;
+          vy += 0.32f+0.31f*energy;
         }
-        fx.ejecta.push_back({p.x,y+radius+(bounce ? 1.25f : 0.3f),vx,vy,id,0,radius,0});
+        fx.ejecta.push_back({p.x,y+radius+(bounce ? 0.55f : 0.06f),vx,vy,id,0,radius,0});
       }
       fx.advanceDust();
       auto& d = details[t];
