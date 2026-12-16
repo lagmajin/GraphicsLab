@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>砂柱の崩落 | 2D と 3D</title>
+<style>
+*{box-sizing:border-box}body{background:#11161b;color:#f7ebdd;margin:0;font:16px/1.6 system-ui,sans-serif}
+main{width:min(1152px,96%);margin:4vh auto}header,section{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+h1{font-size:26px;font-weight:550}small{color:#dfbd8d;letter-spacing:.1em}
+canvas{width:100%;display:block;background:#18202a;border-radius:12px}
+section{margin:18px 0}button{background:#2c3942;color:inherit;font:inherit;padding:6px 15px;border:none;border-radius:6px;cursor:pointer}
+#play{color:#11161b;background:#ecc38c}input{flex:1;min-width:90px;accent-color:#ecc38c}output{min-width:64px;font-variant-numeric:tabular-nums}
+p{font-size:14px;color:#b6c2ca}
+</style>
+<main>
+<header><h1>砂柱の崩落</h1><small>MLS-MPM　/　断面と薄層</small></header>
+<canvas width="1600" height="760" id="view" aria-label="左は2D、右は回転できる3Dの砂柱"></canvas>
+<section><button id="play">再生</button><input id="time" type="range" min="0" value="0" aria-label="時間"><output id="stamp"></output></section>
+<section>3D の視点<input id="angle" type="range" min="0" max="90" value="35" aria-label="水平角"><output id="degrees"></output>
+<button data-angle="0">正面</button><button data-angle="35">斜め</button><button data-angle="90">側面</button></section>
+<p>同じ初期断面を、左は平面、右は厚みのある砂柱として計算しています。右は奥行き方向にも粒が動きます。両図は同じ縮尺です。時間はシミュレーション内の値で、再生は 1/4 倍速です。</p>
+</main>
+<script>
+const data=__DATA__;
+const $=id=>document.getElementById(id);
+const ctx=$('view').getContext('2d');
+const time=$('time'),angle=$('angle');
+time.max=data.frames-1;
+const decode=text=>new Uint16Array(Uint8Array.from(atob(text),c=>c.charCodeAt(0)).buffer);
+const xy=decode(data.planar),xyz=decode(data.volume);
+const text=(s,x,y,size,color='#f8ebdc')=>{
+ ctx.fillStyle=color;ctx.font=size+'px system-ui,sans-serif';ctx.fillText(s,x,y);
+};
+function panel(points,d,t,a){
+ const n=points.length/data.frames/d,base=t*n*d;
+ const c=Math.cos(a),s=Math.sin(a),tilt=d===3?.34*Math.sin(a*2):0;
+ const list=[];
+ for(let i=0;i<n;i++){
+  const k=base+i*d,x=points[k]/512-48,y=points[k+1]/512-3,z=d===3?points[k+2]/512-16:0;
+  const u=x*c-z*s,w=x*s+z*c;
+  list.push([u,y,w,i]);
+ }
+ list.sort((a,b)=>a[2]-b[2]);
+ ctx.save();ctx.beginPath();ctx.rect(0,0,800,760);ctx.clip();
+ const X=(x,z)=>400+18*(c*x-s*z);
+ const Y=(x,z)=>546+18*tilt*(s*x+c*z);
+ ctx.strokeStyle='#47535b';ctx.lineWidth=1;
+ for(let j=-28;j<=28;j+=4){
+  ctx.beginPath();ctx.moveTo(X(j,-14),Y(j,-14));ctx.lineTo(X(j,14),Y(j,14));ctx.stroke();
+ }
+ for(let j=-12;j<=12;j+=4){
+  ctx.beginPath();ctx.moveTo(X(-28,j),Y(-28,j));ctx.lineTo(X(28,j),Y(28,j));ctx.stroke();
+ }
+ for(const [u,y,w,i] of list){
+  const light=56+Math.min(y*1.2,16)+w*.45+((i*71)%17-8);
+  const x=400+18*u,v=546-18*y*Math.sqrt(1-tilt*tilt)+18*tilt*w;
+  ctx.beginPath();ctx.arc(x,v,5.2,0,Math.PI*2);
+  ctx.fillStyle='hsl(34 56% '+light+'%)';ctx.fill();
+  ctx.strokeStyle='#311e1470';ctx.stroke();
+ }
+ text(d===2?'2D　平面':'3D　薄層',46,74,34);
+ text(n.toLocaleString('en-US')+' 点',46,119,23,'#c7d1d7');
+ if(d===3)text('視点 '+Math.round(a*180/Math.PI)+'°',604,74,24,'#ecc38c');
+ text((t/60).toFixed(2)+' s',46,700,28);
+ ctx.restore();
+}
+function draw(){
+ const t=+time.value;
+ ctx.fillStyle='#19212a';ctx.fillRect(0,0,1600,760);
+ panel(xy,2,t,0);
+ ctx.save();ctx.translate(800,0);panel(xyz,3,t,+angle.value*Math.PI/180);ctx.restore();
+ ctx.fillStyle='#455462';ctx.fillRect(799,0,2,760);
+ $('stamp').textContent=(t/60).toFixed(2)+' s';$('degrees').textContent=angle.value+'°';
+}
+let timer;
+function stop(){clearInterval(timer);timer=null;$('play').textContent='再生'}
+$('play').onclick=()=>{
+ if(timer)return stop();
+ if(+time.value===data.frames-1)time.value=0;
+ $('play').textContent='停止';
+ timer=setInterval(()=>{time.stepUp();draw();if(+time.value===data.frames-1)stop()},1000/15);
+};
+time.oninput=()=>{stop();draw()};angle.oninput=draw;
+document.querySelectorAll('[data-angle]').forEach(b=>b.onclick=()=>{angle.value=b.dataset.angle;draw()});
+draw();
+</script></html>

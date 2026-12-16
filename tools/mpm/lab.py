@@ -69,7 +69,29 @@ class Lab:
         self.other = combo(15, '比較する軌道', ())
         self.compare = ttk.Button(box, text='2 条件をブラウザーで比較', command=self.compare_saved)
         self.compare.grid(row=16, column=0, columnspan=3, sticky='ew', pady=(4,0))
+        self.slab = ttk.Button(box, text='別実験　2D と薄層 3D の砂柱を計算', command=self.start_slab)
+        self.slab.grid(row=17, column=0, columnspan=3, sticky='ew', pady=(10,0))
         self.refresh()
+
+    def start_slab(self):
+        folder = ROOT/'build'
+        folder.mkdir(exist_ok=True)
+        script = Path(__file__).with_name('slab.py')
+        with (folder/'slab.log').open('wb') as log:
+            job = subprocess.Popen([sys.executable, str(script)], cwd=ROOT,
+                                   stdout=log, stderr=subprocess.STDOUT)
+        self.slab.configure(state='disabled', text='砂柱を比較中…　厚み 3 セル・条件固定')
+
+        def done():
+            if job.poll() is None:
+                self.root.after(500, done)
+                return
+            self.slab.configure(state='normal', text='別実験　2D と薄層 3D の砂柱を計算')
+            if job.returncode:
+                messagebox.showerror('薄層 3D', 'build/slab.log を確認してください。')
+            else:
+                webbrowser.open((folder/'slab.html').as_uri())
+        done()
 
     def choose_scene(self, event=None):
         scene = SCENES[self.scene.current()]

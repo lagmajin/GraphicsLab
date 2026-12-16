@@ -1,5 +1,7 @@
 # ShaderLab — DX12 / Vulkan シェーディング実験環境
 
+[2D と薄層 3D の砂柱を比較する](tools/mpm/README.md#薄層-3d-の砂柱実験)　[比較動画](https://shaderlab-sand-films.perfectmap4.chatgpt.site/#slab)
+
 **[2D MLS-MPM 砂の実験室](#砂の実験室2d-mls-mpm)**　[比較実験の手順](tools/mpm/README.md)　[実験済みの HTML・CSV をダウンロード](docs/sand/friction-study.zip)
 
 C++ を毎回書かなくていいように、裏側に小さなハーネス（Win32 + DX12 + Vulkan）を1回だけビルドし、
