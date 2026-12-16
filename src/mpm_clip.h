@@ -18,11 +18,28 @@ class MpmClip {
     std::vector<std::pair<int,float>> dust;
   };
   std::vector<Detail> details;
+  float cohesion = 0, radius = 0;
+  bool column = false;
 public:
+  float playbackMode() const { return column ? 0.5f : 1.f + radius; }
+  float moisture() const { return std::min(1.f, cohesion / 0.18f); }
   static constexpr int duration = 720;
   bool load(std::istream& in) {
     char magic[4];
-    if (!in.read(magic, 4) || std::string(magic, 4) != "MPM1") return false;
+    if (!in.read(magic, 4)) return false;
+    float newRadius = 0, newCohesion = 0;
+    uint32_t scene = 0;
+    if (std::string(magic, 4) == "MPM2") {
+      float params[5]; // friction, cohesion, floor friction, gravity, radius
+      if (!in.read(reinterpret_cast<char*>(&scene), 4) ||
+          !in.read(reinterpret_cast<char*>(params), sizeof(params))) return false;
+      if (!(scene < 4 && params[0] >= 0.2f && params[0] <= 0.9f &&
+            params[1] >= 0 && params[1] <= 0.6f && params[2] >= 0 && params[2] <= 1.2f &&
+            params[3] >= 0.008f && params[3] <= 0.03f &&
+            (scene == 2 ? params[4] >= 12 && params[4] <= 36 : params[4] == 0))) return false;
+      newRadius = params[4]*1.25f;
+      newCohesion = params[1];
+    } else if (std::string(magic, 4) != "MPM1") return false;
     std::vector<std::vector<Point>> data(duration + 1);
     for (int i = 1; i <= duration; ++i) {
       uint32_t n;
@@ -46,6 +63,9 @@ public:
         const auto& p = frame[spawn.size()];
         spawn.push_back(SandSim::packAdv(int(p.x), int(p.y)));
       }
+    column = scene == 1;
+    radius = newRadius;
+    cohesion = newCohesion;
     frames.swap(data);
     bakeDetail();
     return true;
@@ -53,16 +73,23 @@ public:
 
 private:
   using Profile = std::array<int, SandSim::W>;
-  static Profile surface(const std::vector<Point>& points, SandSim& bed, bool contacts = false) {
+  Profile surface(const std::vector<Point>& points, SandSim& bed, bool contacts = false) const {
     // A conservative height proxy for shadows and secondary contacts. The particles themselves
     // never get snapped to this grid, including multiple points in one cell.
     constexpr int floorY = SandSim::studioFloor;
     Profile top{};
     top.fill(floorY-1);
     for (auto p : points) {
-      if (p.vy < -0.65f || p.vy > 0.65f) continue;
+      if (!column && std::abs(p.vy) > 0.65f) continue;
       for (int x = int(p.x)-1; x <= int(p.x)+1; ++x)
         top[x] = std::max(top[x], int(p.y));
+    }
+    if (radius > 0) {
+      for (int x = 480; x < 800; ++x) {
+        float dx = x+0.5f - SandSim::W*0.5f;
+        float dy = std::sqrt(std::max(0.f, radius*radius - dx*dx));
+        top[x] = std::max(top[x], floorY-1 + int(dy+0.5f));
+      }
     }
     Profile supported = top;
     for (int x = 480; x < 800; ++x) {
@@ -103,6 +130,7 @@ private:
         if (!landing && !sliding) continue;
         uint32_t id = uint32_t(i*40503 + t*7919) & 65535u;
         if (sliding && !landing && id%2 != 0) continue;
+        if (float((id*2654435761u) >> 16) < 44000.f*moisture()) continue;
         used[x/2] = true;
         float loss = std::max(0.f, before.vy*before.vy - p.vy*p.vy);
         float energy = landing ? std::clamp(loss/3.f, 0.15f, 1.f) : 0.16f;
@@ -114,7 +142,7 @@ private:
         if (landing && fx.puffs.size() < 512 && (id & 2u)) {
           float drift = 0.24f*p.vx + sign*(0.12f + 0.36f*fines);
           fx.puffs.push_back({p.x,y+1.5f,drift,0.13f+0.25f*energy*fines,
-                              energy*(0.16f+0.38f*fines),0});
+                              energy*(0.16f+0.38f*fines)*(1-0.88f*moisture()),0});
         }
         if (fx.ejecta.size() >= SandSim::maxEjecta) continue;
         float radius = 0.19f - 0.085f*fines;

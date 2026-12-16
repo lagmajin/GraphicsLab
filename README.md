@@ -78,7 +78,66 @@ cbuffer Params : register(b0) {
 - `C` で着地点を拡大、`R` で空の床から再生します。`-Studio -Pour` なら供給を続けます。砂山が画面を越える前に `P` で止められます。
 - 床の高さは `iTime.z` で渡します。平地以外ではゼロです。自動再生では光を固定し、`A/D` と `W/S` で位置を調整できます。
 
-### 2D MLS-MPM 版を再生する
+### 砂の実験室（2D MLS-MPM）
+
+![同じ砂柱の崩落開始から約1.3秒後。左は乾砂、右は湿砂](docs/sand/mpm-columns.png)
+
+左が乾砂、右が湿砂です。どちらも同じ位置に置いた 8,192 個の物質点を重力で崩しています。
+
+Windows のリポジトリ直下で次を実行します。Python 3.11 以降、Tkinter、WebGPU が必要です。
+
+```powershell
+.\build.ps1
+python -m pip install -r tools/mpm/requirements.txt
+python tools/mpm/lab.py
+```
+
+![砂の実験室の操作画面](docs/sand/mpm-lab.png)
+
+シーンと砂質を選び、必要に応じてスライダーを調整します。
+「軌道を計算して保存」が終わったら、Vulkan か DX12 を選んで「選択した軌道を再生」を押します。
+条件を変えて比べるときは、保存名を変えると前の軌道も残せます。1 本あたり約 74～91 MiB です。
+
+| シーン | 内容 |
+|---|---|
+| `pour` | 動く注ぎ口から平らな床に注ぐ |
+| `column` | 幅 32、高さ 64 の砂柱を崩す |
+| `dome` | 半円の障害物に注ぎ、左右に分かれる流れを見る |
+| `jets` | 斜めに向かい合う 2 本の流れを空中で合流させる |
+
+| 砂質 | 内部摩擦 | 粘着力 | 床の摩擦 |
+|---|---:|---:|---:|
+| 乾砂 `dry` | 0.61 | 0 | 0.80 |
+| さらさらした砂 `loose` | 0.39 | 0 | 0.45 |
+| 角ばった砂 `angular` | 0.78 | 0 | 0.95 |
+| 湿砂 `damp` | 0.68 | 0.09 | 0.90 |
+
+値はグリッドとフレームを基準にした実験用です。湿砂は粘着力、反射、色、砂塵量の変化で近似します。
+水の浸透や排水、個々の粒の形状は計算しません。角ばった砂は摩擦を強めています。
+
+再生中は左右キーで一時停止して 1 コマずつ前後に移動できます。`Shift` 併用で 30 コマ、
+`Home` と `End` で最初と最後に移動します。`1`、`2`、`3` で 0.25 倍、0.5 倍、等速に切り替えます。
+
+#### コマンドで条件を指定する
+
+```powershell
+python tools/mpm/bake.py --scene column --material damp
+python tools/mpm/bake.py --scene dome --material angular --radius 24 --gravity 0.015 --name arch
+python tools/mpm/check.py column-damp arch
+.\run_sand_vulkan.ps1 -Clip column-damp
+.\run_sand_dx12.ps1 -Clip arch
+```
+
+`--friction`、`--cohesion`、`--floor` で砂質の初期値を個別に変更できます。
+`--radius` は半円のシーン専用です。範囲は `python tools/mpm/bake.py --help` で確認できます。
+保存先は `build/<保存名>.mpm` です。同名で再計算すると置き換わります。
+引数なしの計算は従来の `studio.mpm` を更新します。以前の MPM1 形式も読み込めます。
+
+`python tools/mpm/test_scenes.py --gpu` で全 16 通りの最初の 2 フレームを検査できます。
+`check.py` は保存済みの全フレームを検査し、最終的な砂の広がりと高さを出力します。
+幅は左右 1% ずつを除いた物質点の分布、高さは床から最も高い物質点までの距離です。
+
+#### 従来の注砂シーンを再生する
 
 ![投入開始から5秒後の接写。左が従来のCA版、右がMLS-MPM版](docs/sand/mpm-comparison.png)
 

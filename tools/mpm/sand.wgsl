@@ -11,6 +11,12 @@ struct Node { mass: atomic<i32>, px: atomic<i32>, py: atomic<i32> }
 @group(0) @binding(2) var<storage,read_write> velocity: array<vec2f>;
 @group(0) @binding(3) var<uniform> count: u32;
 
+override cfg_friction: f32 = 0.61;
+override cfg_cohesion: f32 = 0.0;
+override cfg_floor: f32 = 0.8;
+override cfg_gravity: f32 = 0.018;
+override cfg_radius: f32 = 0.0;
+const dome = vec2f(120,3);
 const dt = 0.125;
 const scale = 65536.0;
 const identity = mat2x2f(vec2f(1,0),vec2f(0,1));
@@ -33,10 +39,10 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
     let axis = mat2x2f(dev,vec2f(dev.y,-dev.x))*(1/max(r,1e-7));
     let eps = 0.5*log(max(vec2f(mean+r,mean-r),vec2f(0.001)));
     // Cohesionless Drucker-Prager return in principal log strain space.
-    // No tensile stress. Limit shear by pressure times friction.
-    let compression = clamp(-0.5*(eps.x+eps.y),0,0.35);
+    // Moist grains sustain a limited tensile stress and shear at zero pressure.
+    let compression = clamp(-0.5*(eps.x+eps.y),-cfg_cohesion/80,0.35);
     let pressure = 40*compression;
-    let shear = min(0.5*(eps.x-eps.y),0.61*pressure/20);
+    let shear = min(0.5*(eps.x-eps.y),(cfg_friction*pressure+cfg_cohesion)/20);
     let b = exp(2*(vec2f(shear,-shear)-compression));
     particles[id.x].B = identity*(0.5*(b.x+b.y)) + axis*(0.5*(b.x-b.y));
     let stress = axis*(20*shear)-identity*pressure;
@@ -66,12 +72,19 @@ fn solve(@builtin(global_invocation_id) id: vec3u) {
     velocity[k] = vec2f(0);
     if m == 0 { return; }
     var v = vec2f(f32(atomicLoad(&grid[k].px)),f32(atomicLoad(&grid[k].py)))/f32(m);
-    v.y -= dt*0.018;
+    v.y -= dt*cfg_gravity;
     if k/240u <= 3u && v.y < 0 {
-        v.x = sign(v.x)*max(0,abs(v.x)+0.8*v.y);
+        v.x = sign(v.x)*max(0,abs(v.x)+cfg_floor*v.y);
         v.y = 0;
     }
     if k%240u <= 2u || k%240u >= 237u { v.x = 0; }
+    let offset = vec2f(f32(k%240u), f32(k/240u))-dome;
+    if cfg_radius > 0 && length(offset) <= cfg_radius+0.5 {
+        let normal = offset/max(0.001,length(offset));
+        let inward = min(dot(v,normal),0);
+        v -= inward*normal;
+        v *= max(0,1+cfg_floor*0.35*inward/max(length(v),0.001));
+    }
     velocity[k] = v*min(1,2.6/max(length(v),0.001));
 }
 
@@ -95,7 +108,14 @@ fn gather(@builtin(global_invocation_id) id: vec3u) {
             C += mat2x2f(u*d.x,u*d.y)*4;
         }
     }
+    var next = clamp(x+v*dt,vec2f(2,3),vec2f(237,109));
+    let delta = next-dome;
+    if length(delta) < cfg_radius {
+        let normal = delta/max(length(delta),0.001);
+        next = dome+normal*cfg_radius;
+        v -= normal*min(dot(v,normal),0);
+    }
     particles[id.x].v = v;
     particles[id.x].C = C;
-    particles[id.x].x = clamp(x+v*dt,vec2f(2,3),vec2f(237,109));
+    particles[id.x].x = next;
 }

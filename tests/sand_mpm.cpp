@@ -76,4 +76,25 @@ int main() {
   check(!frame.hasDust && bed.ejecta.empty() && frame.instances.size() == 8);
   clip.build(5, bed, frame);
   check(frame.instances == impact && bed.dust == dust);
+
+  // MPM2 shares the point stream, with the scene and five settings ahead of it.
+  auto experiment = [&](uint32_t scene, float radius, float cohesion) {
+    float settings[] = {0.61f, cohesion, 0.8f, 0.018f, radius};
+    std::string data = "MPM2";
+    data.append(reinterpret_cast<char*>(&scene), 4);
+    data.append(reinterpret_cast<char*>(settings), sizeof(settings));
+    return data + bytes.substr(4);
+  };
+  check(clip.playbackMode() == 1.f && clip.moisture() == 0);
+  check(load(experiment(1, 0, 0.09f)));
+  check(clip.playbackMode() == 0.5f && clip.moisture() == 0.5f);
+  check(load(experiment(2, 28, 0)));
+  clip.build(0, bed, frame);
+  check(clip.playbackMode() == 36 && frame.crestY == 70);
+  check(!load(experiment(4, 0, 0)));
+  check(!load(experiment(2, 0, 0)));
+  check(!load(experiment(0, 28, 0)));
+  check(!load(experiment(3, 0, nan)));
+  check(clip.playbackMode() == 36);
+  check(load(bytes) && clip.playbackMode() == 1);
 }

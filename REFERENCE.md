@@ -20,13 +20,24 @@ stencil transfers mass and stress-corrected momentum to nine nodes per
 point. Atomic sums use 16 fractional bits. Grid velocities receive gravity
 and frictional floor contact before transfer back to the material points.
 
-The contact model uses a cohesionless pressure-dependent yield limit in
-principal logarithmic strain space. This is an illustrative material with
+The material model uses a pressure-dependent yield limit in
+principal logarithmic strain space. Cohesion adds shear strength at zero
+pressure and permits tension up to half the cohesion setting. The damp
+preset uses this approximation without a fluid phase. A semicircular
+collider projects inward grid velocity onto the tangent, applies friction
+and corrects residual penetration after the particle update. Its radius
+in display cells is 1.25 times the solver radius.
+
+This is an illustrative material with
 a compression cap, a speed bound and no hardening. It has no calibrated
 physical scale. The grid spacing maps to 1.25 display cells. For background
 on the transfer see [Hu et al., 2018](https://yuanming.taichi.graphics/publication/2018-mlsmpm/).
 
-The little-endian cache begins with ASCII MPM1. Each of 720 frames contains
+The little-endian cache begins with ASCII MPM2, followed by a uint32
+scene index (pour, column, dome, jets in that order, starting at 0) and
+five float32 settings (friction, cohesion, floor friction, gravity and
+radius). Radius is zero outside the dome scene. Legacy MPM1 files omit
+these 24 bytes and use dry pour defaults. Each of 720 frames contains
 a uint32 count and a float32 (x, y, vx, vy) tuple per point in grid units
 and frames. Array order preserves identity. The playback code builds a
 height proxy for shading and draws nine grains per point from unrounded

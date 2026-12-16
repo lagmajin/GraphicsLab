@@ -174,6 +174,19 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
     col = lerp(col, earth, packedWeight);
   }
 
+  // The collider uses the same centre and radius as the MPM grid solve.
+  if (iTime.w > 1 && gridF.y >= iTime.z) {
+    float radius = iTime.w - 1;
+    float2 delta = gridF - float2(dim.x*0.5, iTime.z);
+    float edge = radius - length(delta);
+    float2 normal = delta / max(length(delta), 0.001);
+    float key = saturate(dot(normal, normalize(L.xy)));
+    float bevel = exp2(-abs(edge)*1.8);
+    float3 slate = float3(0.060,0.071,0.082) * (0.62 + 0.48*key + 0.13*vnoise(gridF*3));
+    slate += bevel*(0.025 + 0.24*key);
+    slate *= 0.45 + 0.55*smoothstep(0, 4, delta.y);
+    col = lerp(col, slate, smoothstep(-0.16,0.16,edge));
+  }
   float2 vc = (iTime.z > 0 ? pos.xy / res : uv01) - 0.5;
   col *= 1.0 - 0.18 * dot(vc, vc) * 2.2;
   col += (hashf((uint)(pos.x) * 12345u ^ (uint)pos.y * 6789u) - 0.5) * (iTime.z > 0 ? 0.0016 : 0.012);

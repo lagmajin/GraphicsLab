@@ -522,6 +522,16 @@ float4 PSMain(VIn i) : SV_TARGET {
         float dx = span * (tap + 0.5) / 4.5;
         gradient += (profileHeight(x+dx, dim) - profileHeight(x-dx, dim)) / (8.0 * dx);
       }
+      // A vertical column has two discontinuities in its height profile.
+      // Blend distance-field side normals in where the profile is steep.
+      if (iTime.w == 0.5) {
+        float side = 0;
+        [unroll] for (int j=1; j<=4; ++j) {
+          float2 stepX = float2(j*3,0);
+          side += (distBilinear(i.gridF+stepX, dim) - distBilinear(i.gridF-stepX, dim)) / (12.0*j);
+        }
+        gradient = lerp(clamp(gradient,-0.8,0.8), 0.43*side, smoothstep(5,24,height));
+      }
       float3 bed = normalize(float3(-gradient, 0.83, 0.45 + span * 0.014));
       float key = lerp(saturate(dot(bed,L)), 0.80, i.shading.y);
       float packing = saturate(i.occ * 1.45) * (1.0 - i.shading.y);
@@ -559,6 +569,11 @@ float4 PSMain(VIn i) : SV_TARGET {
         float glint = quartzGlint(i.seed, ang, H, footprint);
         float mask = exposure * key * ridge * occlusion * (1 - rim) / i.stretch;
         lit += float3(1.0, 0.96, 0.86) * 2.7 * i.mineral.a * glint * mask;
+      }
+      if (iTime.w > 0) {
+        float wet = saturate(iTweakA.z);
+        lit *= lerp(float3(1,1,1), float3(0.55,0.48,0.42), wet);
+        lit += wet * keyColor * pow(nh, 42.0) * 0.36 * exposure * key * occlusion;
       }
       lit *= 0.49 + 0.51 * smoothstep(0.0, 4.0, i.gridF.y - iTime.z);
     }

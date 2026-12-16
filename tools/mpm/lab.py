@@ -1,0 +1,148 @@
+"""Local Studio launcher. The bake runs in a separate process from Tk."""
+import argparse
+from pathlib import Path
+import subprocess
+import sys
+import tkinter as tk
+from tkinter import ttk, messagebox
+
+from scenes import ROOT, LIMITS, MATERIALS, SCENES, defaults, clip_name
+
+SCENE_LABELS = ('移動する注ぎ口', '砂柱の崩落', '半円の障害物', '向かい合う噴流')
+MATERIAL_LABELS = ('乾いた砂', 'さらさらした砂', '角ばった砂', '湿った砂')
+LABELS = dict(friction='内部摩擦', cohesion='粘着力', floor='床の摩擦',
+              gravity='重力', radius='障害物の半径')
+
+
+class Lab:
+    def __init__(self, root):
+        self.root = root
+        root.title('ShaderLab   /   2D MLS-MPM')
+        box = ttk.Frame(root, padding=22)
+        box.grid(sticky='nsew')
+        root.columnconfigure(0, weight=1)
+        box.columnconfigure(1, weight=1)
+        ttk.Label(box, text='砂の実験室', font=('Yu Gothic UI', 17, 'bold')).grid(
+            row=0, column=0, sticky='w', columnspan=2)
+        ttk.Label(box, text='12 秒   /   60 fps').grid(row=0, column=2, sticky='e')
+
+        def combo(row, title, items):
+            ttk.Label(box, text=title).grid(row=row, column=0, sticky='w', padx=(0,18))
+            widget = ttk.Combobox(box, state='readonly', values=items, width=32)
+            widget.grid(row=row, column=1, columnspan=2, sticky='ew', pady=5)
+            if items:
+                widget.current(0)
+            return widget
+
+        self.scene = combo(1, 'シーン', SCENE_LABELS)
+        self.material = combo(2, '砂質', MATERIAL_LABELS)
+        self.values = {}
+        self.scales = {}
+        for row, (key, (lo, hi)) in enumerate(LIMITS.items(), 3):
+            ttk.Label(box, text=LABELS[key]).grid(row=row, column=0, sticky='w')
+            value = tk.DoubleVar()
+            self.values[key] = value
+            scale = tk.Scale(box, from_=lo, to=hi, resolution=.001 if key == 'gravity' else .01,
+                             variable=value, orient='horizontal', length=260, showvalue=False,
+                             highlightthickness=0)
+            scale.grid(row=row, column=1, sticky='ew', pady=4)
+            ttk.Label(box, textvariable=value, width=7, anchor='e').grid(row=row, column=2)
+            self.scales[key] = scale
+        self.scene.bind('<<ComboboxSelected>>', self.choose_scene)
+        self.material.bind('<<ComboboxSelected>>', self.choose_material)
+        self.name = tk.StringVar()
+        ttk.Label(box, text='保存名').grid(row=8, column=0, sticky='w')
+        ttk.Entry(box, textvariable=self.name).grid(row=8, column=1, columnspan=2, sticky='ew', pady=8)
+        self.choose_material()
+        self.bake = ttk.Button(box, text='軌道を計算して保存', command=self.start)
+        self.bake.grid(row=9, column=0, columnspan=3, sticky='ew')
+        self.progress = ttk.Progressbar(box, maximum=720)
+        self.progress.grid(row=10, column=0, columnspan=3, pady=(12,4), sticky='ew')
+        self.status = tk.StringVar(value='各条件はグリッド単位です。')
+        ttk.Label(box, textvariable=self.status, wraplength=400).grid(
+            row=11, column=0, columnspan=3, sticky='w', pady=(0,12))
+        self.saved = combo(12, '保存した軌道', ())
+        self.backend = combo(13, '描画', ('Vulkan', 'DX12'))
+        ttk.Button(box, text='選択した軌道を再生', command=self.play).grid(
+            row=14, column=0, columnspan=3, sticky='ew', pady=(8,0))
+        self.refresh()
+
+    def choose_scene(self, event=None):
+        scene = SCENES[self.scene.current()]
+        material = tuple(MATERIALS)[self.material.current()]
+        self.name.set(scene+'-'+material)
+        self.scales['radius'].configure(state='normal' if scene == 'dome' else 'disabled')
+
+    def choose_material(self, event=None):
+        for key, value in defaults(tuple(MATERIALS)[self.material.current()]).items():
+            if key in ('friction', 'cohesion', 'floor') or event is None:
+                self.values[key].set(value)
+        self.choose_scene()
+
+    def refresh(self, selected=''):
+        clips = sorted(p.stem for p in (ROOT/'build').glob('*.mpm'))
+        self.saved.configure(values=clips)
+        if clips:
+            self.saved.set(selected if selected in clips else clips[0])
+
+    def arguments(self):
+        scene = SCENES[self.scene.current()]
+        args = ['--name', clip_name(self.name.get()), '--scene', scene,
+                '--material', tuple(MATERIALS)[self.material.current()]]
+        for key, value in self.values.items():
+            if key != 'radius' or scene == 'dome':
+                args.extend(['--'+key, str(value.get())])
+        return args
+
+    def start(self):
+        try:
+            args = self.arguments()
+        except argparse.ArgumentTypeError:
+            messagebox.showerror('保存名', '半角英小文字、数字、-、_ を使い、48 文字以内で入力してください。')
+            return
+        self.active = self.name.get()
+        target = ROOT/'build'/(self.active+'.mpm')
+        if target.exists() and not messagebox.askyesno('上書き', f'{target.name} を再計算しますか？'):
+            return
+        target.parent.mkdir(exist_ok=True)
+        self.log = target.with_suffix('.log')
+        with self.log.open('wb') as log:
+            self.process = subprocess.Popen([sys.executable, str(Path(__file__).with_name('bake.py')), *args],
+                                            cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
+        self.bake.configure(state='disabled')
+        self.progress['value'] = 0
+        self.poll()
+
+    def poll(self):
+        result = self.process.poll()
+        for line in self.log.read_bytes().splitlines():
+            fields = line.split()
+            if fields and fields[0].isdigit():
+                self.progress['value'] = int(fields[0])
+        if result is None:
+            self.status.set(f'{self.active} を計算中   {int(self.progress["value"])} / 720')
+            self.root.after(500, self.poll)
+            return
+        self.bake.configure(state='normal')
+        if result:
+            self.status.set(f'計算に失敗しました。build/{self.log.name} を確認してください。')
+        else:
+            self.refresh(self.active)
+            self.status.set(f'{self.active} を保存しました。')
+
+    def play(self):
+        exe = ROOT/'build/Release/shaderlab.exe'
+        if not exe.is_file():
+            messagebox.showerror('ShaderLab', '先に build.ps1 を実行してください。')
+            return
+        if self.saved.get():
+            args = [str(exe), '--sand', '--studio', '--mpm', '--clip='+self.saved.get()]
+            if self.backend.get() == 'Vulkan':
+                args.append('--vulkan')
+            subprocess.Popen(args+['shaders/examples/03_sand.hlsl'], cwd=ROOT)
+
+
+if __name__ == '__main__':
+    window = tk.Tk()
+    Lab(window)
+    window.mainloop()

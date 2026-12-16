@@ -142,6 +142,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
   bool sandMode = false;
   bool startPaused = false;
   bool pourMode = false;
+  std::string clipName = "studio";
   bool mpm = false;
   bool studio = false;
   bool rightKey = false;
@@ -176,6 +177,12 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
         size_t s = p + strlen(key), e = cmd.find(' ', s);
         return cmd.substr(s, e == std::string::npos ? cmd.size() - s : e - s);
       };
+      std::string name = getArg("--clip=");
+      if (!name.empty()) {
+        if (name.size() > 48 || name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") != std::string::npos)
+          return 1;
+        clipName = name;
+      }
       std::string o = getArg("--out=");
       if (!o.empty()) headlessOut = o;
       std::string f = getArg("--frames=");
@@ -238,9 +245,9 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
   studio = studio && fs::path(shaderPath).filename() == "03_sand.hlsl";
   MpmClip clip;
   if (mpm) {
-    std::ifstream input("build/studio.mpm", std::ios::binary);
+    std::ifstream input("build/"+clipName+".mpm", std::ios::binary);
     if (!studio || pourMode || !clip.load(input)) {
-      MessageBoxA(g_hwnd, "Use -Mpm with 03_sand.hlsl and run python tools/mpm/bake.py first.", "Studio", MB_ICONERROR);
+      MessageBoxA(g_hwnd, ("Check build/"+clipName+".mpm and use -Mpm with 03_sand.hlsl.").c_str(), "Studio", MB_ICONERROR);
       return 1;
     }
   }
@@ -344,7 +351,8 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     }
     if (sandMode && !heightfieldMode && !underwaterMode) {
       std::string title = useVulkan ? "ShaderLab [Vulkan]" : "ShaderLab [DX12]";
-      title += mpm ? " - MLS-MPM   C: close-up   Space: pause   .: step   R: restart" : " - P: pour   C: close-up   Space: pause   .: step   R: restart   WASD: sun";
+      if (mpm) title += " - " + clipName;
+      title += mpm ? " - MLS-MPM   C: close-up   Space: pause   Arrows: step   1/2/3: speed   R: restart" : " - P: pour   C: close-up   Space: pause   .: step   R: restart   WASD: sun";
       if (studio) title += "   L: switch key light";
       SetWindowTextA(g_hwnd, title.c_str());
     } else SetWindowTextA(g_hwnd, useVulkan ? "ShaderLab [Vulkan] OK - drag=mouse, WASD/QE=tweakB, R=reset, F=fullscreen, Esc=quit"
@@ -360,6 +368,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
   bool paused = startPaused;
   float animationTime = 0.0f;
   int sceneStep = 0;
+  double playbackRate = 1.0;
   auto previous = std::chrono::steady_clock::now();
   double simAcc = 0.0; auto simLast = std::chrono::steady_clock::now();
   bool running = true;
@@ -419,6 +428,21 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
       previous = simLast;
     }
     if (key(VK_SPACE) & 1) paused = !paused;
+    if (mpm && focused) {
+      if (key('1') & 1) playbackRate = 0.25;
+      if (key('2') & 1) playbackRate = 0.5;
+      if (key('3') & 1) playbackRate = 1.0;
+      int direction = (key(VK_RIGHT) & 1) - (key(VK_LEFT) & 1);
+      bool home = key(VK_HOME) & 1, end = key(VK_END) & 1;
+      if (direction || home || end) {
+        int jump = (key(VK_SHIFT) & 0x8000) ? 30 : 1;
+        sceneStep = home ? 1 : end ? MpmClip::duration :
+                    std::clamp(sceneStep + direction*jump, 1, MpmClip::duration);
+        frameDirty = true;
+        paused = true;
+        simAcc = 0;
+      }
+    }
     if (key(VK_ESCAPE) & 0x8000) break;
 
     RECT cur{}; GetClientRect(g_hwnd, &cur);
@@ -442,7 +466,8 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
         if (key('L') & 1) rightKey = !rightKey;
         if (rightKey) u.iTweakBX += 1.66f;
         u.sandFloor = SandSim::studioFloor;
-        u.mpmPlayback = mpm ? 1.0f : 0.0f;
+        u.mpmPlayback = mpm ? clip.playbackMode() : 0.0f;
+        if (mpm) u.iTweakAZ = clip.moisture();
         u.viewWidth = detail ? 128.0f : 224.0f;
         u.viewHeight = u.viewWidth * 9 / 16;
         u.viewX = (SandSim::W - u.viewWidth) * 0.5f;
@@ -468,7 +493,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
       if (!paused || singleStep) {
         int steps = 1;
         if (!singleStep && (!headless || !showcase)) {
-          simAcc += std::chrono::duration<double>(simNow - simLast).count();
+          simAcc += std::chrono::duration<double>(simNow - simLast).count() * playbackRate;
           steps = std::min(3, int(simAcc * 60.0));
           simAcc -= steps / 60.0;
           if (simAcc > 0.25) simAcc = 0.0;
