@@ -14,6 +14,9 @@ struct Node { mass: atomic<i32>, px: atomic<i32>, py: atomic<i32> }
 @group(0) @binding(4) var<storage,read> depth: array<f32>;
 @group(0) @binding(5) var<storage,read_write> moisture: array<f32>;
 
+// Coastal mode packs nine independent 12-row transects in the same grid.
+// Each particle group stays inside its own stencil-safe interval.
+override cfg_coast: bool = false;
 override cfg_friction: f32 = 0.61;
 override cfg_cohesion: f32 = 0.0;
 override cfg_floor: f32 = 0.8;
@@ -54,15 +57,27 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
     let p = particles[id.x];
     // Bed-relative column height, 5 cm per vertical cell. Eight substeps/frame.
     let x = u32(clamp(p.x.x, 0., 239.));
-    let h = depth[x];
+    let lane = select(0u, u32(p.x.y)/12u, cfg_coast);
+    let column = lane*240u+x;
+    let h = depth[column];
+    let height = p.x.y-f32(12u*lane)-3.;
     var wet = moisture[id.x];
-    if h > 0. && h >= max(0., p.x.y-3.)*.05 {
+    if h > 0. && h >= max(0., height)*.05 {
         wet += (1.-wet)*(1.-exp(-dt/(60.*.18)));
     } else {
         wet *= exp(-dt/(60.*6.));
     }
     moisture[id.x] = wet;
-    let cohesion = max(cfg_cohesion, .09*wet);
+    var cohesion = max(cfg_cohesion, .09*wet);
+    var transported = p.v;
+    if cfg_coast {
+        // Saturation weakens capillary bonds. Flow in m/s, 5 cm/cell, 60 Hz.
+        let submerged = smoothstep(0., .045, h-.05*height);
+        cohesion *= 1.-.94*submerged;
+        let waterSpeed = .36*tanh(depth[2160u+column]/1.08);
+        let shear = submerged*smoothstep(.15, 1.8, height);
+        transported.x += (waterSpeed-p.v.x)*shear*(1.-exp(-.36*dt));
+    }
     let F = identity + p.C*dt;
     let trial = F*p.B*transpose(F);
     // Spectral decomposition in 2D. The deviatoric part has eigenvalues ±r.
@@ -91,7 +106,7 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
             let n = vec2u(base+off);
             let k = n.x+240u*n.y;
             let mass = i32(round(scale*wx[i]*wy[j]));
-            let mv = vec2i(round(f32(mass)*(p.v+affine*(off-w))));
+            let mv = vec2i(round(f32(mass)*(transported+affine*(off-w))));
             atomicAdd(&grid[k].mass,mass);
             atomicAdd(&grid[k].px,mv.x);
             atomicAdd(&grid[k].py,mv.y);
@@ -107,7 +122,8 @@ fn solve(@builtin(global_invocation_id) id: vec3u) {
     if m == 0 { return; }
     var v = vec2f(f32(atomicLoad(&grid[k].px)),f32(atomicLoad(&grid[k].py)))/f32(m);
     v.y -= dt*cfg_gravity;
-    if k/240u <= 3u && v.y < 0 {
+    let row = select(k/240u, (k/240u)%12u, cfg_coast);
+    if row <= 3u && v.y < 0 {
         v.x = sign(v.x)*max(0,abs(v.x)+cfg_floor*v.y);
         v.y = 0;
     }
@@ -174,6 +190,10 @@ fn gather(@builtin(global_invocation_id) id: vec3u) {
     v *= 1-0.82*quiet;
     C *= 1-0.10*contact-0.48*quiet;
     var next = clamp(x+v*dt,vec2f(2,3),vec2f(237,109));
+    if cfg_coast {
+        let bottom = 12.*floor(x.y/12.);
+        next.y = clamp(next.y,bottom+3.,bottom+9.);
+    }
     let delta = next-dome;
     if length(delta) < cfg_radius {
         let normal = delta/max(length(delta),0.001);

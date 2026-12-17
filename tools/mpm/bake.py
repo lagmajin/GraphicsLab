@@ -62,27 +62,32 @@ def feed(frame, rng, scene):
     return p
 
 
-def simulate(scene, settings, *, shore=None):
+def pipelines(settings, capacity=CAPACITY, coastal=False):
     adapter = wgpu.gpu.request_adapter_sync()
     print(adapter.info, flush=True)
     device = adapter.request_device_sync()
     usage = wgpu.BufferUsage
     storage = usage.STORAGE | usage.COPY_DST | usage.COPY_SRC
     buffers = [device.create_buffer(size=n, usage=storage) for n in
-               (CAPACITY*48, NODES*12, NODES*8)]
+               (capacity*48, NODES*12, NODES*8)]
     buffers.append(device.create_buffer(size=16, usage=usage.UNIFORM | usage.COPY_DST))
     # WebGPU zero initializes both buffers for uncoupled runs.
-    buffers.extend(device.create_buffer(size=n*4, usage=storage) for n in (240, CAPACITY))
+    buffers.extend(device.create_buffer(size=n*4, usage=storage) for n in (4320 if coastal else 240, capacity))
     module = device.create_shader_module(code=Path(__file__).with_name('sand.wgsl').read_text())
     stages = []
     for name, bindings in [('scatter', [0,1,3,4,5]), ('solve', [1,2]), ('gather', [0,1,2,3])]:
         keys = {'scatter': ('friction','cohesion'), 'solve': ('gravity','floor','radius'),
                 'gather': ('radius','gravity')}[name]
         pipe = device.create_compute_pipeline(layout='auto', compute=dict(
-            module=module, entry_point=name, constants={'cfg_'+k: settings[k] for k in keys}))
+            module=module, entry_point=name, constants={'cfg_coast': coastal, **{'cfg_'+k: settings[k] for k in keys}}))
         group = device.create_bind_group(layout=pipe.get_bind_group_layout(0), entries=[
             dict(binding=i, resource=dict(buffer=buffers[i])) for i in bindings])
         stages.append((pipe, group))
+    return device, buffers, stages
+
+
+def simulate(scene, settings, *, shore=None):
+    device, buffers, stages = pipelines(settings)
     rng = np.random.default_rng(731)
     count = 0
     q = device.queue
