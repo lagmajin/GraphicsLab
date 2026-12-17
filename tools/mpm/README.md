@@ -112,3 +112,22 @@ python tools/mpm/test_scenes.py --gpu
 
 波の初期化、断面の補間、地形フィードバック、キャッシュ生成は
 [ShaderLabLiquid の連携手順](https://github.com/lagmajin/ShaderLabLiquid/blob/work/README.md#砂のmpmと波を双方向に連携する) を参照。
+
+### 断面間の表層砂
+
+`littoral.Littoral` は断面MPMに重ねる表層砂を、波と同じ格子上で更新する。
+引数は格子形状と格子幅 m。`step(water, depth, bed, dt, film)` は順に
+浅水場（第4、5成分が沿岸・岸沖流速 m/s）、水深 m、砂面変位 m、時間刻み s、
+水膜厚 mm を受け取る。標準設定は96×256、18 cm、60 Hz。NumPy と SciPy を使用する。
+
+- 隣り合うセルで同じ砂の流出入量を使う。境界で輸送を弱め、閉じた領域で堆積量と侵食量を釣り合わせる。
+- 排水は水膜厚の減少を供給とする近似。局所勾配で横へ流れ、沖方向へ移動しながら減衰する。
+- `change` は初期からの表層砂の変位 m。`crossings` は沿岸方向の全境界を通った量の絶対値の累積 m³。
+  同じ砂が複数回数えられるので、海岸から失われた砂の量には使わない。
+- `alongshore=False` で排水と砂の横移動を止め、各列の収支を独立に保つ。
+  MPMの各粒子は断面内を動き、断面間の表層砂は格子の連続量として移動する。
+
+```sh
+python -m pip install scipy
+python tools/mpm/test_littoral.py
+```
