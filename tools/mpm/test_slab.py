@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from slab import DT, GRAVITY, Slab, column, floor_contact
+from slab import DT, GRAVITY, Slab, column, floor_contact, settle, shear_return
 
 
 class SlabTests(unittest.TestCase):
@@ -41,6 +41,28 @@ class SlabTests(unittest.TestCase):
             np.testing.assert_allclose(sim.v[:, 1], -DT*GRAVITY)
             np.testing.assert_allclose(sim.v[:, ::2], 0, atol=1e-12)
             self.assertAlmostEqual(sim.mass*len(sim.x), sim.grid_mass)
+
+    def test_rate_law(self):
+        pressure = np.array([0., .002, .2, 1., 2.])[:, None]
+        trial = np.array([0., .01, .5, 2., 12.])
+        returned = shear_return(trial, pressure)
+        excess = np.maximum(0., trial-returned)
+        q = 10*DT*.279*np.sqrt(pressure)/.48
+        ratio = np.divide(excess, excess+q, out=np.zeros_like(excess), where=excess+q>0)
+        expected = np.minimum(trial, .61*pressure*(1+.38*ratio))
+        np.testing.assert_allclose(returned, expected)
+
+    def test_selective_damping(self):
+        # Same slow drift, with and without support, then dilute and fast flow.
+        v = np.array([[.001, 0.], [.001, 0.], [.001, 0.], [.1, 0.]])
+        before = v.copy()
+        before[1, 1] += GRAVITY*DT
+        C = np.tile([[0., -.03], [.03, 0.]], (4, 1, 1))
+        settle(before, v, C, np.array([1., 1., .05, 1.]))
+        self.assertLess(v[0, 0], .001)
+        self.assertLess(C[0, 1, 0], .03)
+        np.testing.assert_allclose(v[1:, 0], [.001, .001, .1])
+        np.testing.assert_allclose(C[1:3, 1, 0], .03)
 
     def test_depth_response(self):
         sim = Slab(2)
