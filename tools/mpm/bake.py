@@ -62,7 +62,7 @@ def feed(frame, rng, scene):
     return p
 
 
-def simulate(scene, settings):
+def simulate(scene, settings, *, shore=None):
     adapter = wgpu.gpu.request_adapter_sync()
     print(adapter.info, flush=True)
     device = adapter.request_device_sync()
@@ -71,9 +71,11 @@ def simulate(scene, settings):
     buffers = [device.create_buffer(size=n, usage=storage) for n in
                (CAPACITY*48, NODES*12, NODES*8)]
     buffers.append(device.create_buffer(size=16, usage=usage.UNIFORM | usage.COPY_DST))
+    # WebGPU zero initializes both buffers for uncoupled runs.
+    buffers.extend(device.create_buffer(size=n*4, usage=storage) for n in (240, CAPACITY))
     module = device.create_shader_module(code=Path(__file__).with_name('sand.wgsl').read_text())
     stages = []
-    for name, bindings in [('scatter', [0,1,3]), ('solve', [1,2]), ('gather', [0,1,2,3])]:
+    for name, bindings in [('scatter', [0,1,3,4,5]), ('solve', [1,2]), ('gather', [0,1,2,3])]:
         keys = {'scatter': ('friction','cohesion'), 'solve': ('gravity','floor','radius'),
                 'gather': ('radius','gravity')}[name]
         pipe = device.create_compute_pipeline(layout='auto', compute=dict(
@@ -91,6 +93,8 @@ def simulate(scene, settings):
                 q.write_buffer(buffers[0], count*48, p)
                 count += len(p)
                 q.write_buffer(buffers[3], 0, struct.pack('<I', count))
+        if shore is not None:
+            q.write_buffer(buffers[4], 0, shore[frame])
         cmd = device.create_command_encoder()
         for _ in range(8):
             cmd.clear_buffer(buffers[1])
@@ -104,7 +108,11 @@ def simulate(scene, settings):
         state = np.frombuffer(q.read_buffer(buffers[0], 0, count*48), np.float32).reshape(count, 12)
         if not np.isfinite(state).all():
             raise ArithmeticError(f'Invalid particle at frame {frame+1}')
-        yield state
+        if shore is None:
+            yield state
+        else:
+            wet = np.frombuffer(q.read_buffer(buffers[5], 0, count*4), np.float32)
+            yield state, wet
 
 
 if __name__ == '__main__':

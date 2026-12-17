@@ -63,8 +63,8 @@ class SceneTests(unittest.TestCase):
 
         # Only a loaded, dense, slowly drifting patch should be damped.
         shader = Path(__file__).with_name('sand.wgsl').read_text() + """
-        @group(0) @binding(4) var<storage,read> cases: array<vec4f>;
-        @group(0) @binding(5) var<storage,read_write> result: array<f32>;
+        @group(0) @binding(6) var<storage,read> cases: array<vec4f>;
+        @group(0) @binding(7) var<storage,read_write> result: array<f32>;
         @compute @workgroup_size(1)
         fn main(@builtin(global_invocation_id) id: vec3u) {
             let c = cases[id.x];
@@ -73,8 +73,8 @@ class SceneTests(unittest.TestCase):
         """
         cases = np.array([(1, 2, .002, 0), (0, 2, .002, 0), (1, .2, .002, 0),
                           (1, 2, .09, 0), (1, 2, .002, .03)], np.float32)
-        out = compute_with_buffers({4: cases}, {5: (len(cases), 'f')}, shader, n=len(cases))
-        np.testing.assert_allclose(out[5], [1, 0, 0, 0, 0])
+        out = compute_with_buffers({6: cases}, {7: (len(cases), 'f')}, shader, n=len(cases))
+        np.testing.assert_allclose(out[7], [1, 0, 0, 0, 0])
 
     @unittest.skipUnless(GPU, 'pass --gpu to run WebGPU')
     def test_shear_return(self):
@@ -84,19 +84,19 @@ class SceneTests(unittest.TestCase):
         # Exercise the actual shader, checking the implicit flow law
         # independently of the quadratic used to solve it.
         shader = Path(__file__).with_name('sand.wgsl').read_text() + """
-        @group(0) @binding(4) var<storage,read> cases: array<vec2f>;
-        @group(0) @binding(5) var<storage,read_write> result: array<f32>;
+        @group(0) @binding(6) var<storage,read> cases: array<vec2f>;
+        @group(0) @binding(7) var<storage,read_write> result: array<f32>;
         @compute @workgroup_size(1)
         fn main(@builtin(global_invocation_id) id: vec3u) {
-            result[id.x] = returnShear(cases[id.x].x, cases[id.x].y);
+            result[id.x] = returnShear(cases[id.x].x, cases[id.x].y, cfg_cohesion);
         }
         """
         cases = np.array([(t, p) for p in (0., .001, .07, .2, 2.)
                           for t in (0., .0001, .01, .1, 1., 8.)], np.float32)
         for cohesion in (0., .09):
-            out = compute_with_buffers({4: cases}, {5: (len(cases), 'f')}, shader,
+            out = compute_with_buffers({6: cases}, {7: (len(cases), 'f')}, shader,
                                        constants={'cfg_cohesion': cohesion}, n=len(cases))
-            for (trial, pressure), tau in zip(cases.tolist(), out[5]):
+            for (trial, pressure), tau in zip(cases.tolist(), out[7]):
                 u = np.clip((pressure-.012)/(.14-.012), 0., 1.)
                 static = .61*(.61+.39*u*u*(3-2*u))
                 rate = max(0., trial-tau)/(10*.125)
@@ -113,6 +113,20 @@ class SceneTests(unittest.TestCase):
                     first, second = islice(simulate(scene, settings), 2)
                     self.assertGreaterEqual(len(second), len(first))
                     self.assertLess(second[:,3].mean(), 0)
+
+
+    @unittest.skipUnless(GPU, 'pass --gpu to run WebGPU')
+    def test_shore(self):
+        from scenes import defaults
+        water = np.zeros((3, 240), np.float32)
+        water[1, :120] = 4
+        settings = dict(defaults('dry'), radius=0.)
+        dry, flooded, drained = islice(simulate('column', settings, shore=water), 3)
+        self.assertFalse(dry[1].any())
+        self.assertGreater(flooded[1].max(), 0.)
+        self.assertFalse(flooded[1][flooded[0][:, 0] > 121].any())
+        self.assertGreater(drained[1].max(), 0.)
+        self.assertLess(drained[1].max(), flooded[1].max())
 
 
 if __name__ == '__main__':

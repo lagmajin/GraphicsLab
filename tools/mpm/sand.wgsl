@@ -11,6 +11,9 @@ struct Node { mass: atomic<i32>, px: atomic<i32>, py: atomic<i32> }
 @group(0) @binding(2) var<storage,read_write> velocity: array<vec2f>;
 @group(0) @binding(3) var<uniform> count: u32;
 
+@group(0) @binding(4) var<storage,read> depth: array<f32>;
+@group(0) @binding(5) var<storage,read_write> moisture: array<f32>;
+
 override cfg_friction: f32 = 0.61;
 override cfg_cohesion: f32 = 0.0;
 override cfg_floor: f32 = 0.8;
@@ -28,10 +31,10 @@ fn weights(x: f32) -> vec3f {
 
 // Implicit mu(I) return, adapted from Dunatunga & Kamrin (2015),
 // section 3. Trial shear is 2G times principal deviatoric strain.
-fn returnShear(trialShear: f32, pressure: f32) -> f32 {
+fn returnShear(trialShear: f32, pressure: f32, cohesion: f32) -> f32 {
     // Studio calibration for weakly confined surface layers.
     let confinement = smoothstep(0.012,0.14,pressure);
-    let limit = mix(0.61,1.0,confinement)*cfg_friction*pressure + cfg_cohesion;
+    let limit = mix(0.61,1.0,confinement)*cfg_friction*pressure + cohesion;
     var tau = min(trialShear,limit);
     if trialShear > limit && pressure > 0 {
         // y = tau - limit, x - y = G*dt*plastic shear rate.
@@ -49,6 +52,17 @@ fn returnShear(trialShear: f32, pressure: f32) -> f32 {
 fn scatter(@builtin(global_invocation_id) id: vec3u) {
     if id.x >= count { return; }
     let p = particles[id.x];
+    // Bed-relative column height, 5 cm per vertical cell. Eight substeps/frame.
+    let x = u32(clamp(p.x.x, 0., 239.));
+    let h = depth[x];
+    var wet = moisture[id.x];
+    if h > 0. && h >= max(0., p.x.y-3.)*.05 {
+        wet += (1.-wet)*(1.-exp(-dt/(60.*.18)));
+    } else {
+        wet *= exp(-dt/(60.*6.));
+    }
+    moisture[id.x] = wet;
+    let cohesion = max(cfg_cohesion, .09*wet);
     let F = identity + p.C*dt;
     let trial = F*p.B*transpose(F);
     // Spectral decomposition in 2D. The deviatoric part has eigenvalues ±r.
@@ -59,9 +73,9 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
     let eps = 0.5*log(max(vec2f(mean+r,mean-r),vec2f(0.001)));
     // Cohesionless Drucker-Prager return in principal log strain space.
     // Moist grains sustain a limited tensile stress and shear at zero pressure.
-    let compression = clamp(-0.5*(eps.x+eps.y),-cfg_cohesion/80,0.35);
+    let compression = clamp(-0.5*(eps.x+eps.y),-cohesion/80,0.35);
     let pressure = 40*compression;
-    let tau = returnShear(10*(eps.x-eps.y), pressure);
+    let tau = returnShear(10*(eps.x-eps.y), pressure, cohesion);
     let shear = tau/20;
     let b = exp(2*(vec2f(shear,-shear)-compression));
     particles[id.x].B = identity*(0.5*(b.x+b.y)) + axis*(0.5*(b.x-b.y));
