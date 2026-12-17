@@ -68,8 +68,9 @@ int main() {
   clip.build(8, bed, frame);
   auto layered = frame.instances;
   check(layered.size() == 12);
-  check((layered[0]&65535) < (layered[8]&65535));
-  check((layered[8]&65535) < (layered[4]&65535));
+  check(layered[0] == layered[8]);
+  check(layered[8] == layered[4]);
+  check(layered[3] == layered[7] && layered[7] == layered[11]);
   check((layered[5]&65535) == ((2*40503+71)&65535));
   clip.build(8, bed, frame, false);
   check(((frame.instances[1]>>16)&255) == 254);

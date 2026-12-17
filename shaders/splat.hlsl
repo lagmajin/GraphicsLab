@@ -300,12 +300,11 @@ VOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
       // Keep the footprint tight against the bed as the jet lands.
       float air = o.shading.y * smoothstep(0.0, 3.5, gap);
       if (layered) {
-        // Oblique projection of a thin sheet. Slip is tied to travel,
-        // keeping still grains fixed during pause and after settling.
+        // Fixed oblique projection. Reduce relief in a sparse stream so
+        // grains keep their ballistic arcs and do not fan out on impact.
         float z = 2 * front - 1;
-        float run = center.x - o.adv.x;
-        center.x += z * (0.65 + 1.3 * air * travel + 0.34 * sin(run * 0.23));
-        center.y -= (1 - air) * (1.55 * front * front);
+        float relief = lerp(1.0, 0.58, air);
+        center += z * relief * float2(0.63, -0.38);
       }
       float2 footprint = lerp(float2(1.15, 0.94), float2(0.95, 0.95), air);
       float slope = clamp((profileHeight(center.x + 2, dim) - profileHeight(center.x - 2, dim)) * 0.25, -0.7, 0.7);

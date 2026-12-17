@@ -10,7 +10,12 @@ class SlabTests(unittest.TestCase):
         xy = column(0)
         for depth in (1, 3, 6):
             xyz = column(depth)
-            np.testing.assert_array_equal(xyz[:, :2], xy.repeat(2*depth, axis=0))
+            stacks = xyz.reshape(len(xy), 2*depth, 3)
+            np.testing.assert_allclose(stacks.mean(axis=1)[:, :2], xy)
+            np.testing.assert_allclose(stacks.mean(axis=1)[:, 2], 16)
+            self.assertTrue((np.diff(stacks[:, :, 2], axis=1) > 0).all())
+            self.assertGreater(np.std(stacks[:, 0, 2]), .05)
+            np.testing.assert_array_equal(column(depth), xyz)
             self.assertAlmostEqual(len(xyz)/8, len(xy)/4*depth)
 
     def test_partition_and_moments(self):

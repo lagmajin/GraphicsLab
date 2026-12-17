@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ja"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>砂柱の崩落 | 2D と 3D</title>
+<title>砂柱の崩落 | 2.5D と 3D</title>
 <style>
 *{box-sizing:border-box}body{background:#11161b;color:#f7ebdd;margin:0;font:16px/1.6 system-ui,sans-serif}
 main{width:min(1152px,96%);margin:4vh auto}header,section{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
@@ -13,11 +13,11 @@ p{font-size:14px;color:#b6c2ca}
 </style>
 <main>
 <header><h1>砂柱の崩落</h1><small>MLS-MPM　/　断面と薄層</small></header>
-<canvas width="1600" height="760" id="view" aria-label="左は2D、右は回転できる3Dの砂柱"></canvas>
+<canvas width="1600" height="760" id="view" aria-label="左は2D計算の奥行き表示、右は回転できる3Dの砂柱"></canvas>
 <section><button id="play">再生</button><input id="time" type="range" min="0" value="0" aria-label="時間"><output id="stamp"></output></section>
 <section>3D の視点<input id="angle" type="range" min="0" max="90" value="35" aria-label="水平角"><output id="degrees"></output>
 <button data-angle="0">正面</button><button data-angle="35">斜め</button><button data-angle="90">側面</button></section>
-<p>同じ初期断面を、左は平面、右は厚みのある砂柱として計算しています。右は奥行き方向にも粒が動きます。両図は同じ縮尺です。時間はシミュレーション内の値で、再生は 1/4 倍速です。</p>
+<p>同じ初期断面を、左は平面の計算に表示用の厚みを加え、右は厚みのある砂柱として計算しています。右は奥行き方向にも粒が動きます。両図は同じ縮尺です。時間はシミュレーション内の値で、再生は 1/4 倍速です。</p>
 </main>
 <script>
 const data=__DATA__;
@@ -30,36 +30,71 @@ const xy=decode(data.planar),xyz=decode(data.volume);
 const text=(s,x,y,size,color='#f8ebdc')=>{
  ctx.fillStyle=color;ctx.font=size+'px system-ui,sans-serif';ctx.fillText(s,x,y);
 };
+// Each continuum sample carries a persistent patch of mineral fragments.
+// Bake small sprites once so the pattern follows the material during a seek.
+function random(i){
+ i=Math.imul(i^(i>>>16),0x45d9f3b);
+ i=Math.imul(i^(i>>>16),0x45d9f3b);
+ return ((i^(i>>>16))>>>0)/4294967296;
+}
+const patches=Array.from({length:384},(_,index)=>{
+ const id=index%96;
+ const tile=document.createElement('canvas');
+ tile.width=tile.height=20;
+ const g=tile.getContext('2d');
+ const tone=(.94+random(id+123)*.16)*(1-.097*Math.floor(index/96));
+ g.fillStyle='#856039';
+ g.beginPath();g.arc(10,10,5.7,0,Math.PI*2);g.fill();
+ for(let j=0;j<40;j++){
+  const k=1000+id*500+j*7;
+  const r=6.5*Math.sqrt(random(k)),a=random(k+1)*6.283;
+  const x=10+r*Math.cos(a),y=10+r*Math.sin(a);
+  const size=.78+random(k+2)*1.18;
+  const l=tone*(46+random(k+3)*32);
+  g.fillStyle='hsl(31 42% '+l*.58+'%)';
+  g.beginPath();g.arc(x+.4,y+.6,size,0,Math.PI*2);g.fill();
+  g.fillStyle='hsl('+(33+random(k+4)*9)+' 53% '+l+'%)';
+  g.beginPath();g.arc(x,y,size*.88,0,Math.PI*2);g.fill();
+ }
+ return tile;
+});
 function panel(points,d,t,a){
  const n=points.length/data.frames/d,base=t*n*d;
- const c=Math.cos(a),s=Math.sin(a),tilt=d===3?.34*Math.sin(a*2):0;
- const list=[];
+ const c=Math.cos(a),s=Math.sin(a),tilt=d===3?.32:.16;
+ const up=Math.sqrt(1-tilt*tilt),list=[];
  for(let i=0;i<n;i++){
-  const k=base+i*d,x=points[k]/512-48,y=points[k+1]/512-3,z=d===3?points[k+2]/512-16:0;
+  const k=base+i*d,x=points[k]/512-48,y=points[k+1]/512-3;
+  const z=d===3?points[k+2]/512-16:(random(i+27)-.5)*1.35;
   const u=x*c-z*s,w=x*s+z*c;
-  list.push([u,y,w,i]);
+  list.push([400+18*u,546+18*tilt*w,y,w*up+y*tilt,i]);
  }
- list.sort((a,b)=>a[2]-b[2]);
+ list.sort((a,b)=>a[3]-b[3]);
  ctx.save();ctx.beginPath();ctx.rect(0,0,800,760);ctx.clip();
- const X=(x,z)=>400+18*(c*x-s*z);
- const Y=(x,z)=>546+18*tilt*(s*x+c*z);
- ctx.strokeStyle='#47535b';ctx.lineWidth=1;
- for(let j=-28;j<=28;j+=4){
-  ctx.beginPath();ctx.moveTo(X(j,-14),Y(j,-14));ctx.lineTo(X(j,14),Y(j,14));ctx.stroke();
+ const floor=ctx.createLinearGradient(0,395,0,760);
+ floor.addColorStop(0,'#19212a');floor.addColorStop(.55,'#38414a');floor.addColorStop(1,'#242d36');
+ ctx.fillStyle=floor;ctx.fillRect(0,395,800,365);
+ // Project the material onto the floor along a single oblique light.
+ ctx.fillStyle='rgba(10,8,7,.055)';
+ for(const [x,v,y] of list){
+  ctx.beginPath();ctx.ellipse(x+y*9,v+y*tilt*3,10,3+tilt*6,0,0,Math.PI*2);ctx.fill();
  }
- for(let j=-12;j<=12;j+=4){
-  ctx.beginPath();ctx.moveTo(X(-28,j),Y(-28,j));ctx.lineTo(X(28,j),Y(28,j));ctx.stroke();
+ // Sample the upper silhouette along the light direction. Fade the shadow
+ // across neighbouring bins to avoid flicker at cell boundaries.
+ const ridge=new Float32Array(256);
+ for(const [x,v,y] of list){
+  const k=Math.floor((x+9*y)/5)+20;
+  for(let j=-2;j<=2;j++)ridge[k+j]=Math.max(ridge[k+j],y-.09*j*j);
  }
- for(const [u,y,w,i] of list){
-  const light=56+Math.min(y*1.2,16)+w*.45+((i*71)%17-8);
-  const x=400+18*u,v=546-18*y*Math.sqrt(1-tilt*tilt)+18*tilt*w;
-  ctx.beginPath();ctx.arc(x,v,5.2,0,Math.PI*2);
-  ctx.fillStyle='hsl(34 56% '+light+'%)';ctx.fill();
-  ctx.strokeStyle='#311e1470';ctx.stroke();
+ for(const [x,v,y,w,i] of list){
+  const size=(d===2?28:19)+random(i+627)*3;
+  const k=Math.floor((x+9*y)/5)+20;
+  const cover=Math.max(0,(ridge[k-1]+2*ridge[k]+ridge[k+1])*.25-y);
+  const shade=Math.min(3,Math.floor(4*(1-Math.exp(-cover*.64))));
+  ctx.drawImage(patches[i%96+shade*96],x-size/2,v-18*y*up-size/2,size,size);
  }
- text(d===2?'2D　平面':'3D　薄層',46,74,34);
- text(n.toLocaleString('en-US')+' 点',46,119,23,'#c7d1d7');
- if(d===3)text('視点 '+Math.round(a*180/Math.PI)+'°',604,74,24,'#ecc38c');
+ text(d===2?'2.5D   /   PLANAR':'3D   /   VOLUME',46,74,32);
+ text(n.toLocaleString('en-US')+' MPM',46,119,23,'#c7d1d7');
+ if(d===3)text(Math.round(a*180/Math.PI)+'°',604,74,24,'#ecc38c');
  text((t/60).toFixed(2)+' s',46,700,28);
  ctx.restore();
 }

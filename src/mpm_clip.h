@@ -243,31 +243,16 @@ public:
       uint32_t seed = seedFor(i);
       size_t slot = layers ? cursor[seed >> 12]++ : i;
       auto dst = out.data()+4*slot;
-      // A fixed fractional delay per ID keeps time monotonic through
-      // impact. Clamp to birth when a point has no earlier sample.
-      Point draw = p;
-      if (layers) {
-        float rear = 1.f - seed/65535.f;
-        float lag = 3.5f * rear;
-        int a = tick-int(lag);
-        while (a < tick && (a < 1 || frames[a].size() <= i)) ++a;
-        int b = a > 1 && frames[a-1].size() > i ? a-1 : a;
-        float f = lag-std::floor(lag);
-        const auto& u = frames[a][i];
-        const auto& v = frames[b][i];
-        draw.x = std::lerp(u.x,v.x,f);
-        draw.y = std::lerp(u.y,v.y,f);
-        draw.vx = std::lerp(u.vx,v.vx,f);
-        draw.vy = std::lerp(u.vy,v.vy,f);
-      }
+      // Keep the shutter, contact, and light probes on the same tick.
+      // The vertex shader projects depth after sampling the trajectory.
       uint32_t occ = uint32_t(std::clamp((top[int(p.x)]+1-p.y)*80,0.f,252.f));
-      dst[0] = SandSim::packAdv(int(draw.x*64+0.5f), int(draw.y*64+0.5f));
+      dst[0] = SandSim::packAdv(int(p.x*64+0.5f), int(p.y*64+0.5f));
       dst[1] = seed | ((layers ? 253u : 254u) << 16) | (occ << 24);
       // Studio coordinates fit in 10+8 bits. Keep both 7-bit light
       // probes in the instance so the light can move while paused.
       uint32_t uv = (spawn[i] & 1023u) | (((spawn[i] >> 16) & 255u) << 10);
       dst[2] = uv | (density.probe(p,-1) << 18) | (density.probe(p,1) << 25);
-      dst[3] = SandSim::packAdv(int(draw.vx*1024), int(draw.vy*1024));
+      dst[3] = SandSim::packAdv(int(p.vx*1024), int(p.vy*1024));
     }
     bed.ejecta = details[tick].grains;
     frame.appendEjecta(bed);

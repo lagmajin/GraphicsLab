@@ -17,13 +17,22 @@ FLOOR = 3
 
 
 def column(depth):
-    """Depth 0 selects 2D. Extrude identical XY samples for 3D."""
-    xy = np.indices((16, 32)).reshape(2, -1).T * .5 + [44.25, 3.25]
-    xy += np.random.default_rng(731).uniform(-.18, .18, xy.shape)
+    """Depth 0 selects 2D. Preserve the XY centroid of each extruded stack."""
+    centers = np.indices((16, 32)).reshape(2, -1).T * .5 + [44.25, 3.25]
+    xy = centers + np.random.default_rng(731).uniform(-.18, .18, centers.shape)
     if not depth:
         return xy
     z = 16 + (np.arange(2*depth)+.5)*.5-depth/2
-    return np.column_stack((np.repeat(xy, len(z), axis=0), np.tile(z, len(xy))))
+    # Mirror the offsets about the mid-plane, keeping each column centred.
+    # Stay inside the original half-cell strata, including the bottom row.
+    rng = np.random.default_rng(853)
+    offsets = rng.uniform(-1, 1, (len(xy), depth, 3))
+    offsets[:, :, :2] -= offsets[:, :, :2].mean(axis=1, keepdims=True)
+    offsets[:, :, :2] *= .5*(.25-abs(xy-centers))[:, None, :]
+    offsets[:, :, 2] *= .19
+    jitter = np.concatenate((offsets, offsets[:, ::-1]*[1, 1, -1]), axis=1)
+    xyz = np.column_stack((np.repeat(xy, len(z), axis=0), np.tile(z, len(xy))))
+    return xyz + jitter.reshape(-1, 3)
 
 
 def floor_contact(incoming):
