@@ -1,0 +1,160 @@
+param(
+  [string]$Path = "scenes\still_life.json"
+)
+
+$errors = New-Object System.Collections.ArrayList
+$warnings = New-Object System.Collections.ArrayList
+
+function Add-Error($msg) { [void]$errors.Add($msg) }
+function Add-Warning($msg) { [void]$warnings.Add($msg) }
+
+function Assert-Vec3($value, $label) {
+  if ($null -eq $value) { Add-Error "${label}: missing"; return $false }
+  $arr = @($value)
+  if ($arr.Count -ne 3) { Add-Error "${label}: expected 3 numbers, got $($arr.Count)"; return $false }
+  foreach ($v in $arr) {
+    if ($null -eq $v -or $v -is [string]) { Add-Error "${label}: expected numbers"; return $false }
+    $d = 0.0
+    if (-not [double]::TryParse([string]$v, [ref]$d)) { Add-Error "${label}: expected numbers"; return $false }
+  }
+  return $true
+}
+
+if (-not (Test-Path -LiteralPath $Path)) {
+  Write-Error "scene not found: $Path"
+  exit 2
+}
+
+try {
+  $scene = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+} catch {
+  Write-Error "invalid JSON: $($_.Exception.Message)"
+  exit 2
+}
+
+if ($null -eq $scene.version) { Add-Error "missing version" } elseif ($scene.version -ne 1) { Add-Error "unsupported version: $($scene.version)" }
+if ($null -eq $scene.units) { Add-Error "missing units" } else { Write-Host "units: $($scene.units)" }
+if (-not (Assert-Vec3 $scene.up "up")) { }
+
+$cam = $scene.camera
+if ($null -eq $cam) { Add-Error "missing camera" } else {
+  foreach ($f in @("position","target","up")) { if (-not (Assert-Vec3 $cam.$f "camera.$f")) { } }
+  foreach ($f in @("focalLengthMm","sensorHeightMm","fNumber","focusDistance","exposureEV100","exposureComp","shutterAngle")) {
+    if ($null -eq $cam.$f) { Add-Error "camera.${f}: missing" }
+  }
+  if ($null -ne $cam.fNumber -and [double]$cam.fNumber -le 0) { Add-Error "camera.fNumber must be > 0" }
+}
+
+$env = $scene.environment
+if ($null -eq $env) { Add-Error "missing environment" } else {
+  if ($env.type -ne "atmosphere") { Add-Warning "environment.type is '$($env.type)'; the first renderer supports atmosphere" }
+  foreach ($f in @("rayleighScattering","mieScattering","mieExtinction","mieAnisotropy","sunDirection","sunIntensity","steps")) {
+    if ($null -eq $env.$f) { Add-Error "environment.${f}: missing" }
+  }
+  if (-not (Assert-Vec3 $env.sunDirection "environment.sunDirection")) { }
+}
+
+if ($null -eq $scene.materials) { Add-Error "missing materials" } else {
+  foreach ($prop in $scene.materials.PSObject.Properties) {
+    $m = $prop.Value
+    $label = "material.$($prop.Name)"
+    foreach ($f in @("albedo","metal","rough","emission","emissionStrength")) {
+      if ($null -eq $m.$f) { Add-Error "${label}.${f}: missing" }
+    }
+    if (-not (Assert-Vec3 $m.albedo "$label.albedo")) { }
+    if (-not (Assert-Vec3 $m.emission "$label.emission")) { }
+    if ($null -ne $m.metal -and ([double]$m.metal -lt 0 -or [double]$m.metal -gt 1)) { Add-Error "$label.metal must be 0..1" }
+    if ($null -ne $m.rough -and ([double]$m.rough -lt 0 -or [double]$m.rough -gt 1)) { Add-Error "$label.rough must be 0..1" }
+  }
+}
+
+if ($null -eq $scene.objects) { Add-Error "missing objects" } else {
+  $i = 0
+  foreach ($o in @($scene.objects)) {
+    $label = "objects[$i]"
+    if ($null -eq $o.name) { Add-Error "$label.name: missing" } else { $label = "$($o.name)" }
+    if ($null -eq $o.type) { Add-Error "$label.type: missing" }
+    switch ($o.type) {
+      "sphere" {
+        if ($null -eq $o.center) { Add-Error "$label.center: missing" } else { $null = Assert-Vec3 $o.center "$label.center" }
+        if ($null -eq $o.radius) { Add-Error "$label.radius: missing" } elseif ([double]$o.radius -le 0) { Add-Error "$label.radius must be > 0" }
+      }
+      "box" {
+        if ($null -eq $o.center) { Add-Error "$label.center: missing" } else { $null = Assert-Vec3 $o.center "$label.center" }
+        if ($null -eq $o.size) { Add-Error "$label.size: missing" } else {
+          $s = @($o.size)
+          if ($s.Count -ne 3) { Add-Error "$label.size: expected 3" } else { foreach ($v in $s) { if ($null -ne $v -and [double]$v -le 0) { Add-Error "$label.size values must be > 0" } } }
+        }
+      }
+      "plane" {
+        if ($null -eq $o.center) { Add-Error "$label.center: missing" } else { $null = Assert-Vec3 $o.center "$label.center" }
+        if ($null -eq $o.normal) { Add-Error "$label.normal: missing" } else { $null = Assert-Vec3 $o.normal "$label.normal" }
+        if ($null -eq $o.size) { Add-Error "$label.size: missing" } else { $s = @($o.size); if ($s.Count -ne 2) { Add-Error "$label.size: expected 2" } }
+      }
+      "mesh" { Add-Warning "${label}: mesh support is planned; the validator accepts the schema but the first renderer may not load it" }
+      default { Add-Error "$label.type: unsupported '$($o.type)' (sphere/box/plane/mesh)" }
+    }
+    if ($null -eq $o.material) { Add-Error "$label.material: missing" }
+    elseif (-not (@($scene.materials.PSObject.Properties.Name) -contains $o.material)) {
+      Add-Error "$label.material: '$($o.material)' is not defined"
+    }
+    $i++
+  }
+}
+
+if ($null -eq $scene.lights) { Add-Error "missing lights" } else {
+  $i = 0
+  foreach ($l in @($scene.lights)) {
+    $label = "lights[$i]"
+    if ($null -eq $l.type) { Add-Error "$label.type: missing" }
+    switch ($l.type) {
+      "sun" {
+        if (-not (Assert-Vec3 $l.direction "$label.direction")) { }
+        if ($null -eq $l.intensity) { Add-Error "$label.intensity: missing" }
+        if ($null -ne $l.angularRadius -and [double]$l.angularRadius -lt 0) { Add-Error "$label.angularRadius must be >= 0" }
+      }
+      "point" {
+        if (-not (Assert-Vec3 $l.position "$label.position")) { }
+        if ($null -eq $l.intensity) { Add-Error "$label.intensity: missing" }
+        if ($null -ne $l.radius -and [double]$l.radius -lt 0) { Add-Error "$label.radius must be >= 0" }
+      }
+      "ambient" {
+        if (-not (Assert-Vec3 $l.color "$label.color")) { }
+        if ($null -eq $l.intensity) { Add-Error "$label.intensity: missing" }
+      }
+      "area" { Add-Warning "${label}: area lights are planned; the first renderer may not support them" }
+      default { Add-Error "$label.type: unsupported '$($l.type)' (sun/point/ambient/area)" }
+    }
+    $i++
+  }
+}
+
+if ($null -eq $scene.volume) { Add-Error "missing volume" } else {
+  if ($null -eq $scene.volume.type) { Add-Error "volume.type: missing" }
+  switch ($scene.volume.type) {
+    "height_fog" {
+      foreach ($f in @("density","extinctionScale","heightScale","anisotropy","color")) {
+        if ($null -eq $scene.volume.$f) { Add-Error "volume.${f}: missing" }
+      }
+      if ($null -ne $scene.volume.density -and [double]$scene.volume.density -lt 0) { Add-Error "volume.density must be >= 0" }
+      if (-not (Assert-Vec3 $scene.volume.color "volume.color")) { }
+    }
+    "uniform" { Add-Warning "volume.type=uniform is planned; the first renderer supports height_fog" }
+    "texture" { Add-Warning "volume.type=texture is planned; the first renderer supports height_fog" }
+    default { Add-Error "volume.type: unsupported '$($scene.volume.type)' (height_fog/uniform/texture)" }
+  }
+}
+
+if ($null -ne $scene.animation) {
+  foreach ($f in @("fps","duration","time")) { if ($null -eq $scene.animation.$f) { Add-Error "animation.${f}: missing" } }
+} else { Add-Warning "missing animation; a static scene is assumed" }
+
+foreach ($w in $warnings) { Write-Host "WARN  $w" }
+foreach ($e in $errors) { Write-Host "ERROR $e" }
+
+if ($errors.Count -gt 0) {
+  Write-Host "`n$($errors.Count) error(s), $($warnings.Count) warning(s)."
+  exit 1
+}
+Write-Host "`nOK: $($scene.objects.Count) object(s), $($scene.lights.Count) light(s), volume '$($scene.volume.type)'. $($warnings.Count) warning(s)."
+exit 0
