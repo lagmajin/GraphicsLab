@@ -20,33 +20,38 @@ public:
   void shutdown() override;
 private:
   void createRtvs();
+  void waitGpuIdle();
+  void waitFrameSlot(int slot);
+  UINT descriptorOffset(int index) const;
   HWND hwnd_ = nullptr;
   ComPtr<ID3D12Device> dev_;
   ComPtr<ID3D12CommandQueue> queue_;
   ComPtr<IDXGISwapChain3> swap_;
-  ComPtr<ID3D12GraphicsCommandList> cmd_;
-  ComPtr<ID3D12CommandAllocator> alloc_;
+  static constexpr int kFrames = 3; // swapchain buffers and frames-in-flight
+  ComPtr<ID3D12GraphicsCommandList> cmd_[kFrames];
+  ComPtr<ID3D12CommandAllocator> alloc_[kFrames];
   ComPtr<ID3D12Fence> fence_;
   UINT64 fenceVal_ = 0;
+  UINT64 slotFence_[kFrames] = {}; // last fence signaled for each frame slot
   HANDLE fenceEvent_ = nullptr;
-  static constexpr int kFrames = 3;
   ComPtr<ID3D12Resource> rts_[kFrames];
-  ComPtr<ID3D12DescriptorHeap> rtvHeap_, cbvHeap_, srvHeap_;
-  ComPtr<ID3D12Resource> sandBuf_;
-  uint8_t* sandData_ = nullptr;
+  ComPtr<ID3D12DescriptorHeap> rtvHeap_, cbvHeap_;
+  // Per-frame dynamic upload buffers: the GPU may still read a slot while the
+  // CPU prepares later slots, so every slot owns its own resource.
+  ComPtr<ID3D12Resource> sandBuf_[kFrames];
+  uint8_t* sandData_[kFrames] = {};
   static constexpr int kSandMaxCells = 6000000; // cells + heights + dist + advcoords at 1280x720
   ComPtr<ID3D12RootSignature> rootSig_;
   ComPtr<ID3D12PipelineState> pso_;
   ComPtr<ID3D12PipelineState> splatPso_;
   int splatCells_ = 0;
-  ComPtr<ID3D12Resource> instBuf_;
-  ComPtr<ID3D12Resource> atlasTex_;
-  uint8_t* instData_ = nullptr;
+  ComPtr<ID3D12Resource> instBuf_[kFrames];
+  uint8_t* instData_[kFrames] = {};
   int instCount_ = 0;
-  ComPtr<ID3D12Resource> cb_;
-  uint8_t* cbData_ = nullptr;
+  ComPtr<ID3D12Resource> atlasTex_;
+  ComPtr<ID3D12Resource> cb_[kFrames];
+  uint8_t* cbData_[kFrames] = {};
   uint32_t w_ = 0, h_ = 0;
   int frameIdx_ = 0;
+  int frameSlot_ = 0; // slot the next draw/submission will use
 };
-
-

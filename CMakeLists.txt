@@ -33,3 +33,20 @@ target_compile_options(shaderlab PRIVATE /MP /W3 /permissive-)
 # window and the swapchain backbuffer ends up smaller than the physical pixels,
 # making the whole image look like a blurry low-res upscale.
 set_property(TARGET shaderlab PROPERTY VS_DPI_AWARE "PerMonitor")
+
+# Optional coastal example. The viewer and CPU cache builder need no CUDA.
+add_executable(headland_cache EXCLUDE_FROM_ALL liquid/headland.cpp)
+add_executable(headland_runoff EXCLUDE_FROM_ALL src/headland_runoff.cpp)
+target_compile_features(headland_runoff PRIVATE cxx_std_17)
+add_executable(headland_dxr EXCLUDE_FROM_ALL src/headland_dxr.cpp)
+target_link_libraries(headland_dxr PRIVATE d3d12 dxgi)
+option(HEADLAND_CUDA "Build the 3D FLIP cache generator for example 27" OFF)
+if(HEADLAND_CUDA)
+  enable_language(CUDA)
+  add_executable(headland_flip EXCLUDE_FROM_ALL liquid/headland.cpp liquid/headland_flip.cu)
+  target_compile_definitions(headland_flip PRIVATE HEADLAND_FLIP)
+  set_target_properties(headland_flip PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+  if(MSVC)
+    target_link_options(headland_flip PRIVATE /NODEFAULTLIB:LIBCMT)
+  endif()
+endif()

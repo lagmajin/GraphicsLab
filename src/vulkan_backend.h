@@ -24,7 +24,9 @@ private:
   void destroySwapchain();
   bool createPipeline(const std::vector<uint8_t>& vs, const std::vector<uint8_t>& ps);
   uint32_t findMemory(uint32_t typeBits, VkMemoryPropertyFlags props);
+  void waitAllFrames();
 
+  static constexpr int kFrames = 2; // frames in flight (may be less than swapchain image count)
   HWND hwnd_ = nullptr;
   VkInstance inst_ = VK_NULL_HANDLE;
   VkSurfaceKHR surface_ = VK_NULL_HANDLE;
@@ -40,35 +42,36 @@ private:
   VkRenderPass renderPass_ = VK_NULL_HANDLE;
   VkDescriptorSetLayout dsl_ = VK_NULL_HANDLE;
   VkDescriptorPool descPool_ = VK_NULL_HANDLE;
-  VkDescriptorSet descSet_ = VK_NULL_HANDLE;
+  VkDescriptorSet descSets_[kFrames] = {};
   VkPipelineLayout pipeLayout_ = VK_NULL_HANDLE;
   VkPipeline pipeline_ = VK_NULL_HANDLE;
   VkPipeline splatPipeline_ = VK_NULL_HANDLE;
   VkRenderPass splatPass_ = VK_NULL_HANDLE;
   std::vector<VkFramebuffer> splatFramebuffers_;
   int splatCells_ = 0;
-  VkBuffer instBuf_ = VK_NULL_HANDLE;
-  VkDeviceMemory instMem_ = VK_NULL_HANDLE;
-  void* instData_ = nullptr;
+  // Per-frame dynamic buffers so the CPU can prepare frame N+1 while the GPU
+  // still reads frame N resources.
+  VkBuffer instBuf_[kFrames] = {};
+  VkDeviceMemory instMem_[kFrames] = {};
+  void* instData_[kFrames] = {};
   int instCount_ = 0;
   VkImage atlasImg_ = VK_NULL_HANDLE;
   VkDeviceMemory atlasMem_ = VK_NULL_HANDLE;
   VkImageView atlasView_ = VK_NULL_HANDLE;
   VkSampler atlasSampler_ = VK_NULL_HANDLE;
   int lastImgIdx_ = -1;
-  VkBuffer ubo_ = VK_NULL_HANDLE;
-  VkDeviceMemory uboMem_ = VK_NULL_HANDLE;
-  void* uboData_ = nullptr;
-  VkBuffer sandBuf_ = VK_NULL_HANDLE;
-  VkDeviceMemory sandMem_ = VK_NULL_HANDLE;
-  void* sandData_ = nullptr;
+  VkBuffer ubo_[kFrames] = {};
+  VkDeviceMemory uboMem_[kFrames] = {};
+  void* uboData_[kFrames] = {};
+  VkBuffer sandBuf_[kFrames] = {};
+  VkDeviceMemory sandMem_[kFrames] = {};
+  void* sandData_[kFrames] = {};
   static constexpr int kSandMaxCells = 6000000; // cells + heights + dist + advcoords at 1280x720
   VkCommandPool cmdPool_ = VK_NULL_HANDLE;
-  VkCommandBuffer cmd_ = VK_NULL_HANDLE;
-  VkSemaphore imgAvail_ = VK_NULL_HANDLE, renderDone_ = VK_NULL_HANDLE;
-  VkFence fence_ = VK_NULL_HANDLE;
+  VkCommandBuffer cmd_[kFrames] = {};
+  VkSemaphore imgAvail_[kFrames] = {};
+  std::vector<VkSemaphore> renderDone_; // one per swapchain image
+  VkFence fences_[kFrames] = {};
   uint32_t w_ = 0, h_ = 0;
-  VkShaderModule vsMod_ = VK_NULL_HANDLE, psMod_ = VK_NULL_HANDLE;
+  int frameSlot_ = 0; // slot the next draw/submission will use
 };
-
-

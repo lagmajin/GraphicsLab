@@ -51,28 +51,27 @@ bool Dx12Renderer::init(HWND hwnd, uint32_t w, uint32_t h) {
   if (FAILED(dev_->CreateDescriptorHeap(&rtv, IID_PPV_ARGS(&rtvHeap_)))) return false;
   createRtvs();
 
-  // Single shader-visible heap: [0]=CBV (unused, root CBV used), [1]=sand SRV.
-  // (Two-heap SetDescriptorHeaps broke draws on this driver; one heap avoids it.)
+  // Single shader-visible heap: [0..kFrames-1] = sand SRVs, [kFrames..2*kFrames-1] = instance SRVs,
+  // [2*kFrames] = atlas SRV. (Two-heap SetDescriptorHeaps broke draws on this driver; one heap avoids it.)
   D3D12_DESCRIPTOR_HEAP_DESC cbv{};
-  cbv.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV; cbv.NumDescriptors = 4; // [0]=CBV [1]=sand SRV [2]=instance SRV [3]=atlas SRV
+  cbv.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV; cbv.NumDescriptors = 2 * kFrames + 1;
   cbv.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
   if (FAILED(dev_->CreateDescriptorHeap(&cbv, IID_PPV_ARGS(&cbvHeap_)))) return false;
-  D3D12_HEAP_PROPERTIES hp{}; hp.Type = D3D12_HEAP_TYPE_UPLOAD;
-  D3D12_RESOURCE_DESC rd{};
-  rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; rd.Width = 256;
-  rd.Height = 1; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
-  rd.Format = DXGI_FORMAT_UNKNOWN; rd.SampleDesc.Count = 1;
-  rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-  if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd,
-      D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&cb_)))) return false;
-  D3D12_RANGE range{0, 0};
-  if (FAILED(cb_->Map(0, &range, (void**)&cbData_))) return false;
-  D3D12_CONSTANT_BUFFER_VIEW_DESC cbvd{};
-  cbvd.BufferLocation = cb_->GetGPUVirtualAddress(); cbvd.SizeInBytes = 256;
-  dev_->CreateConstantBufferView(&cbvd, cbvHeap_->GetCPUDescriptorHandleForHeapStart());
 
-  // Sand grid upload buffer (StructuredBuffer SRV t1) -> heap slot 1
-  {
+  // Per-frame constant buffers + sand grid + instance upload buffers.
+  D3D12_HEAP_PROPERTIES hp{}; hp.Type = D3D12_HEAP_TYPE_UPLOAD;
+  for (int i = 0; i < kFrames; ++i) {
+    D3D12_RESOURCE_DESC rd{};
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; rd.Width = 256;
+    rd.Height = 1; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
+    rd.Format = DXGI_FORMAT_UNKNOWN; rd.SampleDesc.Count = 1;
+    rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd,
+        D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&cb_[i])))) return false;
+    D3D12_RANGE range{0, 0};
+    if (FAILED(cb_[i]->Map(0, &range, (void**)&cbData_[i]))) return false;
+
+    // Sand grid upload buffer (StructuredBuffer SRV t1)
     D3D12_RESOURCE_DESC srd{};
     srd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
     srd.Width = (UINT64)kSandMaxCells * sizeof(uint32_t);
@@ -80,20 +79,19 @@ bool Dx12Renderer::init(HWND hwnd, uint32_t w, uint32_t h) {
     srd.Format = DXGI_FORMAT_UNKNOWN; srd.SampleDesc.Count = 1;
     srd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
     if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &srd,
-        D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&sandBuf_)))) return false;
+        D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&sandBuf_[i])))) return false;
     D3D12_RANGE sr{0, 0};
-    if (FAILED(sandBuf_->Map(0, &sr, (void**)&sandData_))) return false;
+    if (FAILED(sandBuf_[i]->Map(0, &sr, (void**)&sandData_[i]))) return false;
     D3D12_SHADER_RESOURCE_VIEW_DESC svd{};
     svd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     svd.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
     svd.Buffer.FirstElement = 0; svd.Buffer.NumElements = kSandMaxCells;
     svd.Buffer.StructureByteStride = sizeof(uint32_t);
     D3D12_CPU_DESCRIPTOR_HANDLE srvH = cbvHeap_->GetCPUDescriptorHandleForHeapStart();
-    srvH.ptr += dev_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    dev_->CreateShaderResourceView(sandBuf_.Get(), &svd, srvH);
-  }
-  // Instance buffer for sorted grain splats (uint4 per grain, heap slot 2)
-  {
+    srvH.ptr += descriptorOffset(i);
+    dev_->CreateShaderResourceView(sandBuf_[i].Get(), &svd, srvH);
+
+    // Instance buffer for sorted grain splats (uint4 per grain, SRV t2)
     D3D12_RESOURCE_DESC ird{};
     ird.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
     ird.Width = (UINT64)1000000 * 16;
@@ -101,18 +99,17 @@ bool Dx12Renderer::init(HWND hwnd, uint32_t w, uint32_t h) {
     ird.Format = DXGI_FORMAT_UNKNOWN; ird.SampleDesc.Count = 1;
     ird.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
     if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &ird,
-        D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&instBuf_)))) return false;
+        D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&instBuf_[i])))) return false;
     D3D12_RANGE ir{0, 0};
-    if (FAILED(instBuf_->Map(0, &ir, (void**)&instData_))) return false;
+    if (FAILED(instBuf_[i]->Map(0, &ir, (void**)&instData_[i]))) return false;
     D3D12_SHADER_RESOURCE_VIEW_DESC isvd{};
     isvd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     isvd.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
     isvd.Buffer.FirstElement = 0; isvd.Buffer.NumElements = 1000000;
     isvd.Buffer.StructureByteStride = 16;
     D3D12_CPU_DESCRIPTOR_HANDLE ih = cbvHeap_->GetCPUDescriptorHandleForHeapStart();
-    UINT inc2 = dev_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    ih.ptr += (UINT64)2 * inc2;
-    dev_->CreateShaderResourceView(instBuf_.Get(), &isvd, ih);
+    ih.ptr += descriptorOffset(kFrames + i);
+    dev_->CreateShaderResourceView(instBuf_[i].Get(), &isvd, ih);
   }
 
   tlog("cb/rtv ok");
@@ -159,13 +156,13 @@ bool Dx12Renderer::init(HWND hwnd, uint32_t w, uint32_t h) {
   if (FAILED(dev_->CreateRootSignature(0, rsBlob->GetBufferPointer(), rsBlob->GetBufferSize(), IID_PPV_ARGS(&rootSig_)))) return false;
 
   tlog("rootsig ok");
-  if (FAILED(dev_->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&alloc_)))) return false;
-  {
-    HRESULT hr = dev_->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc_.Get(), nullptr, IID_PPV_ARGS(&cmd_));
+  for (int i = 0; i < kFrames; ++i) {
+    if (FAILED(dev_->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&alloc_[i])))) return false;
+    HRESULT hr = dev_->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc_[i].Get(), nullptr, IID_PPV_ARGS(&cmd_[i]));
     char buf[128]; sprintf_s(buf, "CreateCommandList hr=0x%08lX", (unsigned long)hr); tlog(buf);
     if (FAILED(hr)) return false;
+    cmd_[i]->Close();
   }
-  cmd_->Close();
   tlog("cmdlist ok");
   {
     ComPtr<ID3D12InfoQueue> iq;
@@ -191,7 +188,29 @@ void Dx12Renderer::createRtvs() {
   }
 }
 
+UINT Dx12Renderer::descriptorOffset(int index) const {
+  return dev_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) * (UINT)index;
+}
+
+void Dx12Renderer::waitFrameSlot(int slot) {
+  const UINT64 pending = slotFence_[slot];
+  if (pending == 0 || !fence_ || fence_->GetCompletedValue() >= pending) return;
+  fence_->SetEventOnCompletion(pending, fenceEvent_);
+  WaitForSingleObject(fenceEvent_, INFINITE);
+}
+
+void Dx12Renderer::waitGpuIdle() {
+  if (!queue_ || !fence_) return;
+  if (fence_->GetCompletedValue() < fenceVal_) {
+    queue_->Signal(fence_.Get(), ++fenceVal_);
+    fence_->SetEventOnCompletion(fenceVal_, fenceEvent_);
+    WaitForSingleObject(fenceEvent_, INFINITE);
+  }
+}
+
 bool Dx12Renderer::setShaders(const std::vector<uint8_t>& vs, const std::vector<uint8_t>& ps) {
+  // The previous PSO may still be referenced by submitted frames; release it only when idle.
+  waitGpuIdle();
   D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
   pd.pRootSignature = rootSig_.Get();
   pd.VS = {vs.data(), vs.size()}; pd.PS = {ps.data(), ps.size()};
@@ -229,6 +248,7 @@ bool Dx12Renderer::setShaders(const std::vector<uint8_t>& vs, const std::vector<
 }
 
 bool Dx12Renderer::setSplatShaders(const std::vector<uint8_t>& vs, const std::vector<uint8_t>& ps, int cellCount) {
+  waitGpuIdle();
   D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
   pd.pRootSignature = rootSig_.Get();
   pd.VS = {vs.data(), vs.size()}; pd.PS = {ps.data(), ps.size()};
@@ -260,9 +280,7 @@ bool Dx12Renderer::setSplatShaders(const std::vector<uint8_t>& vs, const std::ve
 void Dx12Renderer::resize(uint32_t w, uint32_t h) {
   if (w == 0 || h == 0 || (w == w_ && h == h_)) return;
   // wait for GPU
-  queue_->Signal(fence_.Get(), ++fenceVal_);
-  fence_->SetEventOnCompletion(fenceVal_, fenceEvent_);
-  WaitForSingleObject(fenceEvent_, INFINITE);
+  waitGpuIdle();
   for (auto& r : rts_) r.Reset();
   swap_->ResizeBuffers(kFrames, w, h, DXGI_FORMAT_R8G8B8A8_UNORM, (DXGI_SWAP_CHAIN_FLAG)0);
   w_ = w; h_ = h;
@@ -270,24 +288,33 @@ void Dx12Renderer::resize(uint32_t w, uint32_t h) {
 }
 
 void Dx12Renderer::draw(const Uniforms& u) {
-  memcpy(cbData_, &u, sizeof(Uniforms));
   if (!pso_) return;
-  alloc_->Reset();
-  cmd_->Reset(alloc_.Get(), pso_.Get());
+  const int slot = frameSlot_;
+  frameSlot_ = (frameSlot_ + 1) % kFrames;
+  // Only wait for this slot's previous submission, which still owns its
+  // command allocator, constant buffer and upload buffers. Later slots can
+  // stay in flight concurrently with the CPU.
+  waitFrameSlot(slot);
+  memcpy(cbData_[slot], &u, sizeof(Uniforms));
+  alloc_[slot]->Reset();
+  cmd_[slot]->Reset(alloc_[slot].Get(), pso_.Get());
+  ID3D12GraphicsCommandList* cmd = cmd_[slot].Get();
   ID3D12DescriptorHeap* heaps[] = {cbvHeap_.Get()};
-  cmd_->SetDescriptorHeaps(1, heaps);
-  cmd_->SetGraphicsRootSignature(rootSig_.Get());
-  cmd_->SetGraphicsRootConstantBufferView(0, cb_->GetGPUVirtualAddress());
+  cmd->SetDescriptorHeaps(1, heaps);
+  cmd->SetGraphicsRootSignature(rootSig_.Get());
+  cmd->SetGraphicsRootConstantBufferView(0, cb_[slot]->GetGPUVirtualAddress());
   {
     auto tbl = cbvHeap_->GetGPUDescriptorHandleForHeapStart();
-    tbl.ptr += dev_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    cmd_->SetGraphicsRootDescriptorTable(1, tbl);
-    tbl.ptr += dev_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    cmd_->SetGraphicsRootDescriptorTable(2, tbl); // instance buffer (slot 2)
-    tbl.ptr += dev_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    cmd_->SetGraphicsRootDescriptorTable(3, tbl); // atlas texture (slot 3)
+    tbl.ptr += descriptorOffset(slot);
+    cmd->SetGraphicsRootDescriptorTable(1, tbl); // sand grid for this frame slot
+    tbl = cbvHeap_->GetGPUDescriptorHandleForHeapStart();
+    tbl.ptr += descriptorOffset(kFrames + slot);
+    cmd->SetGraphicsRootDescriptorTable(2, tbl); // instance buffer for this frame slot
+    tbl = cbvHeap_->GetGPUDescriptorHandleForHeapStart();
+    tbl.ptr += descriptorOffset(2 * kFrames);
+    cmd->SetGraphicsRootDescriptorTable(3, tbl); // atlas texture
   }
-  cmd_->SetPipelineState(pso_.Get());
+  cmd->SetPipelineState(pso_.Get());
   UINT idx = swap_->GetCurrentBackBufferIndex();
   auto rtv = rtvHeap_->GetCPUDescriptorHandleForHeapStart();
   rtv.ptr += (UINT64)idx * dev_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
@@ -297,36 +324,33 @@ void Dx12Renderer::draw(const Uniforms& u) {
   b.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
   b.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
   b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-  cmd_->ResourceBarrier(1, &b);
-  cmd_->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+  cmd->ResourceBarrier(1, &b);
+  cmd->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
   D3D12_VIEWPORT vp{0, 0, (float)w_, (float)h_, 0, 1};
   D3D12_RECT sc{0, 0, (LONG)w_, (LONG)h_};
-  cmd_->RSSetViewports(1, &vp); cmd_->RSSetScissorRects(1, &sc);
-  cmd_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-  cmd_->DrawInstanced(3, 1, 0, 0);
+  cmd->RSSetViewports(1, &vp); cmd->RSSetScissorRects(1, &sc);
+  cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  cmd->DrawInstanced(3, 1, 0, 0);
   if (splatPso_ && instCount_ > 0) {
-    cmd_->SetPipelineState(splatPso_.Get());
-    cmd_->DrawInstanced(splatVertices(u), (UINT)instCount_, 0, 0);
+    cmd->SetPipelineState(splatPso_.Get());
+    cmd->DrawInstanced(splatVertices(u), (UINT)instCount_, 0, 0);
   }
   b.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
   b.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
-  cmd_->ResourceBarrier(1, &b);
-  cmd_->Close();
-  ID3D12CommandList* lists[] = {cmd_.Get()};
+  cmd->ResourceBarrier(1, &b);
+  cmd->Close();
+  ID3D12CommandList* lists[] = {cmd};
   queue_->ExecuteCommandLists(1, lists);
   swap_->Present(0, 0);
   queue_->Signal(fence_.Get(), ++fenceVal_);
-  fence_->SetEventOnCompletion(fenceVal_, fenceEvent_);
-  WaitForSingleObject(fenceEvent_, INFINITE);
+  slotFence_[slot] = fenceVal_;
   if (frameIdx_ < 3) tlog("frame presented");
   frameIdx_++;
 }
 
 bool Dx12Renderer::capturePNG(const std::string& path) {
   if (!dev_ || !swap_ || !rts_[0]) return false;
-  queue_->Signal(fence_.Get(), ++fenceVal_);
-  fence_->SetEventOnCompletion(fenceVal_, fenceEvent_);
-  WaitForSingleObject(fenceEvent_, INFINITE);
+  waitGpuIdle();
   UINT idx = (swap_->GetCurrentBackBufferIndex() + kFrames - 1) % kFrames; // last presented
   D3D12_RESOURCE_DESC rd{};
   rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
@@ -375,25 +399,25 @@ bool Dx12Renderer::capturePNG(const std::string& path) {
       return false;
     }
   }
-  alloc_->Reset();
-  cmd_->Reset(alloc_.Get(), pso_.Get());
+  alloc_[0]->Reset();
+  cmd_[0]->Reset(alloc_[0].Get(), pso_.Get());
   D3D12_RESOURCE_BARRIER b{};
   b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
   b.Transition.pResource = rts_[idx].Get();
   b.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
   b.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
   b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-  cmd_->ResourceBarrier(1, &b);
+  cmd_[0]->ResourceBarrier(1, &b);
   {
     D3D12_TEXTURE_COPY_LOCATION dst{staging.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, layout};
     D3D12_TEXTURE_COPY_LOCATION src{rts_[idx].Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, 0};
-    cmd_->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    cmd_[0]->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
   }
   b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
   b.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
-  cmd_->ResourceBarrier(1, &b);
-  cmd_->Close();
-  ID3D12CommandList* lists[] = {cmd_.Get()};
+  cmd_[0]->ResourceBarrier(1, &b);
+  cmd_[0]->Close();
+  ID3D12CommandList* lists[] = {cmd_[0].Get()};
   queue_->ExecuteCommandLists(1, lists);
   queue_->Signal(fence_.Get(), ++fenceVal_);
   fence_->SetEventOnCompletion(fenceVal_, fenceEvent_);
@@ -416,6 +440,7 @@ bool Dx12Renderer::capturePNG(const std::string& path) {
 bool Dx12Renderer::setAtlasTexture(const uint8_t* data, int w, int h, int mips,
                                    const uint32_t* offsets, const uint32_t* pitches, int totalBytes) {
   if (!dev_ || !data || w <= 0 || h <= 0 || mips <= 0) return false;
+  waitGpuIdle();
   D3D12_RESOURCE_DESC rd{};
   rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
   rd.Width = (UINT64)w; rd.Height = (UINT)h; rd.DepthOrArraySize = 1;
@@ -443,8 +468,8 @@ bool Dx12Renderer::setAtlasTexture(const uint8_t* data, int w, int h, int mips,
   memcpy(mapped, data, (size_t)totalBytes);
   staging->Unmap(0, nullptr);
 
-  alloc_->Reset();
-  cmd_->Reset(alloc_.Get(), pso_.Get());
+  alloc_[0]->Reset();
+  cmd_[0]->Reset(alloc_[0].Get(), pso_.Get());
   for (int lvl = 0; lvl < mips; ++lvl) {
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
     fp.Offset = offsets[lvl];
@@ -458,7 +483,7 @@ bool Dx12Renderer::setAtlasTexture(const uint8_t* data, int w, int h, int mips,
     dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     dst.SubresourceIndex = static_cast<UINT>(lvl);
     D3D12_TEXTURE_COPY_LOCATION src{staging.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, fp};
-    cmd_->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    cmd_[0]->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
   }
   D3D12_RESOURCE_BARRIER b{};
   b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -466,9 +491,9 @@ bool Dx12Renderer::setAtlasTexture(const uint8_t* data, int w, int h, int mips,
   b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
   b.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
   b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-  cmd_->ResourceBarrier(1, &b);
-  cmd_->Close();
-  ID3D12CommandList* lists[] = {cmd_.Get()};
+  cmd_[0]->ResourceBarrier(1, &b);
+  cmd_[0]->Close();
+  ID3D12CommandList* lists[] = {cmd_[0].Get()};
   queue_->ExecuteCommandLists(1, lists);
   queue_->Signal(fence_.Get(), ++fenceVal_);
   fence_->SetEventOnCompletion(fenceVal_, fenceEvent_);
@@ -479,8 +504,7 @@ bool Dx12Renderer::setAtlasTexture(const uint8_t* data, int w, int h, int mips,
   svd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
   svd.Texture2D.MipLevels = (UINT)mips;
   D3D12_CPU_DESCRIPTOR_HANDLE hd = cbvHeap_->GetCPUDescriptorHandleForHeapStart();
-  UINT inc = dev_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-  hd.ptr += (UINT64)3 * inc;
+  hd.ptr += descriptorOffset(2 * kFrames);
   dev_->CreateShaderResourceView(tex.Get(), &svd, hd);
   atlasTex_ = tex;
   tlog("atlas texture applied");
@@ -488,22 +512,29 @@ bool Dx12Renderer::setAtlasTexture(const uint8_t* data, int w, int h, int mips,
 }
 
 void Dx12Renderer::setSplatInstances(const uint32_t* data, int count) {
-  if (!instData_ || !data || count <= 0) { instCount_ = 0; return; }
+  const int slot = frameSlot_; // buffer used by the next draw()
+  if (!instData_[slot] || !data || count <= 0) { instCount_ = 0; return; }
+  waitFrameSlot(slot);
   int n = std::min(count, 1000000);
-  memcpy(instData_, data, (size_t)n * 16);
+  memcpy(instData_[slot], data, (size_t)n * 16);
   instCount_ = n;
 }
 
 void Dx12Renderer::setSandData(const uint32_t* data, int w, int h) {
-  if (!sandData_ || !data) return;
+  const int slot = frameSlot_; // buffer used by the next draw()
+  if (!sandData_[slot] || !data) return;
+  waitFrameSlot(slot);
   size_t n = (size_t)std::min(w * h, kSandMaxCells);
-  memcpy(sandData_, data, n * sizeof(uint32_t));
+  memcpy(sandData_[slot], data, n * sizeof(uint32_t));
 }
 
 void Dx12Renderer::shutdown() {
-  if (instBuf_) { instBuf_->Unmap(0, nullptr); instBuf_.Reset(); }
-  if (sandBuf_) { sandBuf_->Unmap(0, nullptr); sandBuf_.Reset(); }
-  if (cb_) { cb_->Unmap(0, nullptr); cb_.Reset(); }
+  waitGpuIdle();
+  for (int i = 0; i < kFrames; ++i) {
+    if (instBuf_[i]) { instBuf_[i]->Unmap(0, nullptr); instBuf_[i].Reset(); }
+    if (sandBuf_[i]) { sandBuf_[i]->Unmap(0, nullptr); sandBuf_[i].Reset(); }
+    if (cb_[i]) { cb_[i]->Unmap(0, nullptr); cb_[i].Reset(); }
+  }
   if (fenceEvent_) CloseHandle(fenceEvent_);
   dev_.Reset(); queue_.Reset(); swap_.Reset();
 }

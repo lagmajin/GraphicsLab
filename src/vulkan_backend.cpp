@@ -81,47 +81,46 @@ bool VulkanRenderer::init(HWND hwnd, uint32_t w, uint32_t h) {
     VK_CHECK(vkCreateRenderPass(dev_, &srp, nullptr, &splatPass_));
   }
 
-  // UBO
-  VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-  bci.size = sizeof(Uniforms); bci.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
-  bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-  VK_CHECK(vkCreateBuffer(dev_, &bci, nullptr, &ubo_));
-  VkMemoryRequirements mr{}; vkGetBufferMemoryRequirements(dev_, ubo_, &mr);
-  VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-  mai.allocationSize = mr.size; mai.memoryTypeIndex = findMemory(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-  VK_CHECK(vkAllocateMemory(dev_, &mai, nullptr, &uboMem_));
-  vkBindBufferMemory(dev_, ubo_, uboMem_, 0);
-  vkMapMemory(dev_, uboMem_, 0, sizeof(Uniforms), 0, &uboData_);
+  // Per-frame UBO, sand grid (binding 1) and grain instance (binding 2) buffers.
+  for (int i = 0; i < kFrames; ++i) {
+    VkMemoryRequirements mr{}, smr{}, imr{};
+    VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bci.size = sizeof(Uniforms); bci.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+    bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    VK_CHECK(vkCreateBuffer(dev_, &bci, nullptr, &ubo_[i]));
+    vkGetBufferMemoryRequirements(dev_, ubo_[i], &mr);
+    mai.allocationSize = mr.size;
+    mai.memoryTypeIndex = findMemory(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    VK_CHECK(vkAllocateMemory(dev_, &mai, nullptr, &uboMem_[i]));
+    vkBindBufferMemory(dev_, ubo_[i], uboMem_[i], 0);
+    vkMapMemory(dev_, uboMem_[i], 0, sizeof(Uniforms), 0, &uboData_[i]);
 
-  // Sand grid storage buffer (binding 1)
-  {
     VkBufferCreateInfo sbci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     sbci.size = (VkDeviceSize)kSandMaxCells * sizeof(uint32_t);
     sbci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     sbci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    VK_CHECK(vkCreateBuffer(dev_, &sbci, nullptr, &sandBuf_));
-    VkMemoryRequirements smr{}; vkGetBufferMemoryRequirements(dev_, sandBuf_, &smr);
+    VK_CHECK(vkCreateBuffer(dev_, &sbci, nullptr, &sandBuf_[i]));
+    vkGetBufferMemoryRequirements(dev_, sandBuf_[i], &smr);
     VkMemoryAllocateInfo smai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     smai.allocationSize = smr.size;
     smai.memoryTypeIndex = findMemory(smr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    VK_CHECK(vkAllocateMemory(dev_, &smai, nullptr, &sandMem_));
-    vkBindBufferMemory(dev_, sandBuf_, sandMem_, 0);
-    vkMapMemory(dev_, sandMem_, 0, sbci.size, 0, &sandData_);
-  }
-  // Sorted per-grain instance buffer (binding 2, uint4 per grain)
-  {
+    VK_CHECK(vkAllocateMemory(dev_, &smai, nullptr, &sandMem_[i]));
+    vkBindBufferMemory(dev_, sandBuf_[i], sandMem_[i], 0);
+    vkMapMemory(dev_, sandMem_[i], 0, sbci.size, 0, &sandData_[i]);
+
     VkBufferCreateInfo ibci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     ibci.size = (VkDeviceSize)1000000 * 16;
     ibci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     ibci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    VK_CHECK(vkCreateBuffer(dev_, &ibci, nullptr, &instBuf_));
-    VkMemoryRequirements imr{}; vkGetBufferMemoryRequirements(dev_, instBuf_, &imr);
+    VK_CHECK(vkCreateBuffer(dev_, &ibci, nullptr, &instBuf_[i]));
+    vkGetBufferMemoryRequirements(dev_, instBuf_[i], &imr);
     VkMemoryAllocateInfo imai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     imai.allocationSize = imr.size;
     imai.memoryTypeIndex = findMemory(imr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    VK_CHECK(vkAllocateMemory(dev_, &imai, nullptr, &instMem_));
-    vkBindBufferMemory(dev_, instBuf_, instMem_, 0);
-    vkMapMemory(dev_, instMem_, 0, ibci.size, 0, &instData_);
+    VK_CHECK(vkAllocateMemory(dev_, &imai, nullptr, &instMem_[i]));
+    vkBindBufferMemory(dev_, instBuf_[i], instMem_[i], 0);
+    vkMapMemory(dev_, instMem_[i], 0, ibci.size, 0, &instData_[i]);
   }
 
   // descriptor layout: 0=UBO, 1=sand grid, 2=grain instances, 3=atlas sampled
@@ -143,27 +142,35 @@ bool VulkanRenderer::init(HWND hwnd, uint32_t w, uint32_t h) {
   dsl.bindingCount = 5; dsl.pBindings = db;
   VK_CHECK(vkCreateDescriptorSetLayout(dev_, &dsl, nullptr, &dsl_));
 
-  VkDescriptorPoolSize dps[4]{{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1}, {VK_DESCRIPTOR_TYPE_SAMPLER, 1}};
+  VkDescriptorPoolSize dps[4]{
+    {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFrames},
+    {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * kFrames},
+    {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kFrames},
+    {VK_DESCRIPTOR_TYPE_SAMPLER, kFrames}};
   VkDescriptorPoolCreateInfo dpc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-  dpc.maxSets = 1; dpc.poolSizeCount = 4; dpc.pPoolSizes = dps;
+  dpc.maxSets = kFrames; dpc.poolSizeCount = 4; dpc.pPoolSizes = dps;
   VK_CHECK(vkCreateDescriptorPool(dev_, &dpc, nullptr, &descPool_));
+  VkDescriptorSetLayout setLayouts[kFrames];
+  for (int i = 0; i < kFrames; ++i) setLayouts[i] = dsl_;
   VkDescriptorSetAllocateInfo dsai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-  dsai.descriptorPool = descPool_; dsai.descriptorSetCount = 1; dsai.pSetLayouts = &dsl_;
-  VK_CHECK(vkAllocateDescriptorSets(dev_, &dsai, &descSet_));
-  VkDescriptorBufferInfo dbi{ubo_, 0, sizeof(Uniforms)};
-  VkDescriptorBufferInfo sdbi{sandBuf_, 0, (VkDeviceSize)kSandMaxCells * sizeof(uint32_t)};
-  VkDescriptorBufferInfo idbi{instBuf_, 0, (VkDeviceSize)1000000 * 16};
-  VkWriteDescriptorSet wds[3]{};
-  wds[0] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-  wds[0].dstSet = descSet_; wds[0].dstBinding = 0; wds[0].descriptorCount = 1;
-  wds[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; wds[0].pBufferInfo = &dbi;
-  wds[1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-  wds[1].dstSet = descSet_; wds[1].dstBinding = 1; wds[1].descriptorCount = 1;
-  wds[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; wds[1].pBufferInfo = &sdbi;
-  wds[2] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-  wds[2].dstSet = descSet_; wds[2].dstBinding = 2; wds[2].descriptorCount = 1;
-  wds[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; wds[2].pBufferInfo = &idbi;
-  vkUpdateDescriptorSets(dev_, 3, wds, 0, nullptr);
+  dsai.descriptorPool = descPool_; dsai.descriptorSetCount = kFrames; dsai.pSetLayouts = setLayouts;
+  VK_CHECK(vkAllocateDescriptorSets(dev_, &dsai, descSets_));
+  for (int i = 0; i < kFrames; ++i) {
+    VkDescriptorBufferInfo dbi{ubo_[i], 0, sizeof(Uniforms)};
+    VkDescriptorBufferInfo sdbi{sandBuf_[i], 0, (VkDeviceSize)kSandMaxCells * sizeof(uint32_t)};
+    VkDescriptorBufferInfo idbi{instBuf_[i], 0, (VkDeviceSize)1000000 * 16};
+    VkWriteDescriptorSet wds[3]{};
+    wds[0] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    wds[0].dstSet = descSets_[i]; wds[0].dstBinding = 0; wds[0].descriptorCount = 1;
+    wds[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; wds[0].pBufferInfo = &dbi;
+    wds[1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    wds[1].dstSet = descSets_[i]; wds[1].dstBinding = 1; wds[1].descriptorCount = 1;
+    wds[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; wds[1].pBufferInfo = &sdbi;
+    wds[2] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    wds[2].dstSet = descSets_[i]; wds[2].dstBinding = 2; wds[2].descriptorCount = 1;
+    wds[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; wds[2].pBufferInfo = &idbi;
+    vkUpdateDescriptorSets(dev_, 3, wds, 0, nullptr);
+  }
 
   VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
   pli.setLayoutCount = 1; pli.pSetLayouts = &dsl_;
@@ -173,14 +180,15 @@ bool VulkanRenderer::init(HWND hwnd, uint32_t w, uint32_t h) {
   cpc.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT; cpc.queueFamilyIndex = queueFamily_;
   VK_CHECK(vkCreateCommandPool(dev_, &cpc, nullptr, &cmdPool_));
   VkCommandBufferAllocateInfo cbai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-  cbai.commandPool = cmdPool_; cbai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; cbai.commandBufferCount = 1;
-  VK_CHECK(vkAllocateCommandBuffers(dev_, &cbai, &cmd_));
+  cbai.commandPool = cmdPool_; cbai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; cbai.commandBufferCount = kFrames;
+  VK_CHECK(vkAllocateCommandBuffers(dev_, &cbai, cmd_));
 
   VkSemaphoreCreateInfo sem{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-  vkCreateSemaphore(dev_, &sem, nullptr, &imgAvail_);
-  vkCreateSemaphore(dev_, &sem, nullptr, &renderDone_);
   VkFenceCreateInfo fen{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO}; fen.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-  vkCreateFence(dev_, &fen, nullptr, &fence_);
+  for (int i = 0; i < kFrames; ++i) {
+    vkCreateSemaphore(dev_, &sem, nullptr, &imgAvail_[i]);
+    vkCreateFence(dev_, &fen, nullptr, &fences_[i]);
+  }
 
   {
     // 1x1 white placeholder atlas (replaced by setAtlasTexture in sand mode)
@@ -238,7 +246,10 @@ bool VulkanRenderer::createSwapchain(uint32_t w, uint32_t h) {
   }
   framebuffers_.resize(swapImages_.size());
   splatFramebuffers_.resize(swapImages_.size());
+  renderDone_.resize(swapImages_.size(), VK_NULL_HANDLE);
+  VkSemaphoreCreateInfo sem{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
   for (size_t i = 0; i < swapImages_.size(); ++i) {
+    vkCreateSemaphore(dev_, &sem, nullptr, &renderDone_[i]);
     VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
     fi.renderPass = renderPass_; fi.attachmentCount = 1; fi.pAttachments = &swapViews_[i];
     fi.width = w_; fi.height = h_; fi.layers = 1;
@@ -254,6 +265,8 @@ void VulkanRenderer::destroySwapchain() {
   vkDeviceWaitIdle(dev_);
   for (auto fb : framebuffers_) if (fb) vkDestroyFramebuffer(dev_, fb, nullptr);
   for (auto fb : splatFramebuffers_) if (fb) vkDestroyFramebuffer(dev_, fb, nullptr);
+  for (auto sem : renderDone_) if (sem) vkDestroySemaphore(dev_, sem, nullptr);
+  renderDone_.clear();
   for (auto v : swapViews_) if (v) vkDestroyImageView(dev_, v, nullptr);
   framebuffers_.clear(); splatFramebuffers_.clear(); swapViews_.clear(); swapImages_.clear();
   if (swap_) { vkDestroySwapchainKHR(dev_, swap_, nullptr); swap_ = VK_NULL_HANDLE; }
@@ -375,6 +388,11 @@ void VulkanRenderer::resize(uint32_t w, uint32_t h) {
   createSwapchain(w, h);
 }
 
+void VulkanRenderer::waitAllFrames() {
+  if (!dev_ || fences_[0] == VK_NULL_HANDLE) return;
+  vkWaitForFences(dev_, kFrames, fences_, VK_TRUE, UINT64_MAX);
+}
+
 void VulkanRenderer::draw(const Uniforms& u) {
   if (!pipeline_ || !swap_) return;
   // iResolution must match the actual framebuffer extent, otherwise the base
@@ -382,58 +400,61 @@ void VulkanRenderer::draw(const Uniforms& u) {
   // (which derives coords from iSandGrid) under DPI virtualization.
   Uniforms uu = u;
   uu.iResolutionX = (float)w_; uu.iResolutionY = (float)h_;
-  // The mapped uniforms, grid and instances are single-buffered. Finish
-  // reading the previous frame before modifying any of them.
-  if (vkWaitForFences(dev_, 1, &fence_, VK_TRUE, UINT64_MAX) != VK_SUCCESS) return;
-  memcpy(uboData_, &uu, sizeof(Uniforms));
+  const int slot = frameSlot_;
+  frameSlot_ = (frameSlot_ + 1) % kFrames;
+  // Reuse this slot's command buffer, UBO and dynamic buffers only after its
+  // previous submission completes. The other slot may still be in flight.
+  if (vkWaitForFences(dev_, 1, &fences_[slot], VK_TRUE, UINT64_MAX) != VK_SUCCESS) return;
+  memcpy(uboData_[slot], &uu, sizeof(Uniforms));
   uint32_t imgIdx = 0;
-  VkResult r = vkAcquireNextImageKHR(dev_, swap_, UINT64_MAX, imgAvail_, VK_NULL_HANDLE, &imgIdx);
+  VkResult r = vkAcquireNextImageKHR(dev_, swap_, UINT64_MAX, imgAvail_[slot], VK_NULL_HANDLE, &imgIdx);
   // SUBOPTIMAL still acquires an image and signals the semaphore. Submit
   // the frame normally. Other failures must leave the fence signaled.
   if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) return;
   lastImgIdx_ = (int)imgIdx;
 
-  vkResetCommandBuffer(cmd_, 0);
+  VkCommandBuffer cb = cmd_[slot];
+  vkResetCommandBuffer(cb, 0);
   VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-  vkBeginCommandBuffer(cmd_, &bi);
+  vkBeginCommandBuffer(cb, &bi);
   VkClearValue clear{}; clear.color.float32[0] = 0; clear.color.float32[1] = 0;
   clear.color.float32[2] = 0; clear.color.float32[3] = 1;
   VkRenderPassBeginInfo rpbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
   rpbi.renderPass = renderPass_; rpbi.framebuffer = framebuffers_[imgIdx];
   rpbi.renderArea = {{0, 0}, {w_, h_}}; rpbi.clearValueCount = 1; rpbi.pClearValues = &clear;
-  vkCmdBeginRenderPass(cmd_, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
-  vkCmdBindPipeline(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
-  vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout_, 0, 1, &descSet_, 0, nullptr);
+  vkCmdBeginRenderPass(cb, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
+  vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
+  vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout_, 0, 1, &descSets_[slot], 0, nullptr);
   VkViewport vp2{0, (float)h_, (float)w_, -(float)h_, 0, 1};
   VkRect2D sc{{0, 0}, {w_, h_}};
-  vkCmdSetViewport(cmd_, 0, 1, &vp2);
-  vkCmdSetScissor(cmd_, 0, 1, &sc);
-  vkCmdDraw(cmd_, 3, 1, 0, 0);
-  vkCmdEndRenderPass(cmd_);
+  vkCmdSetViewport(cb, 0, 1, &vp2);
+  vkCmdSetScissor(cb, 0, 1, &sc);
+  vkCmdDraw(cb, 3, 1, 0, 0);
+  vkCmdEndRenderPass(cb);
   // Second pass: instanced grain splats (also performs the PRESENT layout transition).
   {
     VkRenderPassBeginInfo spbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     spbi.renderPass = splatPass_; spbi.framebuffer = splatFramebuffers_[imgIdx];
     spbi.renderArea = {{0, 0}, {w_, h_}};
-    vkCmdBeginRenderPass(cmd_, &spbi, VK_SUBPASS_CONTENTS_INLINE);
+    vkCmdBeginRenderPass(cb, &spbi, VK_SUBPASS_CONTENTS_INLINE);
     if (splatPipeline_ && instCount_ > 0) {
-      vkCmdBindPipeline(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, splatPipeline_);
-      vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout_, 0, 1, &descSet_, 0, nullptr);
-      vkCmdSetViewport(cmd_, 0, 1, &vp2);
-      vkCmdSetScissor(cmd_, 0, 1, &sc);
-      vkCmdDraw(cmd_, splatVertices(u), (uint32_t)instCount_, 0, 0);
+      vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, splatPipeline_);
+      vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout_, 0, 1, &descSets_[slot], 0, nullptr);
+      vkCmdSetViewport(cb, 0, 1, &vp2);
+      vkCmdSetScissor(cb, 0, 1, &sc);
+      vkCmdDraw(cb, splatVertices(u), (uint32_t)instCount_, 0, 0);
     }
-    vkCmdEndRenderPass(cmd_);
+    vkCmdEndRenderPass(cb);
   }
-  vkEndCommandBuffer(cmd_);
+  vkEndCommandBuffer(cb);
 
   VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
   VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-  si.waitSemaphoreCount = 1; si.pWaitSemaphores = &imgAvail_; si.pWaitDstStageMask = &waitStage;
-  si.commandBufferCount = 1; si.pCommandBuffers = &cmd_;
-  si.signalSemaphoreCount = 1; si.pSignalSemaphores = &renderDone_;
-  vkResetFences(dev_, 1, &fence_);
-  if (vkQueueSubmit(queue_, 1, &si, fence_) != VK_SUCCESS) {
+  si.waitSemaphoreCount = 1; si.pWaitSemaphores = &imgAvail_[slot]; si.pWaitDstStageMask = &waitStage;
+  si.commandBufferCount = 1; si.pCommandBuffers = &cb;
+  si.signalSemaphoreCount = 1; si.pSignalSemaphores = &renderDone_[imgIdx];
+  vkResetFences(dev_, 1, &fences_[slot]);
+  if (vkQueueSubmit(queue_, 1, &si, fences_[slot]) != VK_SUCCESS) {
     lastImgIdx_ = -1;
     vtlog("draw submission failed");
     PostQuitMessage(1);
@@ -441,14 +462,14 @@ void VulkanRenderer::draw(const Uniforms& u) {
   }
 
   VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
-  pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &renderDone_;
+  pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &renderDone_[imgIdx];
   pi.swapchainCount = 1; pi.pSwapchains = &swap_; pi.pImageIndices = &imgIdx;
   vkQueuePresentKHR(queue_, &pi);
 }
 
 bool VulkanRenderer::capturePNG(const std::string& path) {
   if (!dev_ || !swap_ || lastImgIdx_ < 0 || w_ == 0 || h_ == 0) return false;
-  vkWaitForFences(dev_, 1, &fence_, VK_TRUE, UINT64_MAX);
+  waitAllFrames();
   VkDeviceSize bufSize = (VkDeviceSize)w_ * h_ * 4;
   VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
   bci.size = bufSize; bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
@@ -463,29 +484,30 @@ bool VulkanRenderer::capturePNG(const std::string& path) {
   if (vkAllocateMemory(dev_, &mai, nullptr, &mem) != VK_SUCCESS) { vkDestroyBuffer(dev_, buf, nullptr); return false; }
   vkBindBufferMemory(dev_, buf, mem, 0);
 
-  vkResetCommandBuffer(cmd_, 0);
+  VkCommandBuffer cb = cmd_[0];
+  vkResetCommandBuffer(cb, 0);
   VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-  vkBeginCommandBuffer(cmd_, &bi);
+  vkBeginCommandBuffer(cb, &bi);
   VkImageMemoryBarrier bar{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
   bar.srcAccessMask = 0; bar.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
   bar.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR; bar.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
   bar.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED; bar.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
   bar.image = swapImages_[lastImgIdx_];
   bar.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-  vkCmdPipelineBarrier(cmd_, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &bar);
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &bar);
   VkBufferImageCopy region{};
   region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
   region.imageExtent = {w_, h_, 1};
-  vkCmdCopyImageToBuffer(cmd_, swapImages_[lastImgIdx_], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf, 1, &region);
+  vkCmdCopyImageToBuffer(cb, swapImages_[lastImgIdx_], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf, 1, &region);
   bar.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT; bar.dstAccessMask = 0;
   bar.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL; bar.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-  vkCmdPipelineBarrier(cmd_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &bar);
-  vkEndCommandBuffer(cmd_);
-  vkResetFences(dev_, 1, &fence_);
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &bar);
+  vkEndCommandBuffer(cb);
+  vkResetFences(dev_, 1, &fences_[0]);
   VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-  si.commandBufferCount = 1; si.pCommandBuffers = &cmd_;
-  if (vkQueueSubmit(queue_, 1, &si, fence_) != VK_SUCCESS) { vkFreeMemory(dev_, mem, nullptr); vkDestroyBuffer(dev_, buf, nullptr); return false; }
-  vkWaitForFences(dev_, 1, &fence_, VK_TRUE, UINT64_MAX);
+  si.commandBufferCount = 1; si.pCommandBuffers = &cb;
+  if (vkQueueSubmit(queue_, 1, &si, fences_[0]) != VK_SUCCESS) { vkFreeMemory(dev_, mem, nullptr); vkDestroyBuffer(dev_, buf, nullptr); return false; }
+  vkWaitForFences(dev_, 1, &fences_[0], VK_TRUE, UINT64_MAX);
   void* mapped = nullptr;
   if (vkMapMemory(dev_, mem, 0, bufSize, 0, &mapped) != VK_SUCCESS) { vkFreeMemory(dev_, mem, nullptr); vkDestroyBuffer(dev_, buf, nullptr); return false; }
   bool ok;
@@ -549,33 +571,34 @@ bool VulkanRenderer::setAtlasTexture(const uint8_t* data, int w, int h, int mips
   vkMapMemory(dev_, smem, 0, (VkDeviceSize)totalBytes, 0, &smapped);
   memcpy(smapped, data, (size_t)totalBytes);
 
-  vkResetCommandBuffer(cmd_, 0);
+  VkCommandBuffer cb = cmd_[0];
+  vkResetCommandBuffer(cb, 0);
   VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-  vkBeginCommandBuffer(cmd_, &bi);
+  vkBeginCommandBuffer(cb, &bi);
   VkImageMemoryBarrier bar{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
   bar.srcAccessMask = 0; bar.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
   bar.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; bar.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
   bar.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED; bar.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
   bar.image = img;
   bar.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, (uint32_t)mips, 0, 1};
-  vkCmdPipelineBarrier(cmd_, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &bar);
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &bar);
   for (int lvl = 0; lvl < mips; ++lvl) {
     VkBufferImageCopy region{};
     region.bufferOffset = offsets[lvl];
     region.bufferRowLength = pitches[lvl] / 4;
     region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)lvl, 0, 1};
     region.imageExtent = {(uint32_t)std::max(1, w >> lvl), (uint32_t)std::max(1, h >> lvl), 1};
-    vkCmdCopyBufferToImage(cmd_, sbuf, img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    vkCmdCopyBufferToImage(cb, sbuf, img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
   }
   bar.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; bar.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
   bar.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; bar.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-  vkCmdPipelineBarrier(cmd_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &bar);
-  vkEndCommandBuffer(cmd_);
-  vkResetFences(dev_, 1, &fence_);
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &bar);
+  vkEndCommandBuffer(cb);
+  vkResetFences(dev_, 1, &fences_[0]);
   VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-  si.commandBufferCount = 1; si.pCommandBuffers = &cmd_;
-  vkQueueSubmit(queue_, 1, &si, fence_);
-  vkWaitForFences(dev_, 1, &fence_, VK_TRUE, UINT64_MAX);
+  si.commandBufferCount = 1; si.pCommandBuffers = &cb;
+  vkQueueSubmit(queue_, 1, &si, fences_[0]);
+  vkWaitForFences(dev_, 1, &fences_[0], VK_TRUE, UINT64_MAX);
   vkUnmapMemory(dev_, smem);
   vkDestroyBuffer(dev_, sbuf, nullptr);
   vkFreeMemory(dev_, smem, nullptr);
@@ -598,14 +621,16 @@ bool VulkanRenderer::setAtlasTexture(const uint8_t* data, int w, int h, int mips
   }
   VkDescriptorImageInfo diiImg{VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
   VkDescriptorImageInfo diiSamp{sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
-  VkWriteDescriptorSet wds[2]{};
-  wds[0] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-  wds[0].dstSet = descSet_; wds[0].dstBinding = 3; wds[0].descriptorCount = 1;
-  wds[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; wds[0].pImageInfo = &diiImg;
-  wds[1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-  wds[1].dstSet = descSet_; wds[1].dstBinding = 4; wds[1].descriptorCount = 1;
-  wds[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER; wds[1].pImageInfo = &diiSamp;
-  vkUpdateDescriptorSets(dev_, 2, wds, 0, nullptr);
+  VkWriteDescriptorSet wds[2 * kFrames]{};
+  for (int i = 0; i < kFrames; ++i) {
+    wds[2 * i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    wds[2 * i].dstSet = descSets_[i]; wds[2 * i].dstBinding = 3; wds[2 * i].descriptorCount = 1;
+    wds[2 * i].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; wds[2 * i].pImageInfo = &diiImg;
+    wds[2 * i + 1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    wds[2 * i + 1].dstSet = descSets_[i]; wds[2 * i + 1].dstBinding = 4; wds[2 * i + 1].descriptorCount = 1;
+    wds[2 * i + 1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER; wds[2 * i + 1].pImageInfo = &diiSamp;
+  }
+  vkUpdateDescriptorSets(dev_, 2 * kFrames, wds, 0, nullptr);
 
   if (atlasView_) vkDestroyImageView(dev_, atlasView_, nullptr);
   if (atlasSampler_) vkDestroySampler(dev_, atlasSampler_, nullptr);
@@ -617,18 +642,20 @@ bool VulkanRenderer::setAtlasTexture(const uint8_t* data, int w, int h, int mips
 }
 
 void VulkanRenderer::setSplatInstances(const uint32_t* data, int count) {
-  if (!instData_ || !data || count <= 0) { instCount_ = 0; return; }
-  if (vkWaitForFences(dev_, 1, &fence_, VK_TRUE, UINT64_MAX) != VK_SUCCESS) return;
+  const int slot = frameSlot_; // buffer used by the next draw()
+  if (!instData_[slot] || !data || count <= 0) { instCount_ = 0; return; }
+  if (vkWaitForFences(dev_, 1, &fences_[slot], VK_TRUE, UINT64_MAX) != VK_SUCCESS) return;
   int n = std::min(count, 1000000);
-  memcpy(instData_, data, (size_t)n * 16);
+  memcpy(instData_[slot], data, (size_t)n * 16);
   instCount_ = n;
 }
 
 void VulkanRenderer::setSandData(const uint32_t* data, int w, int h) {
-  if (!sandData_ || !data) return;
-  if (vkWaitForFences(dev_, 1, &fence_, VK_TRUE, UINT64_MAX) != VK_SUCCESS) return;
+  const int slot = frameSlot_; // buffer used by the next draw()
+  if (!sandData_[slot] || !data) return;
+  if (vkWaitForFences(dev_, 1, &fences_[slot], VK_TRUE, UINT64_MAX) != VK_SUCCESS) return;
   size_t n = (size_t)std::min(w * h, kSandMaxCells);
-  memcpy(sandData_, data, n * sizeof(uint32_t));
+  memcpy(sandData_[slot], data, n * sizeof(uint32_t));
 }
 
 void VulkanRenderer::shutdown() {
@@ -640,21 +667,22 @@ void VulkanRenderer::shutdown() {
   if (atlasSampler_) vkDestroySampler(dev_, atlasSampler_, nullptr);
   if (atlasImg_) vkDestroyImage(dev_, atlasImg_, nullptr);
   if (atlasMem_) vkFreeMemory(dev_, atlasMem_, nullptr);
-  if (instBuf_) vkDestroyBuffer(dev_, instBuf_, nullptr);
-  if (instMem_) { if (instData_) vkUnmapMemory(dev_, instMem_); vkFreeMemory(dev_, instMem_, nullptr); }
-  if (sandBuf_) vkDestroyBuffer(dev_, sandBuf_, nullptr);
-  if (sandMem_) { if (sandData_) vkUnmapMemory(dev_, sandMem_); vkFreeMemory(dev_, sandMem_, nullptr); }
-  if (ubo_) vkDestroyBuffer(dev_, ubo_, nullptr);
-  if (uboMem_) { if (uboData_) vkUnmapMemory(dev_, uboMem_); vkFreeMemory(dev_, uboMem_, nullptr); }
+  for (int i = 0; i < kFrames; ++i) {
+    if (instBuf_[i]) vkDestroyBuffer(dev_, instBuf_[i], nullptr);
+    if (instMem_[i]) { if (instData_[i]) vkUnmapMemory(dev_, instMem_[i]); vkFreeMemory(dev_, instMem_[i], nullptr); }
+    if (sandBuf_[i]) vkDestroyBuffer(dev_, sandBuf_[i], nullptr);
+    if (sandMem_[i]) { if (sandData_[i]) vkUnmapMemory(dev_, sandMem_[i]); vkFreeMemory(dev_, sandMem_[i], nullptr); }
+    if (ubo_[i]) vkDestroyBuffer(dev_, ubo_[i], nullptr);
+    if (uboMem_[i]) { if (uboData_[i]) vkUnmapMemory(dev_, uboMem_[i]); vkFreeMemory(dev_, uboMem_[i], nullptr); }
+    if (imgAvail_[i]) vkDestroySemaphore(dev_, imgAvail_[i], nullptr);
+    if (fences_[i]) vkDestroyFence(dev_, fences_[i], nullptr);
+  }
   if (cmdPool_) vkDestroyCommandPool(dev_, cmdPool_, nullptr);
   if (descPool_) vkDestroyDescriptorPool(dev_, descPool_, nullptr);
   if (pipeLayout_) vkDestroyPipelineLayout(dev_, pipeLayout_, nullptr);
   if (dsl_) vkDestroyDescriptorSetLayout(dev_, dsl_, nullptr);
   if (renderPass_) vkDestroyRenderPass(dev_, renderPass_, nullptr);
   if (splatPass_) vkDestroyRenderPass(dev_, splatPass_, nullptr);
-  if (imgAvail_) vkDestroySemaphore(dev_, imgAvail_, nullptr);
-  if (renderDone_) vkDestroySemaphore(dev_, renderDone_, nullptr);
-  if (fence_) vkDestroyFence(dev_, fence_, nullptr);
   if (dev_) vkDestroyDevice(dev_, nullptr);
   if (surface_) vkDestroySurfaceKHR(inst_, surface_, nullptr);
   if (inst_) vkDestroyInstance(inst_, nullptr);
