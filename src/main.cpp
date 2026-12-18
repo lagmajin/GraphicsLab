@@ -1,17 +1,21 @@
 #include "renderer.h"
 #include "dx12.h"
 #include "vulkan_backend.h"
+#include "../include/shaderlab/render_settings.h"
 #include "sand_frame.h"
 #include "mpm_clip.h"
 #include "sand_showcase.h"
+#include "../liquid/sand_cache.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <memory>
+#include <set>
 #include <utility>
 #include <shellscalingapi.h>
 
@@ -132,6 +136,60 @@ static void traceLog(const char* s) {
   f << s << "\n";
 }
 
+static fs::path normalizeWatchPath(const fs::path& p) {
+  std::error_code ec;
+  fs::path abs = fs::absolute(p, ec);
+  if (ec) abs = p;
+  fs::path canon = fs::weakly_canonical(abs, ec);
+  if (!ec) return canon;
+  return abs.lexically_normal();
+}
+
+static bool parseIncludeLine(const std::string& line, std::string& out) {
+  size_t i = 0;
+  if (line.size() >= 3 && (unsigned char)line[0] == 0xEF && (unsigned char)line[1] == 0xBB && (unsigned char)line[2] == 0xBF) i = 3;
+  while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) ++i;
+  if (i >= line.size() || line[i] != '#') return false;
+  ++i;
+  while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) ++i;
+  if (line.compare(i, 7, "include") != 0) return false;
+  i += 7;
+  while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) ++i;
+  if (i >= line.size() || (line[i] != '"' && line[i] != '<')) return false;
+  const char close = line[i] == '"' ? '"' : '>';
+  size_t end = line.find(close, i + 1);
+  if (end == std::string::npos || end == i + 1) return false;
+  out = line.substr(i + 1, end - i - 1);
+  return true;
+}
+
+// Collect the shader itself plus every recursively included file. Missing
+// includes stay in the list so creating the file later still triggers reload.
+static void collectShaderDeps(const fs::path& root, std::vector<fs::path>& out) {
+  std::vector<fs::path> stack{normalizeWatchPath(root)};
+  std::set<std::string> seen;
+  while (!stack.empty()) {
+    fs::path p = stack.back();
+    stack.pop_back();
+    std::string key = p.string();
+    std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) {
+      return (char)std::tolower(c);
+    });
+    if (!seen.insert(key).second) continue;
+    out.push_back(p);
+    std::ifstream f(p);
+    if (!f) continue;
+    std::string line;
+    while (std::getline(f, line)) {
+      std::string inc;
+      if (!parseIncludeLine(line, inc)) continue;
+      fs::path ip(inc);
+      if (ip.is_relative()) ip = p.parent_path() / ip;
+      stack.push_back(normalizeWatchPath(ip));
+    }
+  }
+}
+
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
   // Physical pixels for window sizing (sand captures must fit the screen).
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -140,6 +198,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
   // args: --vulkan | --dx12(default) [shader.hlsl]
   bool useVulkan = false;
   bool sandMode = false;
+  bool pathMode = false;
   bool startPaused = false;
   bool pourMode = false;
   std::string clipName = "studio";
@@ -155,12 +214,14 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
   bool noSplat = false;
   int headlessFrames = 3;
   std::string headlessOut = "captures\\headless.png";
-  std::string shaderPath;
+  std::string shaderPath, coastFile;
+  std::string widthArg, heightArg, ssArg;
   {
     std::string cmd = lpCmdLine ? lpCmdLine : "";
     std::transform(cmd.begin(), cmd.end(), cmd.begin(), ::tolower);
     useVulkan = cmd.find("--vulkan") != std::string::npos;
     sandMode = cmd.find("--sand") != std::string::npos;
+      pathMode = cmd.find("--path") != std::string::npos;
     startPaused = cmd.find("--pause") != std::string::npos;
     pourMode = cmd.find("--pour") != std::string::npos;
     mpm = cmd.find("--mpm") != std::string::npos;
@@ -183,10 +244,15 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
           return 1;
         clipName = name;
       }
+      coastFile=getArg("--headland-cache=");
       std::string o = getArg("--out=");
       if (!o.empty()) headlessOut = o;
       std::string f = getArg("--frames=");
       if (!f.empty()) headlessFrames = std::max(1, atoi(f.c_str()));
+      if (headless) headlessFrames = std::max(2, headlessFrames); // the first present can be a warmup frame
+      widthArg = getArg("--width=");
+      heightArg = getArg("--height=");
+      ssArg = getArg("--ss=");
     }
     // shader path: first token not starting with --
     std::stringstream ss(lpCmdLine ? lpCmdLine : "");
@@ -211,15 +277,32 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
   if (shaderPath.size() >= 2 && shaderPath.front() == '"') shaderPath.erase(shaderPath.begin());
   if (!shaderPath.empty() && shaderPath.back() == '"') shaderPath.pop_back();
 
+  shaderPath=fs::absolute(shaderPath).string();
+  if (pathMode) shaderPath = (fs::current_path() / "shaders/examples/30_path_cinematic.hlsl").string();
+  using Coast=liquid::CoastCache<uint32_t,320*240*12+1280*720>;
+  std::unique_ptr<Coast> coast;
+  if(fs::path(shaderPath).filename()=="27_headland.hlsl"){
+    if(sandMode){traceLog("Sand and coast require separate grid bindings");return 1;}
+    try {coast=std::make_unique<Coast>(coastFile.empty()?"build/headland/sea.bin":coastFile);}
+    catch(const std::exception& e){traceLog(e.what());return 1;}
+  }
   WNDCLASSA wc{};
   wc.lpfnWndProc = WndProc; wc.hInstance = hInst; wc.lpszClassName = "ShaderLab";
   RegisterClassA(&wc);
   int winX = sandMode ? 80 : 120, winY = sandMode ? 25 : 60;
   int winW = sandMode ? 1450 : 1000, winH = sandMode ? 830 : 800; // DIP; 125% scaling -> ~1810x1040 physical
+  if (!widthArg.empty()) winW = std::max(1, atoi(widthArg.c_str()));
+  if (!heightArg.empty()) winH = std::max(1, atoi(heightArg.c_str()));
   g_hwnd = CreateWindowA("ShaderLab", useVulkan ? "ShaderLab [Vulkan] - editing shader auto-reloads"
                                                  : "ShaderLab [DX12] - editing shader auto-reloads",
                          WS_OVERLAPPEDWINDOW, winX, winY, winW, winH,
                          nullptr, nullptr, hInst, nullptr);
+  if(coast){
+    RECT rect{0,0,1280,720};
+    AdjustWindowRect(&rect,WS_OVERLAPPEDWINDOW,FALSE);
+    winW=rect.right-rect.left;winH=rect.bottom-rect.top;
+    SetWindowPos(g_hwnd,nullptr,0,0,winW,winH,SWP_NOMOVE|SWP_NOZORDER);
+  }
   if (!headless) { // headless: window is never shown (offscreen capture only)
     ShowWindow(g_hwnd, SW_SHOW);
     SetForegroundWindow(g_hwnd);
@@ -232,10 +315,12 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
   else renderer = std::make_unique<Dx12Renderer>();
 
   float dpiScale = dpiScaleFor(g_hwnd);
-  float ssFactor = headless ? 2.0f : 1.0f; // headless captures render at 2x backbuffer (supersampled)
+  float ssFactor = headless ? (ssArg.empty() ? 2.0f : std::max(1.0f, (float)atof(ssArg.c_str()))) : 1.0f; // headless captures render at 2x backbuffer (supersampled)
   RECT rc{}; GetClientRect(g_hwnd, &rc);
   uint32_t W = (uint32_t)std::max<LONG>(rc.right, 1), H = (uint32_t)std::max<LONG>(rc.bottom, 1);
   W = (uint32_t)std::lround(W * dpiScale * ssFactor); H = (uint32_t)std::lround(H * dpiScale * ssFactor); // physical (xSS headless) pixels
+  bool explicitSize = !widthArg.empty() || !heightArg.empty();
+  if(coast && headless && !explicitSize){W=1280;H=720;}
   traceLog("before init");
   if (!renderer->init(g_hwnd, W, H)) {
     MessageBoxA(g_hwnd, useVulkan ? "Vulkan init failed (driver/SDK?). See README." : "DX12 init failed (GPU/driver?).", "ShaderLab", MB_ICONERROR);
@@ -292,23 +377,26 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     for (auto& c : cands) if (fs::exists(c)) { splatPath = c.lexically_normal().string(); break; }
   }
 
-  // Watch both sand passes and their shared includes, even when a
-  // previous compile failed. Resolving timestamps independently also catches
-  // edits to an include that predates the primary shader.
+  // Watch the shader, splat pass and their recursively included files, even
+  // when a previous compile failed. Resolving timestamps independently also
+  // catches edits to an include that predates the primary shader.
   std::vector<std::pair<std::string, int64_t>> watched;
-  auto watch = [&](const fs::path& path) {
-    auto name = path.lexically_normal().string();
-    watched.emplace_back(name, fileMtime(name));
+  auto watch = [&](const fs::path& root) {
+    std::vector<fs::path> deps;
+    collectShaderDeps(root, deps);
+    for (const auto& dep : deps) {
+      std::string name = dep.string();
+      bool known = false;
+      for (const auto& [watchPath, modified] : watched) {
+        if (watchPath.size() == name.size() &&
+            _stricmp(watchPath.c_str(), name.c_str()) == 0) { known = true; break; }
+      }
+      if (!known) watched.emplace_back(name, fileMtime(name));
+    }
   };
-  watch(shaderPath);
-  if (!splatPath.empty()) {
-    watch(splatPath);
-    auto root = fs::path(splatPath).parent_path();
-    watch(root / "common.hlsl");
-    watch(root / "desert_light.hlsli");
-    watch(root / "sand_dust.hlsli");
-  }
   auto tryCompileAndSet = [&]() -> bool {
+    watch(shaderPath);
+    if (!splatPath.empty()) watch(splatPath);
     traceLog("compile start");
     fs::remove(vsOut); fs::remove(psOut);
     std::string log;
@@ -362,7 +450,10 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     return true;
   };
 
-  if (fs::exists(shaderPath)) tryCompileAndSet();
+  if (fs::exists(shaderPath)) {
+    // Headless runs abort on the first failed compile so batch captures stay reproducible.
+    if (!tryCompileAndSet() && headless) { renderer->shutdown(); return 1; }
+  }
   else {
     SetWindowTextA(g_hwnd, ("Shader not found: " + shaderPath).c_str());
   }
@@ -451,11 +542,21 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     RECT cur{}; GetClientRect(g_hwnd, &cur);
     uint32_t cw = (uint32_t)std::lround(std::max<LONG>(cur.right, 1) * dpiScale * ssFactor);
     uint32_t ch = (uint32_t)std::lround(std::max<LONG>(cur.bottom, 1) * dpiScale * ssFactor);
+    if(coast && headless && !explicitSize){cw=1280;ch=720;}
     if (cw != W || ch != H) { W = cw; H = ch; renderer->resize(W, H); }
 
     if (!paused) animationTime += dt;
     Uniforms u{};
-    u.iTime = animationTime;
+    if (coast) {
+      // Coast replay cycles the cached clip on active time; pausing freezes it.
+      float t = float((headless ? 0LL : std::llround(animationTime * 30)) % coast->size()) / 30.f;
+      try { renderer->setSandData(coast->sample(t), Coast::words, 1); }
+      catch (const std::exception& e) { traceLog(e.what()); renderer->shutdown(); return 1; }
+      u.iSandGridX = 320; u.iSandGridY = 240; u.iSandGridZ = .085f; u.iSandGridW = 28;
+      u.iTime = t;
+    } else {
+      u.iTime = animationTime;
+    }
     u.iResolutionX = (float)W; u.iResolutionY = (float)H;
     u.iMouseX = g_mouseX; u.iMouseY = g_mouseY;
     u.iTweakAX = g_tweakAX; u.iTweakAY = g_tweakAY; u.iTweakAZ = g_tweakAZ; u.iTweakAW = underwaterMode ? 1.0f : 0.0f;
@@ -541,6 +642,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     bool okc = renderer->capturePNG(headlessOut);
     traceLog(okc ? "headless capture ok" : "headless capture FAILED");
     if (!okc) { std::ofstream(".shader_errors.txt") << "headless capturePNG failed backend=" << (useVulkan ? "vulkan" : "dx12") << "\n"; }
+    if(!okc){renderer->shutdown();return 1;}
   }
   renderer->shutdown();
   return 0;

@@ -5,6 +5,10 @@ param(
   [switch]$Pour,
   [switch]$NoPause,
   [switch]$NoSplat,
+  [switch]$Path,
+  [int]$Width = 0,
+  [int]$Height = 0,
+  [double]$SS = 0,
   [string]$Shader = "shaders\examples\04_underwater.hlsl"
 )
 $ErrorActionPreference = "Stop"
@@ -14,13 +18,19 @@ $argsList = @("--sand")
 if ($Pour) { $argsList += "--pour" } elseif (-not $NoPause) { $argsList += "--pause" }
 if ($Vulkan) { $argsList += "--vulkan" }
 if ($NoSplat) { $argsList += "--nosplat" }
+if ($Path) { $argsList += "--path" }
+if ($Width -gt 0 -and $Height -gt 0) {
+  $argsList += "--width=$Width"
+  $argsList += "--height=$Height"
+}
+if ($SS -gt 0) { $argsList += "--ss=$SS" }
 $argsList += "--headless"
 $argsList += "--frames=$Frames"
 $argsList += "--out=$Out"
 $argsList += (Join-Path $PSScriptRoot $Shader)
 Write-Host "running: shaderlab $($argsList -join ' ')"
 $p = Start-Process .\build\Release\shaderlab.exe -ArgumentList ($argsList -join ' ') -WorkingDirectory $PSScriptRoot -PassThru -Wait
-Write-Host "exit=$($p.ExitCode) exists=$(Test-Path $Out) out=$Out"
+Write-Host "exit=$($p.ExitCode)"
 # Backend writes a .bmp sibling; convert to PNG here.
 $bmpPath = $Out -replace '\.png$', '.bmp'
 if ((Test-Path $bmpPath) -and ($Out -like "*.png")) {
