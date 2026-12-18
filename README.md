@@ -85,10 +85,20 @@ cbuffer Params : register(b0) {
 - `shaders/main.hlsl`（`examples/28_cinematic.hlsl`）— 物理カメラ・大気散乱・ゴッドレイ・ブルームの夕景デモ
 - `shaders/examples/29_studio.hlsl` — 銅とガラスの球のスタジオシーン
 - `shaders/examples/30_path_cinematic.hlsl` — 28 のパストレース版（多重バウンス GI、太陽円盤のソフトシャドウ、128 spp の静止画）
+- `shaders/examples/31_generic_path.hlsl` — JSON 生成シーン + PBR/point/ambient + 高さフォグの汎用パストレース（プロトタイプ）
 
 ### 汎用レンダラ/シーン
 
-`docs/generic-renderer.md` に、シーンとレンダラを分離するアーキテクチャ（アセット/シーン記述、プロセッサ、GPU レンダラ、アプリ、検証）と実装段階を書いています。`scenes/still_life.json` はスキーマの例、`tools/validate_scene.ps1` は JSON のバリデータです。次の実装段階は、このスキーマのローダとプリミティブ/三角形の汎用パストレース（BVH/メッシュ取り込み/面積ライト/ボリュームの多重散乱は後続）で、27/28/30 の直書きシーンをデータ駆動に置き換えていく前提です。
+`docs/generic-renderer.md` に、シーンとレンダラを分離するアーキテクチャ（アセット/シーン記述、プロセッサ、GPU レンダラ、アプリ、検証）と実装段階を書いています。`scenes/still_life.json` はスキーマの例、`tools/validate_scene.ps1` は JSON のバリデータ（`.\tools\validate_scene.ps1` で実行）、`tools/gen_scene.ps1` は JSON から HLSL のシーン定数を生成します。プロトタイプとして `31_generic_path.hlsl` が生成済みインクルードを読み、sphere/box/plane + PBR + sun/point/ambient + atmosphere + height fog のパストレースを実行します（DX12/Vulkan 1103×641 で差 0.532）。本番のローダ/シーンバッファ/BVH/メッシュ取り込み/面積ライト/ボリュームの多重散乱は後続で、コード生成はプロトタイプに限定します。
+
+#### 汎用パストレース (31)
+
+```powershell
+.\tools\gen_scene.ps1 -Scene scenes\still_life.json -Out shaders\examples\scene_generated.hlsl
+.\capture_headless.ps1 -Shader "shaders\examples\31_generic_path.hlsl" -Frames 1 -Width 900 -Height 560 -SS 1 -Out captures\generic.png
+```
+
+31 は PBR 材質、太陽の円盤 NEE（4 標本）、点光（inverse-square + 影）、ambient、大気の空、高さフォグ（カメラ in-scatter + 光/バウンスの解析 transmittance）、128 spp/8 バウンス。メッシュ/UV/テクスチャ、面積ライト、光経路のボリューム in-scatter/多重散乱、デノイズ/時間蓄積は未実装。生成物は再生成が必要なので、JSON を編集したら `gen_scene.ps1` を再実行してください。
 
 ## 共通シェーダーライブラリ (`shaders/lib/`)
 
