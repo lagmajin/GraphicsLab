@@ -782,7 +782,7 @@ RWStructuredBuffer<uint4> g_photonGrid : register(u7);
 #define UW_SHIFT 8.0  // and this far down-sun, where refracted photons land
 #define PHOTON_SCALE 600.0
 #define PHOTON_ORIGIN_SIZE 1.2
-#define PHOTONS_PER_PIXEL 48
+#define PHOTONS_PER_PIXEL 96
 // The caustic is physically normalized irradiance (same units as the sun's
 // intensity). Measured distribution over caustic pixels: p50/p90/p99 =
 // 19/29/35 x sun (DX12 and Vulkan agree within 3%). Matching p99 to the
@@ -859,7 +859,7 @@ float3 photonTapOffset(float3 p) {
   float n = PHOTONS_PER_PIXEL * iResolution.x * iResolution.y;
   float spacing = sqrt(PHOTON_ORIGIN_SIZE * PHOTON_ORIGIN_SIZE / max(n, 1.0));
   float3 cell = halfExt * 2.0 / float3(dims);
-  return max(cell * 0.5, spacing.xxx * 2.0);
+  return max(cell * 0.3, spacing.xxx * 2.0);
 }
 float3 photonGatherTaps(float3 p) {
   // Four rotated taps: softens the cell-scale edges of the caustic without a
@@ -1044,18 +1044,19 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
       // Foam: steep wave slopes break into whitecaps, lit by sun + ambient.
       if (h.object >= 0 && h.object < GEN_OBJECT_COUNT && g_objects[h.object].type == 3) {
         float slope = length(h.n.xz);
-        float foamMask = saturate((slope - 0.28) * 5.0);
+        float foamMask = saturate((slope - 0.34) * 6.0);
         if (foamMask > 0.0) {
           float fn = valueNoise2(h.p.xz * 16.0 + time * 0.25);
-          float foam = foamMask * (0.5 + 0.5 * fn);
+          float foam = foamMask * (0.4 + 0.6 * fn);
           int ambIdx = findAmbientLight();
           float3 foamLight = g_lights[ambIdx].color * g_lights[ambIdx].intensity;
           if (sunIdx >= 0) {
             float3 sd = normalize(g_lights[sunIdx].direction);
+            // Foam is a bright diffuse surface: use the full sun irradiance.
             foamLight += g_lights[sunIdx].color * g_lights[sunIdx].intensity *
-                         slAtmosphereSunTransmittance(a, h.p, sd) * saturate(dot(h.n, sd)) * 0.15;
+                         slAtmosphereSunTransmittance(a, h.p, sd) * saturate(dot(h.n, sd));
           }
-          radiance += throughput * foam * 1.2 * foamLight;
+          radiance += throughput * foam * 0.5 * foamLight;
         }
       }
       allowDisk = true; // smooth reflection/refraction shows sharp sun glints
