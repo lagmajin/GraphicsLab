@@ -61,7 +61,58 @@ $lightTypeMap = @{ "sun" = 0; "point" = 1; "ambient" = 2 }
 
 $materialNames = @($root.materials.PSObject.Properties.Name)
 $objectLines = New-Object System.Collections.Generic.List[string]
-$triangleLines = New-Object System.Collections.Generic.List[string]
+$script:AllTris = New-Object System.Collections.Generic.List[object]
+$script:BvhNodes = New-Object System.Collections.Generic.List[object]
+$script:OrderedTris = New-Object System.Collections.Generic.List[object]
+
+function Build-BvhNode([int[]]$indices) {
+  $count = $indices.Count
+  $minX = [double]::PositiveInfinity; $minY = [double]::PositiveInfinity; $minZ = [double]::PositiveInfinity
+  $maxX = [double]::NegativeInfinity; $maxY = [double]::NegativeInfinity; $maxZ = [double]::NegativeInfinity
+  $cminX = [double]::PositiveInfinity; $cminY = [double]::PositiveInfinity; $cminZ = [double]::PositiveInfinity
+  $cmaxX = [double]::NegativeInfinity; $cmaxY = [double]::NegativeInfinity; $cmaxZ = [double]::NegativeInfinity
+  foreach ($ti in $indices) {
+    $t = $script:AllTris[$ti]
+    foreach ($p in @($t.p0, $t.p1, $t.p2)) {
+      if ($p[0] -lt $minX) { $minX = $p[0] }; if ($p[0] -gt $maxX) { $maxX = $p[0] }
+      if ($p[1] -lt $minY) { $minY = $p[1] }; if ($p[1] -gt $maxY) { $maxY = $p[1] }
+      if ($p[2] -lt $minZ) { $minZ = $p[2] }; if ($p[2] -gt $maxZ) { $maxZ = $p[2] }
+    }
+    $cx = ($t.p0[0] + $t.p1[0] + $t.p2[0]) / 3.0
+    $cy = ($t.p0[1] + $t.p1[1] + $t.p2[1]) / 3.0
+    $cz = ($t.p0[2] + $t.p1[2] + $t.p2[2]) / 3.0
+    if ($cx -lt $cminX) { $cminX = $cx }; if ($cx -gt $cmaxX) { $cmaxX = $cx }
+    if ($cy -lt $cminY) { $cminY = $cy }; if ($cy -gt $cmaxY) { $cmaxY = $cy }
+    if ($cz -lt $cminZ) { $cminZ = $cz }; if ($cz -gt $cmaxZ) { $cmaxZ = $cz }
+  }
+  $node = @{
+    bmin = @($minX, $minY, $minZ)
+    bmax = @($maxX, $maxY, $maxZ)
+    left = -1; right = -1; first = -1; count = 0
+  }
+  $nodeIndex = $script:BvhNodes.Count
+  $script:BvhNodes.Add($node)
+  if ($count -le 4) {
+    $node.count = $count
+    $node.first = $script:OrderedTris.Count
+    foreach ($ti in $indices) { $script:OrderedTris.Add($script:AllTris[$ti]) }
+    return $nodeIndex
+  }
+  $ex = $cmaxX - $cminX; $ey = $cmaxY - $cminY; $ez = $cmaxZ - $cminZ
+  $axis = 0
+  if ($ey -gt $ex -and $ey -ge $ez) { $axis = 1 } elseif ($ez -gt $ex -and $ez -gt $ey) { $axis = 2 }
+  $sorted = @($indices | Sort-Object {
+      $t = $script:AllTris[$_]
+      (($t.p0[$axis] + $t.p1[$axis] + $t.p2[$axis]) / 3.0)
+    })
+  $mid = [int]($sorted.Count / 2)
+  $left = Build-BvhNode ([int[]]@($sorted[0..($mid - 1)]))
+  $right = Build-BvhNode ([int[]]@($sorted[$mid..($sorted.Count - 1)]))
+  $node.left = $left
+  $node.right = $right
+  return $nodeIndex
+}
+
 foreach ($o in @($root.objects)) {
   $type = [string]$o.type
   if ([string]::IsNullOrWhiteSpace($type)) { throw "object '$($o.name)' has no type" }
@@ -75,7 +126,7 @@ foreach ($o in @($root.objects)) {
     $tris = @(& $gltfTool -Path $assetPath)
     if ($tris.Count -eq 0) { throw "mesh object '$($o.name)': no triangles in '$asset'" }
     foreach ($t in $tris) {
-      $triangleLines.Add("  { $(F3 $t.p0), $(F3 $t.p1), $(F3 $t.p2), $(F3 $t.n0), $(F3 $t.n1), $(F3 $t.n2), $mi }")
+      $script:AllTris.Add([pscustomobject]@{ p0 = $t.p0; p1 = $t.p1; p2 = $t.p2; n0 = $t.n0; n1 = $t.n1; n2 = $t.n2; material = $mi })
     }
     continue
   }
@@ -88,6 +139,23 @@ foreach ($o in @($root.objects)) {
   } else {
     $objectLines.Add("  { $($objectTypeMap[$type]), $center, $(F3 $o.size), 0, $(F3 $o.normal), $mi }")
   }
+}
+
+$triangleLines = New-Object System.Collections.Generic.List[string]
+if ($script:AllTris.Count -gt 0) {
+  $allIdx = [int[]]@(0..($script:AllTris.Count - 1))
+  $null = Build-BvhNode $allIdx
+  foreach ($t in $script:OrderedTris) {
+    $triangleLines.Add("  { $(F3 $t.p0), $(F3 $t.p1), $(F3 $t.p2), $(F3 $t.n0), $(F3 $t.n1), $(F3 $t.n2), $($t.material) }")
+  }
+}
+$staticBytes = $triangleLines.Count * 80 + $script:BvhNodes.Count * 48
+if ($staticBytes + 2048 -gt 65536) {
+  throw "mesh data is too large for static shader globals (triangles=$($triangleLines.Count), bvhNodes=$($script:BvhNodes.Count), approx $staticBytes bytes; DXIL global constant data is limited to ~64 KB). Reduce triangles to about 480 or move mesh/BVH data to a StructuredBuffer."
+}
+$bvhLines = New-Object System.Collections.Generic.List[string]
+foreach ($n in $script:BvhNodes) {
+  $bvhLines.Add("  { $(F3 $n.bmin), $(F3 $n.bmax), $($n.left), $($n.right), $($n.first), $($n.count) }")
 }
 
 $materialLines = New-Object System.Collections.Generic.List[string]
@@ -145,6 +213,19 @@ if ($triangleLines.Count -gt 0) {
   [void]$sb.AppendLine("};")
 } else {
   [void]$sb.AppendLine("static GenTriangle g_triangles[1] = { { float3(0,0,0), float3(0,0,0), float3(0,0,0), float3(0,1,0), float3(0,1,0), float3(0,1,0), 0 } };")
+}
+[void]$sb.AppendLine("")
+[void]$sb.AppendLine("#define GEN_BVH_NODE_COUNT $($script:BvhNodes.Count)")
+[void]$sb.AppendLine("struct GenBvhNode {")
+[void]$sb.AppendLine("  float3 bmin; float3 bmax;")
+[void]$sb.AppendLine("  int left; int right; int first; int count; // count > 0: leaf")
+[void]$sb.AppendLine("};")
+if ($bvhLines.Count -gt 0) {
+  [void]$sb.AppendLine("static GenBvhNode g_bvh[GEN_BVH_NODE_COUNT] = {")
+  [void]$sb.AppendLine(($bvhLines -join ",`n"))
+  [void]$sb.AppendLine("};")
+} else {
+  [void]$sb.AppendLine("static GenBvhNode g_bvh[1] = { { float3(0,0,0), float3(0,0,0), -1, -1, -1, 0 } };")
 }
 [void]$sb.AppendLine("")
 [void]$sb.AppendLine("#define GEN_MATERIAL_COUNT $(@($root.materials.PSObject.Properties).Count)")

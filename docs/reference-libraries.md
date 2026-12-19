@@ -12,7 +12,7 @@ ShaderLab の 4 本柱（シェーディング / ボリューム / レイトレ�
 | [meshoptimizer](https://github.com/zeux/meshoptimizer) | MIT | C++ | メッシュ最適化・簡略化・圧縮。BVH/インスタンス化の前処理 |
 | [pbrt-v4](https://github.com/mmp/pbrt-v4) | Apache-2.0 | C++20 | BSDF/ボリューム/MIS/分光/薄レンズカメラの**参照実装兼オラクル**。30/31 の収束・エネルギー検証の比較対象 |
 | [Mitsuba 3](https://github.com/mitsuba-renderer/mitsuba3) | BSD-3-Clause | C++/Python | ボリューム輸送・ヌル衝突・分光・随伴法の参照。高さフォグ/多重散乱の検証に使える |
-| [tinybvh](https://github.com/jbikker/tinybvh) | MIT | 単一ヘッダ C++ | CPU/GPU 両対応の BVH 構築・走査。ソフトウェアパストレースの総当たりを置き換える前の次段 |
+| [tinybvh](https://github.com/jbikker/tinybvh) | MIT | 単一ヘッダ C++ | CPU/GPU 両対応の BVH 構築・走査。プロトタイプは `gen_scene.ps1` の median-split BVH + `31` の反復走査で先行実装済み。大規模メッシュを GPU バッファ化する段で参照 |
 | [Embree](https://github.com/RenderKit/embree) | Apache-2.0 | C++ (CPU) | CPU 側 BVH の性能基準。GPU が主なら tinybvh/DXR を優先 |
 | [AMD FidelityFX Denoiser](https://github.com/GPUOpen-Effects/FidelityFX-Denoiser) | MIT | HLSL | リアルタイムデノイザ。HLSL かつ DX12/Vulkan 向きで、このリポジトリの制約に最も合う |
 | [AMD FidelityFX SPD](https://github.com/GPUOpen-Effects/FidelityFX-SPD) | MIT | HLSL | 単一パス・ダウンサンプラ。ブルーム/トーンマップ前処理の置き換え候補 |
@@ -57,6 +57,6 @@ ShaderLab の 4 本柱（シェーディング / ボリューム / レイトレ�
 1. `cgltf` で glTF シーンを取り込み、`scenes/` の sphere/box/plane を
    メッシュ/UV/テクスチャへ拡張する。
 2. 31 のヘッドレス出力に OpenEXR 保存を足し、OIDN か自前デノイザで比較する。
-3. tinybvh をソフトウェアパストレースの交差に差し込み、総当たりとの速度/一致を測る。
+3. 三角形/BVH を StructuredBuffer に移し、~64 KB 定数上限を外して大規模メッシュと tinybvh 由来の構築最適化を扱う。
 4. FidelityFX Denoiser を HLSL のまま 31 の低 spp 出力へ適用し、
    DX12/Vulkan パリティを確認する。

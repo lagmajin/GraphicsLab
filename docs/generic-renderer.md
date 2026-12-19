@@ -163,12 +163,19 @@ JSON の例。実装ではメッシュは外部アセット（glTF/OBJ/自前バ
   POSITION/NORMAL/indices を読み、ワールド座標の三角形へ展開する。
   法線は逆転置行列で変換し、NORMAL が無ければ面法線を生成する。
 - `tools/gen_scene.ps1` は三角形を `GenTriangle g_triangles[]` として生成し、
-  `31_generic_path.hlsl` は総当たりの Möller–Trumbore 交差と重心補間法線で描く。
+  重心ソートの median split で BVH（`GenBvhNode g_bvh[]`、葉は最大4三角形、
+  各節点の bbox は union）を構築する。`31_generic_path.hlsl` は AABB スラブ
+  テスト + 固定長スタック（64）の反復 BVH 走査で Möller–Trumbore 交差と
+  重心補間法線を行う。BVH と総当たりの出力はピクセル一致する。
   例: `scenes/gltf_still_life.json` は `still_life.json` の柱 box を
   `scenes/assets/cube.gltf`（TRS 付き立方体メッシュ）に置き換えたもの。
+- 注意: 三角形・BVH はシェーダー内の静的グローバル配列として埋め込むため、
+  DXIL のグローバル定数データ上限（約 64 KB）に当たる。現在のレイアウトでは
+  合計およそ 480 三角形まで（`validate_scene.ps1` / `gen_scene.ps1` が超過を
+  エラーにする）。それを超えるメッシュは StructuredBuffer への移行が必要。
 - 未対応: `.glb`、スパースアクセサ、スキニング、アニメーション、UV/テクスチャ、
-  glTF マテリアルの自動取り込み（材質はシーン JSON 側で指定）、高速化の BVH。
-  三角形数が多いシーンはまだ遅い。
+  glTF マテリアルの自動取り込み（材質はシーン JSON 側で指定）、大規模メッシュ
+  向けの GPU バッファ化。
 
 ## 材質入力（MaterialX）と Filament の参照
 

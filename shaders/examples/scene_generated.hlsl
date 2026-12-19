@@ -27,6 +27,13 @@ struct GenTriangle {
 };
 static GenTriangle g_triangles[1] = { { float3(0,0,0), float3(0,0,0), float3(0,0,0), float3(0,1,0), float3(0,1,0), float3(0,1,0), 0 } };
 
+#define GEN_BVH_NODE_COUNT 0
+struct GenBvhNode {
+  float3 bmin; float3 bmax;
+  int left; int right; int first; int count; // count > 0: leaf
+};
+static GenBvhNode g_bvh[1] = { { float3(0,0,0), float3(0,0,0), -1, -1, -1, 0 } };
+
 #define GEN_MATERIAL_COUNT 4
 struct GenMaterial { float3 albedo; float metal; float rough; float3 emission; float emissionStrength; };
 static GenMaterial g_materials[GEN_MATERIAL_COUNT] = {

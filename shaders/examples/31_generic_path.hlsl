@@ -148,6 +148,50 @@ float hitTriangle(float3 ro, float3 rd, GenTriangle tri, out float3 n) {
   return t;
 }
 
+float hitAabb(float3 ro, float3 invRd, float3 bmin, float3 bmax) {
+  float3 t0 = (bmin - ro) * invRd;
+  float3 t1 = (bmax - ro) * invRd;
+  float3 tmin = min(t0, t1);
+  float3 tmax = max(t0, t1);
+  float tNear = max(max(tmin.x, tmin.y), tmin.z);
+  float tFar = min(min(tmax.x, tmax.y), tmax.z);
+  if (tFar < max(tNear, 0.0)) return 1e30;
+  return max(tNear, 0.002);
+}
+
+// Iterative BVH traversal (stack depth is bounded by the balanced build in gen_scene.ps1).
+float hitBvh(float3 ro, float3 rd, float3 invRd, float maxT, out int triIndex, out float3 tn) {
+  triIndex = -1;
+  tn = float3(0, 1, 0);
+#if GEN_TRIANGLE_COUNT == 0
+  return -1.0;
+#else
+  float best = maxT;
+  int stack[64];
+  int sp = 0;
+  stack[sp++] = 0;
+  [loop] while (sp > 0) {
+    int ni = stack[--sp];
+    GenBvhNode node = g_bvh[ni];
+    if (hitAabb(ro, invRd, node.bmin, node.bmax) > best) continue;
+    if (node.count > 0) {
+      [loop] for (int i = 0; i < node.count; ++i) {
+        GenTriangle tri = g_triangles[node.first + i];
+        float3 n;
+        float t = hitTriangle(ro, rd, tri, n);
+        if (t > 0.0 && t < best) {
+          best = t; triIndex = node.first + i; tn = n;
+        }
+      }
+    } else {
+      if (node.left >= 0) stack[sp++] = node.left;
+      if (node.right >= 0) stack[sp++] = node.right;
+    }
+  }
+  return triIndex >= 0 ? best : -1.0;
+#endif
+}
+
 Hit traceScene(float3 ro, float3 rd, float time) {
   Hit h;
   h.t = 1e9; h.p = float3(0, 0, 0); h.n = float3(0, 1, 0); h.object = -1; h.material = -1;
@@ -167,13 +211,16 @@ Hit traceScene(float3 ro, float3 rd, float time) {
       h.t = t; h.object = i; h.material = o.material; h.p = ro + rd * t; h.n = n;
     }
   }
-  [loop] for (int ti = 0; ti < GEN_TRIANGLE_COUNT; ++ti) {
-    GenTriangle tri = g_triangles[ti];
-    float3 tn;
-    float tt = hitTriangle(ro, rd, tri, tn);
-    if (tt > 0.0 && tt < h.t) {
-      h.t = tt; h.object = GEN_OBJECT_COUNT + ti; h.material = tri.material; h.p = ro + rd * tt; h.n = tn;
-    }
+  float3 invRd = float3(
+    rd.x != 0.0 ? 1.0 / rd.x : (rd.x >= 0.0 ? 1e30 : -1e30),
+    rd.y != 0.0 ? 1.0 / rd.y : (rd.y >= 0.0 ? 1e30 : -1e30),
+    rd.z != 0.0 ? 1.0 / rd.z : (rd.z >= 0.0 ? 1e30 : -1e30));
+  int triIndex;
+  float3 tn;
+  float tt = hitBvh(ro, rd, invRd, h.t, triIndex, tn);
+  if (triIndex >= 0 && tt > 0.0 && tt < h.t) {
+    GenTriangle tri = g_triangles[triIndex];
+    h.t = tt; h.object = GEN_OBJECT_COUNT + triIndex; h.material = tri.material; h.p = ro + rd * tt; h.n = tn;
   }
   return h;
 }

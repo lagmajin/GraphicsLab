@@ -107,7 +107,7 @@ cbuffer Params : register(b0) {
 .\tools\gen_scene.ps1 -Scene scenes\mtlx_still_life.json -Out shaders\examples\scene_generated.hlsl
 ```
 
-31 は glTF 2.0 の三角形メッシュにも対応しています。`scenes/gltf_still_life.json` は柱を `scenes/assets/cube.gltf` に置き換えた例で、`tools/gltf_mesh.ps1` が `.gltf` の三角形・ノード変換（TRS/matrix）・法線を読み、`gen_scene.ps1` が三角形配列を生成します（`.glb`、UV/テクスチャ、スキニング、アニメーション、glTF 材質の自動取り込みは未対応。材質はシーン JSON 側で指定）。
+31 は glTF 2.0 の三角形メッシュにも対応しています。`scenes/gltf_still_life.json` は柱を `scenes/assets/cube.gltf` に置き換えた例で、`tools/gltf_mesh.ps1` が `.gltf` の三角形・ノード変換（TRS/matrix）・法線を読み、`gen_scene.ps1` が三角形配列と BVH を生成し、`31` が BVH 走査で交差します（`.glb`、UV/テクスチャ、スキニング、アニメーション、glTF 材質の自動取り込みは未対応。材質はシーン JSON 側で指定）。三角形・BVH は静的シェーダー配列に埋め込むため約 480 三角形が上限で、超過は生成/検証時にエラーになります。
 
 ```powershell
 .\tools\validate_scene.ps1 -Path scenes\gltf_still_life.json
