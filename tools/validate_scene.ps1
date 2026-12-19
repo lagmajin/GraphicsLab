@@ -169,6 +169,10 @@ if ($null -eq $scene.objects) { Add-Error "missing objects" } else {
       }
       default { Add-Error "$label.type: unsupported '$($o.type)' (sphere/box/plane/ocean/mesh)" }
     }
+    if ($type -eq "ocean") {
+      if ($null -ne $o.waveScale -and [double]$o.waveScale -lt 0) { Add-Error "$label.waveScale must be >= 0" }
+      if ($null -ne $o.choppiness -and [double]$o.choppiness -lt 0) { Add-Error "$label.choppiness must be >= 0" }
+    }
     if ($null -eq $o.material) { Add-Error "$label.material: missing" }
     elseif (-not (@($scene.materials.PSObject.Properties.Name) -contains $o.material)) {
       Add-Error "$label.material: '$($o.material)' is not defined"

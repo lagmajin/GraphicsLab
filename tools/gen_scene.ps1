@@ -165,7 +165,10 @@ foreach ($o in @($root.objects)) {
   } elseif ($type -eq "box") {
     $objectLines.Add("  { $($objectTypeMap[$type]), $center, $(F3 $o.size), 0, float3(0,1,0), $mi }")
   } elseif ($type -eq "ocean") {
-    $objectLines.Add("  { 3, $center, float3(0,0,0), 0, float3(0,1,0), $mi }")
+    # Ocean carries waveScale in size.z and choppiness in radius (both default 1).
+    $waveScale = if ($null -ne $o.waveScale) { [double]$o.waveScale } else { 1.0 }
+    $chop = if ($null -ne $o.choppiness) { [double]$o.choppiness } else { 1.0 }
+    $objectLines.Add("  { 3, $center, float3(0,0,$(Num $waveScale)), $(Num $chop), float3(0,1,0), $mi }")
   } else {
     $objectLines.Add("  { $($objectTypeMap[$type]), $center, $(F3 $o.size), 0, $(F3 $o.normal), $mi }")
   }

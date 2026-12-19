@@ -188,7 +188,9 @@ float2 oceanWaveGrad(float2 xz, float2 dir, float wavelength, float steepness,
 // Returns the perturbed normal and the RMS slope of the wave components that
 // were faded out. The unresolved slope is re-used as surface roughness so the
 // distant sea blurs its reflection instead of collapsing to a perfect mirror.
-float3 oceanNormal(float3 p, float time, out float slopeRms) {
+float3 oceanNormal(float3 p, float time, float waveScale, float chop, out float slopeRms) {
+  waveScale = waveScale > 0.0 ? waveScale : 1.0;
+  chop = chop > 0.0 ? chop : 1.0;
   float2 xz = p.xz;
   float dist = length(p - g_camera.position);
   float fadeNear = saturate(1.0 - dist / 14.0);
@@ -199,14 +201,16 @@ float3 oceanNormal(float3 p, float time, out float slopeRms) {
 #define OCEAN_WAVE(dir, wl, st, sp, ph, fade) { \
     g += oceanWaveGrad(xz, dir, wl, st, sp, ph, time, fade); \
     var += 0.5 * st * st * (1.0 - fade * fade); }
-  OCEAN_WAVE(float2(0.82, 0.57), 11.0, 0.22, 0.90, 0.0, 1.0)
-  OCEAN_WAVE(float2(0.45, 0.89), 6.5, 0.18, 1.10, 1.7, 1.0)
-  OCEAN_WAVE(float2(-0.25, 0.97), 3.4, 0.17, 1.30, 4.1, fadeFar)
-  OCEAN_WAVE(float2(0.95, 0.31), 1.9, 0.17, 1.50, 2.4, fadeMid)
-  OCEAN_WAVE(float2(0.30, 0.95), 0.75, 0.15, 1.70, 0.9, fadeNear)
-  OCEAN_WAVE(float2(-0.60, 0.80), 0.42, 0.12, 1.90, 5.2, fadeNear * 0.8)
-  OCEAN_WAVE(float2(0.70, -0.35), 0.27, 0.08, 2.10, 3.3, fadeNear * 0.5)
+  #define WSCALE (waveScale)
+  OCEAN_WAVE(float2(0.82, 0.57), 11.0 * WSCALE, 0.22 * chop, 0.90, 0.0, 1.0)
+  OCEAN_WAVE(float2(0.45, 0.89), 6.5 * WSCALE, 0.18 * chop, 1.10, 1.7, 1.0)
+  OCEAN_WAVE(float2(-0.25, 0.97), 3.4 * WSCALE, 0.17 * chop, 1.30, 4.1, fadeFar)
+  OCEAN_WAVE(float2(0.95, 0.31), 1.9 * WSCALE, 0.17 * chop, 1.50, 2.4, fadeMid)
+  OCEAN_WAVE(float2(0.30, 0.95), 0.75 * WSCALE, 0.15 * chop, 1.70, 0.9, fadeNear)
+  OCEAN_WAVE(float2(-0.60, 0.80), 0.42 * WSCALE, 0.12 * chop, 1.90, 5.2, fadeNear * 0.8)
+  OCEAN_WAVE(float2(0.70, -0.35), 0.27 * WSCALE, 0.08 * chop, 2.10, 3.3, fadeNear * 0.5)
 #undef OCEAN_WAVE
+#undef WSCALE
   slopeRms = sqrt(var);
   return normalize(float3(-g.x, 1.0, -g.y));
 }
@@ -378,7 +382,7 @@ Hit traceScene(float3 ro, float3 rd, float time, bool shadowPass) {
       t = hitPlane(ro, rd, o.center, o.normal, n);
     } else if (o.type == 3) {
       t = hitPlane(ro, rd, o.center, float3(0, 1, 0), n);
-      if (t > 0.0) n = oceanNormal(ro + rd * t, time, srms);
+      if (t > 0.0) n = oceanNormal(ro + rd * t, time, o.size.z, o.radius, srms);
     }
     if (t > 0.0 && t < h.t) {
       h.t = t; h.object = i; h.material = o.material; h.p = ro + rd * t; h.n = n; h.slopeRms = srms;
