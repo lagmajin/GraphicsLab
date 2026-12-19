@@ -960,7 +960,9 @@ float3 photonTapOffset(float3 p) {
   float n = PHOTONS_PER_PIXEL * iResolution.x * iResolution.y;
   float spacing = findSunLight() >= 0 ? sqrt(PHOTON_ORIGIN_SIZE * PHOTON_ORIGIN_SIZE / max(n, 1.0)) : 0.0;
   float3 cell = halfExt * 2.0 / float3(dims);
-  return max(cell * 0.3, spacing.xxx * 2.0);
+  // Tighter tap radius (0.1 cell) keeps the caustic web crisp; the spacing
+  // term still floors it for the fine grid.
+  return max(cell * 0.1, spacing.xxx * 2.0);
 }
 float3 photonGatherTaps(float3 p) {
   // Four rotated taps: softens the cell-scale edges of the caustic without a
