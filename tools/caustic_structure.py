@@ -22,10 +22,9 @@ def load_linear(path):
     )[..., :3]
     x = np.clip(a, 0.0, 1.0)
     lin = np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)
-    # AOV 1 stores Reinhard(e): invert back to e = y / (1 - y) so the metric is
-    # independent of the display encoding.
+    # AOV 1 stores log2(1 + e) / 16: invert back to e.
     y = lin.mean(axis=2)
-    return y / np.maximum(1.0 - y, 1e-4)
+    return np.exp2(16.0 * y) - 1.0
 
 
 def box3(a):
