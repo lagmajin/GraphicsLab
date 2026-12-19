@@ -303,20 +303,20 @@ foreach ($spot in $bubbleSpots) {
   $bi++
 }
 
-$sunDir = @(0.34, 0.22, 1.0)
+$sunDir = @(0.30, 0.12, 1.0)
 $scene = [ordered]@{
   version = 1
   units = "meter"
   up = @(0, 1, 0)
   camera = [ordered]@{
     position = @(0.0, 0.62, -0.42)
-    target = @(0.0, 0.555, 1.20)
+    target = @(0.0, 0.575, 1.20)
     up = @(0, 1, 0)
     focalLengthMm = 35.0
     sensorHeightMm = 24.0
     fNumber = 4.0
     focusDistance = 0.44
-    exposureEV100 = 2.3
+    exposureEV100 = 2.4
     exposureComp = 0.0
     shutterAngle = 180.0
   }

@@ -554,10 +554,11 @@ float3 sunDiskRadiance(float3 ro, float3 rd, GenLight sun, SlAtmosphere a) {
   float T = slAtmosphereSunTransmittance(a, ro, normalize(sun.direction));
   return T * sun.color * sun.intensity / max(omega, 1e-8) * disc;
 }
-float3 envRadiance(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, bool includeDisk, int sunIdx) {
+// Sky (clouds + aureole) without the sun disk; `cover` is the cloud coverage.
+float3 envSkyRadiance(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, int sunIdx, out float cover) {
+  cover = 0.0;
   if (sunIdx < 0) return slAtmosphereSky(a, ro, rd, envSunDir);
   GenLight sun = g_lights[sunIdx];
-  float cover;
   float3 e = skyWithClouds(ro, rd, a, envSunDir, g_time, sunIdx, cover);
   // Analytic solar aureole: a tight Mie forward-scatter core plus a wide
   // glow that stands in for lens glare/bloom in this single-pass shader.
@@ -565,8 +566,38 @@ float3 envRadiance(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, bool 
   float glow = exp(-theta / 0.028) * 0.12 + exp(-theta / 0.11) * 0.020 + exp(-theta / 0.40) * 0.0022;
   float3 T = slAtmosphereSunTransmittance(a, ro, envSunDir);
   e += sun.color * sun.intensity * T * glow * (1.0 - 0.55 * cover);
-  if (includeDisk) e += sunDiskRadiance(ro, rd, sun, a) * (1.0 - cover);
   return e;
+}
+
+float3 envRadiance(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, bool includeDisk, int sunIdx) {
+  float cover;
+  float3 e = envSkyRadiance(ro, rd, a, envSunDir, sunIdx, cover);
+  if (includeDisk && sunIdx >= 0) e += sunDiskRadiance(ro, rd, g_lights[sunIdx], a) * (1.0 - cover);
+  return e;
+}
+
+// Prefiltered environment for rough reflections: the sky is averaged over a
+// cone (5 fixed taps, deterministic) and the sun disk is convolved with the
+// cone analytically. This lets the ocean keep its full unresolved slope
+// variance without turning the reflection into per-sample noise.
+float3 envRadiancePrefiltered(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, int sunIdx, float cone) {
+  if (cone < 0.03 || sunIdx < 0) return envRadiance(ro, rd, a, envSunDir, true, sunIdx);
+  float3 t = normalize(abs(rd.y) < 0.999 ? cross(rd, float3(0, 1, 0)) : cross(rd, float3(1, 0, 0)));
+  float3 b = cross(rd, t);
+  float cover;
+  float3 acc = envSkyRadiance(ro, rd, a, envSunDir, sunIdx, cover);
+  acc += envSkyRadiance(ro, normalize(rd + t * cone), a, envSunDir, sunIdx, cover);
+  acc += envSkyRadiance(ro, normalize(rd - t * cone), a, envSunDir, sunIdx, cover);
+  acc += envSkyRadiance(ro, normalize(rd + b * cone), a, envSunDir, sunIdx, cover);
+  acc += envSkyRadiance(ro, normalize(rd - b * cone), a, envSunDir, sunIdx, cover);
+  acc /= 5.0;
+  GenLight sun = g_lights[sunIdx];
+  float theta = acos(clamp(dot(rd, envSunDir), -1.0, 1.0));
+  float sunR = max(sun.angularRadius, 1e-5);
+  float frac = saturate((cone - theta) / max(cone, 1e-5));
+  float ratio = min(1.0, (sunR * sunR) / max(cone * cone, 1e-8));
+  acc += sunDiskRadiance(ro, envSunDir, sun, a) * frac * ratio;
+  return acc;
 }
 
 float3 sampleSunDisk(float3 sunDir, float angularRadius, inout uint seed) {
@@ -869,6 +900,7 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
   primaryAlbedo = 0;
   float3 mediumAbs = 0;
   float3 mediumScatter = 0;
+  float envCone = 0; // angular radius for prefiltered environment lookups
   bool throughDielectric = false; // a caustic pattern only makes sense after refraction
   bool allowDisk = true; // camera rays see the sun; smooth dielectric reflections keep it
   firstT = 1e9;
@@ -896,7 +928,7 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
       }
     }
     if (h.object < 0) {
-      radiance += throughput * envRadiance(ro, rd, a, envSunDir, allowDisk, sunIdx);
+      radiance += throughput * envRadiancePrefiltered(ro, rd, a, envSunDir, sunIdx, envCone);
       break;
     }
     Mat m = getMaterial(h.material);
@@ -977,6 +1009,7 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
           mediumAbs = entering ? m.absorption : float3(0, 0, 0);
           mediumScatter = entering ? m.scatter : float3(0, 0, 0);
           throughDielectric = true;
+          envCone = 0;
         }
       }
       // Foam: steep wave slopes break into whitecaps, lit by sun + ambient.
@@ -1003,6 +1036,7 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
     }
 
     allowDisk = false; // rough opaque bounces: exclude the tiny bright sun disk (fireflies)
+    envCone = 0;
     m.albedo = patternAlbedo(m.pattern, m.albedo, h.p);
 
     if (m.texScale > 0.0 && m.textureMaps != 0) {

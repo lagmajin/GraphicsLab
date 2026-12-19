@@ -14,7 +14,7 @@
                                 ],
                    "target":  [
                                   0,
-                                  0.555,
+                                  0.575,
                                   1.2
                               ],
                    "up":  [
@@ -26,7 +26,7 @@
                    "sensorHeightMm":  24,
                    "fNumber":  4,
                    "focusDistance":  0.44,
-                   "exposureEV100":  2.3,
+                   "exposureEV100":  2.4,
                    "exposureComp":  0,
                    "shutterAngle":  180
                },
@@ -41,8 +41,8 @@
                         "mieExtinction":  4.6E-06,
                         "mieAnisotropy":  0.76,
                         "sunDirection":  [
-                                             0.34,
-                                             0.22,
+                                             0.3,
+                                             0.12,
                                              1
                                          ],
                         "sunIntensity":  55,
@@ -288,8 +288,8 @@
                    {
                        "type":  "sun",
                        "direction":  [
-                                         0.34,
-                                         0.22,
+                                         0.3,
+                                         0.12,
                                          1
                                      ],
                        "color":  [
