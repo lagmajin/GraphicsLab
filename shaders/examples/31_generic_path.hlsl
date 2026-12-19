@@ -28,6 +28,7 @@ struct Hit {
   float3 n;
   float2 uv;    // interpolated TEXCOORD_0 for triangle meshes, (0,0) otherwise
   float3 tangent; // dP/du for normal mapping, (0,0,0) for analytic primitives
+  float slopeRms; // unresolved wave slope on the ocean (re-used as roughness)
   int object;   // -1 miss
   int material;
 };
@@ -183,20 +184,29 @@ float2 oceanWaveGrad(float2 xz, float2 dir, float wavelength, float steepness,
   return d * (steepness * cos(arg) * fade);
 }
 
-float3 oceanNormal(float3 p, float time) {
+// Returns the perturbed normal and the RMS slope of the wave components that
+// were faded out. The unresolved slope is re-used as surface roughness so the
+// distant sea blurs its reflection instead of collapsing to a perfect mirror.
+float3 oceanNormal(float3 p, float time, out float slopeRms) {
   float2 xz = p.xz;
   float dist = length(p - g_camera.position);
   float fadeNear = saturate(1.0 - dist / 14.0);
   float fadeMid = saturate(1.0 - dist / 45.0);
   float fadeFar = saturate(1.0 - dist / 160.0);
   float2 g = 0;
-  g += oceanWaveGrad(xz, float2(0.82, 0.57), 11.0, 0.22, 0.90, 0.0, time, 1.0);
-  g += oceanWaveGrad(xz, float2(0.45, 0.89), 6.5, 0.18, 1.10, 1.7, time, 1.0);
-  g += oceanWaveGrad(xz, float2(-0.25, 0.97), 3.4, 0.17, 1.30, 4.1, time, fadeFar);
-  g += oceanWaveGrad(xz, float2(0.95, 0.31), 1.9, 0.17, 1.50, 2.4, time, fadeMid);
-  g += oceanWaveGrad(xz, float2(0.30, 0.95), 0.75, 0.15, 1.70, 0.9, time, fadeNear);
-  g += oceanWaveGrad(xz, float2(-0.60, 0.80), 0.42, 0.12, 1.90, 5.2, time, fadeNear * 0.8);
-  g += oceanWaveGrad(xz, float2(0.70, -0.35), 0.27, 0.08, 2.10, 3.3, time, fadeNear * 0.5);
+  float var = 0.0; // unresolved slope variance (a cosine has variance 0.5)
+#define OCEAN_WAVE(dir, wl, st, sp, ph, fade) { \
+    g += oceanWaveGrad(xz, dir, wl, st, sp, ph, time, fade); \
+    var += 0.5 * st * st * (1.0 - fade * fade); }
+  OCEAN_WAVE(float2(0.82, 0.57), 11.0, 0.22, 0.90, 0.0, 1.0)
+  OCEAN_WAVE(float2(0.45, 0.89), 6.5, 0.18, 1.10, 1.7, 1.0)
+  OCEAN_WAVE(float2(-0.25, 0.97), 3.4, 0.17, 1.30, 4.1, fadeFar)
+  OCEAN_WAVE(float2(0.95, 0.31), 1.9, 0.17, 1.50, 2.4, fadeMid)
+  OCEAN_WAVE(float2(0.30, 0.95), 0.75, 0.15, 1.70, 0.9, fadeNear)
+  OCEAN_WAVE(float2(-0.60, 0.80), 0.42, 0.12, 1.90, 5.2, fadeNear * 0.8)
+  OCEAN_WAVE(float2(0.70, -0.35), 0.27, 0.08, 2.10, 3.3, fadeNear * 0.5)
+#undef OCEAN_WAVE
+  slopeRms = sqrt(var);
   return normalize(float3(-g.x, 1.0, -g.y));
 }
 
@@ -349,7 +359,7 @@ float hitBvh(float3 ro, float3 rd, float3 invRd, float maxT, bool shadowPass, ou
 
 Hit traceScene(float3 ro, float3 rd, float time, bool shadowPass) {
   Hit h;
-  h.t = 1e9; h.p = float3(0, 0, 0); h.n = float3(0, 1, 0); h.uv = float2(0, 0); h.tangent = float3(0, 0, 0); h.object = -1; h.material = -1;
+  h.t = 1e9; h.p = float3(0, 0, 0); h.n = float3(0, 1, 0); h.uv = float2(0, 0); h.tangent = float3(0, 0, 0); h.slopeRms = 0; h.object = -1; h.material = -1;
   [loop] for (int i = 0; i < GEN_OBJECT_COUNT; ++i) {
     GenObject o = g_objects[i];
     // Shadow rays treat dielectrics (glass/water) as transparent so sunlit
@@ -357,6 +367,7 @@ Hit traceScene(float3 ro, float3 rd, float time, bool shadowPass) {
     if (shadowPass && g_materials[o.material].transmission > 0.01) continue;
     float t = -1.0;
     float3 n = float3(0, 1, 0);
+    float srms = 0.0;
     if (o.type == 0) {
       t = hitSphere(ro, rd, o.center, o.radius);
       if (t > 0.0) n = normalize(ro + rd * t - o.center);
@@ -366,10 +377,10 @@ Hit traceScene(float3 ro, float3 rd, float time, bool shadowPass) {
       t = hitPlane(ro, rd, o.center, o.normal, n);
     } else if (o.type == 3) {
       t = hitPlane(ro, rd, o.center, float3(0, 1, 0), n);
-      if (t > 0.0) n = oceanNormal(ro + rd * t, time);
+      if (t > 0.0) n = oceanNormal(ro + rd * t, time, srms);
     }
     if (t > 0.0 && t < h.t) {
-      h.t = t; h.object = i; h.material = o.material; h.p = ro + rd * t; h.n = n;
+      h.t = t; h.object = i; h.material = o.material; h.p = ro + rd * t; h.n = n; h.slopeRms = srms;
     }
   }
   float3 invRd = float3(
@@ -447,6 +458,19 @@ bool sampleGGX(float3 n, float3 wo, float rough, inout uint seed, out float3 wi,
   pdf = D_GGX(n, h, rough) * noH / (4.0 * max(voH, 1e-4));
   return dot(n, wi) > 0.0 && pdf > 0.0;
 }
+// Samples a microfacet normal from the GGX distribution (used to blur
+// dielectric reflections/refractions by the surface roughness).
+float3 sampleGgxNormal(float3 n, float rough, inout uint seed) {
+  float a = max(rough * rough, 1e-4);
+  float2 u = random2(seed);
+  float phi = 2.0 * PI_F * u.x;
+  float cosTheta = sqrt((1.0 - u.y) / (1.0 + (a * a - 1.0) * u.y));
+  float sinTheta = sqrt(saturate(1.0 - cosTheta * cosTheta));
+  float3 t = normalize(abs(n.z) < 0.999 ? cross(n, float3(0, 0, 1)) : cross(n, float3(1, 0, 0)));
+  float3 b = cross(n, t);
+  return normalize(t * (sinTheta * cos(phi)) + b * (sinTheta * sin(phi)) + n * cosTheta);
+}
+
 float3 sampleCosine(float3 n, inout uint seed) {
   float2 u = random2(seed);
   float r = sqrt(u.x);
@@ -933,17 +957,12 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
       // mediumAbs state along each segment inside the material.
       bool entering = dot(rd, h.n) < 0.0;
       float3 nf = entering ? h.n : -h.n;
-      // Rough dielectric: jitter the interface normal inside a small cone so
-      // reflections/refractions blur like a real surface. This also softens
-      // the sun glint on the ocean and removes the white firefly speckles.
-      if (m.rough > 0.001) {
-        float2 u = random2(seed);
-        float3 t = normalize(abs(nf.z) < 0.999 ? cross(nf, float3(0, 0, 1)) : cross(nf, float3(1, 0, 0)));
-        float3 b = cross(nf, t);
-        float phi = 2.0 * PI_F * u.x;
-        float rad = m.rough * 0.85 * sqrt(u.y);
-        nf = normalize(nf + t * (cos(phi) * rad) + b * (sin(phi) * rad));
-      }
+      // Rough dielectric: perturb the interface normal with the GGX
+      // micro-normal distribution. On the ocean the unresolved wave slope is
+      // folded into the roughness, so the distant sea blurs its reflection
+      // instead of turning into a perfect mirror.
+      float roughEff = saturate(max(m.rough, h.slopeRms * 0.45));
+      if (roughEff > 0.001) nf = sampleGgxNormal(nf, roughEff, seed);
       float cosI = saturate(-dot(rd, nf));
       float eta = entering ? 1.0 / m.ior : m.ior;
       float F = fresnelDielectric(cosI, eta);
@@ -958,6 +977,23 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
           mediumAbs = entering ? m.absorption : float3(0, 0, 0);
           mediumScatter = entering ? m.scatter : float3(0, 0, 0);
           throughDielectric = true;
+        }
+      }
+      // Foam: steep wave slopes break into whitecaps, lit by sun + ambient.
+      if (h.object >= 0 && h.object < GEN_OBJECT_COUNT && g_objects[h.object].type == 3) {
+        float slope = length(h.n.xz);
+        float foamMask = saturate((slope - 0.28) * 5.0);
+        if (foamMask > 0.0) {
+          float fn = valueNoise2(h.p.xz * 16.0 + time * 0.25);
+          float foam = foamMask * (0.5 + 0.5 * fn);
+          int ambIdx = findAmbientLight();
+          float3 foamLight = g_lights[ambIdx].color * g_lights[ambIdx].intensity;
+          if (sunIdx >= 0) {
+            float3 sd = normalize(g_lights[sunIdx].direction);
+            foamLight += g_lights[sunIdx].color * g_lights[sunIdx].intensity *
+                         slAtmosphereSunTransmittance(a, h.p, sd) * saturate(dot(h.n, sd)) * 0.15;
+          }
+          radiance += throughput * foam * 1.2 * foamLight;
         }
       }
       allowDisk = true; // smooth reflection/refraction shows sharp sun glints
