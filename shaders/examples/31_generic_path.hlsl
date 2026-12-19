@@ -722,6 +722,9 @@ RWStructuredBuffer<uint4> g_photonGrid : register(u7);
 float3 photonGridCenter() {
   SlCamera cam = makeSceneCamera();
   float3 fwd = normalize(cam.target - cam.position);
+  // A tight box around the focus keeps the cells small: a taller box that
+  // also covers the seafloor dilutes the deposit-gather round trip (the
+  // trilinear weights only recover sum(w^2) of the energy).
   return cam.position + fwd * max(cam.focusDistance, 0.3);
 }
 
@@ -754,13 +757,22 @@ float3 photonGather(float3 p) {
   float power = sunE * PHOTON_ORIGIN_SIZE * PHOTON_ORIGIN_SIZE / max(nPhotons, 1.0);
   return acc / PHOTON_SCALE * power / cellVol * CAUSTIC_EXPOSURE;
 }
-float3 photonGatherTaps(float3 p) {
-  // Four rotated taps at half a cell: softens the cell-scale edges of the
-  // caustic without a full blur pass.
+float3 photonTapOffset() {
+  // Gather radius from the per-frame photon density: the mean spacing of
+  // photons over the origin area. Taps sit at half a cell, but never closer
+  // than a couple of photon spacings (at high photon counts the cell wins).
+  float n = PHOTONS_PER_PIXEL * iResolution.x * iResolution.y;
+  float spacing = sqrt(PHOTON_ORIGIN_SIZE * PHOTON_ORIGIN_SIZE / max(n, 1.0));
   float3 cell = PHOTON_HALF * 2.0 / float3(PHOTON_GRID_X, PHOTON_GRID_Y, PHOTON_GRID_Z);
-  float3 o1 = float3(0.5, 0.5, 0.5) * cell;
-  float3 o2 = float3(-0.5, 0.5, -0.5) * cell;
-  float3 o3 = float3(0.5, -0.5, -0.5) * cell;
+  return max(cell * 0.5, spacing.xxx * 2.0);
+}
+float3 photonGatherTaps(float3 p) {
+  // Four rotated taps: softens the cell-scale edges of the caustic without a
+  // full blur pass.
+  float3 o = photonTapOffset();
+  float3 o1 = float3(o.x, o.y, o.z);
+  float3 o2 = float3(-o.x, o.y, -o.z);
+  float3 o3 = float3(o.x, -o.y, -o.z);
   return 0.25 * (photonGather(p) + photonGather(p + o1) + photonGather(p + o2) + photonGather(p + o3));
 }
 
