@@ -207,7 +207,7 @@ JSON の例。実装ではメッシュは外部アセット（glTF/OBJ/自前バ
   カメラのフォーカス点を中心に 2 x 1 x 2 m、192 x 96 x 192 セル。DX12/Vulkan 両方で
   同じシェーダーが動く（u7 は Vulkan では descriptor binding 7）。
   デバッグ用の AOV 出力は `--aov=N`（`capture_headless.ps1 -Aov N`）で切り替え、
-  `iMouse.z` に載せる: 1 = コースティクス、2 = ワールド法線、3 = 深度、
+  `iMouse.z` に載せる: 1 = コースティクス（log2(1+e)/16 で格納、e は太陽強度比。デコードは e = 2^(16y) - 1）、2 = ワールド法線、3 = 深度、
   4 = 主ヒットのアルベド、5 = 水中グリッドの断面、6 = 泡、7 = リム、
   8 = Direct Diffuse、9 = Indirect Diffuse、10 = Direct Specular、
   11 = Indirect Specular、12 = Roughness、13 = Shadow Visibility、

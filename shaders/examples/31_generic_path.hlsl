@@ -1516,9 +1516,10 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
     if (aov == 1) { // caustic irradiance at the first opaque hit, relative to the sun
       int si = findSunLight();
       float3 e = primaryCaustic / max(si >= 0 ? g_lights[si].intensity : 1.0, 1e-3);
-      // Reinhard instead of a hard divisor: the axial spike reaches tens of suns
-      // and must not clip. Invert as e = y / (1 - y).
-      dbg = e / (1.0 + e);
+      // Log encoding: 16 stops over 8 bits gives a constant ~4.4% relative
+      // precision, so the bright caustic core does not saturate. Decode as
+      // e = 2^(16 y) - 1.
+      dbg = log2(1.0 + max(e, 0.0)) / 16.0;
     }
     else if (aov == 2) dbg = primaryN * 0.5 + 0.5;
     else if (aov == 3) { float d = saturate(primaryT / 8.0); dbg = (1.0 - d).xxx; }

@@ -99,8 +99,8 @@ def measured_profile(path, scene, ball_center, ball_radius):
     img = np.array(mi.Bitmap(path).convert(mi.Bitmap.PixelFormat.RGB, mi.Struct.Type.Float32), dtype=np.float64)[..., :3]
     x = np.clip(img, 0, 1)
     lin = np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4).mean(axis=2)
-    # AOV 1 is stored as Reinhard(e): invert back to e = y / (1 - y).
-    lin = lin / np.maximum(1.0 - lin, 1e-4)
+    # AOV 1 is stored as log2(1 + e) / 16: invert back to e.
+    lin = np.exp2(16.0 * lin) - 1.0
     h, w = lin.shape
     half_h = 0.5 * cam["sensorHeightMm"]
     half_w = half_h * w / h
