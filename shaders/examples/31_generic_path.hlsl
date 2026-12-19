@@ -818,16 +818,16 @@ RWStructuredBuffer<uint4> g_photonGrid : register(u7);
 // Coarse underwater grid stored after the fine grid in the same buffer: it
 // covers the water column from the surface to the seafloor so underwater
 // caustics land somewhere without coarsening the cup's grid.
-#define UW_GRID_X 96
+#define UW_GRID_X 192
 #define UW_GRID_Y 96
-#define UW_GRID_Z 96
+#define UW_GRID_Z 192
 #define UW_HALF float3(8.0, 2.8, 8.0)
 #define UW_OFFSET PHOTON_FINE_CELLS
 #define UW_DROP 2.0   // coarse grid center sits this far below the focus point
 #define UW_SHIFT 8.0  // and this far down-sun, where refracted photons land
 #define PHOTON_SCALE 600.0
 #define PHOTON_ORIGIN_SIZE 1.2
-#define PHOTONS_PER_PIXEL 96
+#define PHOTON_BUDGET 8000000.0
 // The caustic is physically normalized irradiance (same units as the sun's
 // intensity). Measured distribution over caustic pixels: p50/p90/p99 =
 // 19/29/35 x sun (DX12 and Vulkan agree within 3%). Matching p99 to the
@@ -903,6 +903,13 @@ void photonGridFor(float3 p, out int3 dims, out float3 center, out float3 halfEx
   }
 }
 
+// Fixed photon budget per frame: the caustic's world-space density must not
+// depend on the screen resolution (the origin area is fixed in world space).
+float photonCountPerFrame() {
+  float pp = max(1.0, floor(PHOTON_BUDGET / max(iResolution.x * iResolution.y, 1.0)));
+  return pp * iResolution.x * iResolution.y;
+}
+
 uint gridCellIndex(int3 i, int3 dims, uint offset) {
   i = clamp(i, int3(0, 0, 0), dims - 1);
   return offset + uint(i.z + i.y * dims.z + i.x * dims.y * dims.z);
@@ -928,7 +935,7 @@ float3 photonGather(float3 p) {
   // and deposits into a cell of volume dV, so irradiance = sum * power / dV.
   float3 cell = halfExt * 2.0 / float3(dims);
   float cellVol = cell.x * cell.y * cell.z;
-  float nPhotons = PHOTONS_PER_PIXEL * iResolution.x * iResolution.y;
+  float nPhotons = photonCountPerFrame();
   int si = findSunLight();
   float3 power = 0;
   if (si >= 0) {
@@ -957,7 +964,7 @@ float3 photonTapOffset(float3 p) {
   // than a couple of photon spacings (at high photon counts the cell wins).
   int3 dims; float3 center; float3 halfExt; uint offset;
   photonGridFor(p, dims, center, halfExt, offset);
-  float n = PHOTONS_PER_PIXEL * iResolution.x * iResolution.y;
+  float n = photonCountPerFrame();
   float spacing = findSunLight() >= 0 ? sqrt(PHOTON_ORIGIN_SIZE * PHOTON_ORIGIN_SIZE / max(n, 1.0)) : 0.0;
   float3 cell = halfExt * 2.0 / float3(dims);
   // Tighter tap radius (0.1 cell) keeps the caustic web crisp; the spacing
@@ -1336,7 +1343,8 @@ float4 PSPhoton(float4 pos : SV_POSITION) : SV_TARGET {
   int ptIdx = findPointLight();
   int emIdx = findEmissiveSphere();
   if (sunIdx < 0 && ptIdx < 0 && emIdx < 0) return 0;
-  [loop] for (int pk = 0; pk < PHOTONS_PER_PIXEL; ++pk) {
+  int photonsPerPixel = max(1, int(PHOTON_BUDGET / max(iResolution.x * iResolution.y, 1.0)));
+  [loop] for (int pk = 0; pk < photonsPerPixel; ++pk) {
   uint seed = hash(asuint(pos.x) * 1973u + asuint(pos.y) * 9277u + uint(pk) * 26699u + 0x9e3779b9u);
   float3 ro, rd;
   if (sunIdx >= 0) {
