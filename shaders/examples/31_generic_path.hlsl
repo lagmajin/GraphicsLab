@@ -798,9 +798,9 @@ float oceanFoamMask(float3 n) {
   float slope = length(n.xz);
   // Two-scale crest mask: a broad ramp plus a sharper core so whitecaps have
   // soft edges and bright centres instead of uniform speckle.
-  float broad = saturate((slope - 0.22) * 4.0);
-  float core = saturate((slope - 0.34) * 9.0);
-  return saturate(broad * 0.55 + core * 0.75);
+  float broad = saturate((slope - 0.20) * 4.0);
+  float core = saturate((slope - 0.34) * 10.0);
+  return saturate(broad * 0.5 + core * 1.0);
 }
 
 float3 photonGridCenter() {
@@ -1074,8 +1074,10 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
       if (h.object >= 0 && h.object < GEN_OBJECT_COUNT && g_objects[h.object].type == 3) {
         float foamMask = oceanFoamMask(h.n);
         if (foamMask > 0.0) {
-          float fn = valueNoise2(h.p.xz * 16.0 + time * 0.25);
-          float foam = foamMask * (0.4 + 0.6 * fn);
+          // Two noise octaves give the fine lace of real whitecaps.
+          float fn = 0.62 * valueNoise2(h.p.xz * 14.0 + time * 0.22) +
+                     0.38 * valueNoise2(h.p.xz * 43.0 - time * 0.31);
+          float foam = foamMask * (0.35 + 0.65 * fn);
           int ambIdx = findAmbientLight();
           float3 foamLight = g_lights[ambIdx].color * g_lights[ambIdx].intensity;
           if (sunIdx >= 0) {
