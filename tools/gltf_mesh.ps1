@@ -1,4 +1,4 @@
-param(
+﻿param(
   [Parameter(Mandatory = $true)][string]$Path
 )
 
@@ -199,6 +199,8 @@ function Add-MeshPrimitive($prim, $matrix) {
   $positions = Read-GltfAccessor ([int]$attrs.POSITION)
   $normals = $null
   if ($null -ne $attrs.NORMAL) { $normals = Read-GltfAccessor ([int]$attrs.NORMAL) }
+  $uvs = $null
+  if ($null -ne $attrs.TEXCOORD_0) { $uvs = Read-GltfAccessor ([int]$attrs.TEXCOORD_0) }
   $indices = $null
   if ($null -ne $prim.indices) { $indices = Read-GltfAccessor ([int]$prim.indices) }
   if ($null -eq $indices) {
@@ -225,7 +227,9 @@ function Add-MeshPrimitive($prim, $matrix) {
       $fn = Normalize3 (Cross3 (Sub3 $p1 $p0) (Sub3 $p2 $p0))
       $n0 = $fn; $n1 = $fn; $n2 = $fn
     }
-    $script:Out.Add([pscustomobject]@{ p0 = $p0; p1 = $p1; p2 = $p2; n0 = $n0; n1 = $n1; n2 = $n2 })
+    $u0 = @(0.0, 0.0); $u1 = @(0.0, 0.0); $u2 = @(0.0, 0.0)
+    if ($null -ne $uvs) { $u0 = @($uvs[$i0]); $u1 = @($uvs[$i1]); $u2 = @($uvs[$i2]) }
+    $script:Out.Add([pscustomobject]@{ p0 = $p0; p1 = $p1; p2 = $p2; n0 = $n0; n1 = $n1; n2 = $n2; u0 = $u0; u1 = $u1; u2 = $u2 })
   }
 }
 

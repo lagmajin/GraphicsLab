@@ -23,6 +23,7 @@ static GenObject g_objects[GEN_OBJECT_COUNT] = {
 struct GenTriangle {
   float3 p0; float3 p1; float3 p2;
   float3 n0; float3 n1; float3 n2;
+  float2 uv0; float2 uv1; float2 uv2;
   int material;
 };
 #define GEN_BVH_NODE_COUNT 0
@@ -36,6 +37,7 @@ struct GenBvhNode {
 struct GenTriangleData {
   float4 p0; float4 p1; float4 p2;
   float4 n0; float4 n1; float4 n2;
+  float4 uv0; float4 uv1; float4 uv2;
   int4 material; // x = material index
 };
 struct GenBvhNodeData {
@@ -49,6 +51,7 @@ GenTriangle loadGenTriangle(int i) {
   GenTriangle t;
   t.p0 = d.p0.xyz; t.p1 = d.p1.xyz; t.p2 = d.p2.xyz;
   t.n0 = d.n0.xyz; t.n1 = d.n1.xyz; t.n2 = d.n2.xyz;
+  t.uv0 = d.uv0.xy; t.uv1 = d.uv1.xy; t.uv2 = d.uv2.xy;
   t.material = d.material.x;
   return t;
 }
@@ -61,12 +64,12 @@ GenBvhNode loadGenBvhNode(int i) {
 }
 
 #define GEN_MATERIAL_COUNT 4
-struct GenMaterial { float3 albedo; float metal; float rough; float3 emission; float emissionStrength; float transmission; float ior; float3 absorption; float3 scatter; int pattern; };
+struct GenMaterial { float3 albedo; float metal; float rough; float3 emission; float emissionStrength; float transmission; float ior; float3 absorption; float3 scatter; int pattern; float textureScale; };
 static GenMaterial g_materials[GEN_MATERIAL_COUNT] = {
-  { float3(0.950000, 0.420000, 0.170000), 0.900000, 0.045000, float3(0.000000, 0.000000, 0.000000), 0.000000, 0.000000, 1.500000, float3(0.000000, 0.000000, 0.000000), float3(0.000000, 0.000000, 0.000000), 0 },
-  { float3(0.035000, 0.330000, 0.360000), 0.350000, 0.040000, float3(0.000000, 0.000000, 0.000000), 0.000000, 0.000000, 1.500000, float3(0.000000, 0.000000, 0.000000), float3(0.000000, 0.000000, 0.000000), 0 },
-  { float3(0.105000, 0.098000, 0.086000), 0.000000, 0.820000, float3(0.000000, 0.000000, 0.000000), 0.000000, 0.000000, 1.500000, float3(0.000000, 0.000000, 0.000000), float3(0.000000, 0.000000, 0.000000), 0 },
-  { float3(0.038000, 0.033000, 0.028000), 0.000000, 0.055000, float3(0.000000, 0.000000, 0.000000), 0.000000, 0.000000, 1.500000, float3(0.000000, 0.000000, 0.000000), float3(0.000000, 0.000000, 0.000000), 0 }
+  { float3(0.950000, 0.420000, 0.170000), 0.900000, 0.045000, float3(0.000000, 0.000000, 0.000000), 0.000000, 0.000000, 1.500000, float3(0.000000, 0.000000, 0.000000), float3(0.000000, 0.000000, 0.000000), 0, 0.000000 },
+  { float3(0.035000, 0.330000, 0.360000), 0.350000, 0.040000, float3(0.000000, 0.000000, 0.000000), 0.000000, 0.000000, 1.500000, float3(0.000000, 0.000000, 0.000000), float3(0.000000, 0.000000, 0.000000), 0, 0.000000 },
+  { float3(0.105000, 0.098000, 0.086000), 0.000000, 0.820000, float3(0.000000, 0.000000, 0.000000), 0.000000, 0.000000, 1.500000, float3(0.000000, 0.000000, 0.000000), float3(0.000000, 0.000000, 0.000000), 0, 0.000000 },
+  { float3(0.038000, 0.033000, 0.028000), 0.000000, 0.055000, float3(0.000000, 0.000000, 0.000000), 0.000000, 0.000000, 1.500000, float3(0.000000, 0.000000, 0.000000), float3(0.000000, 0.000000, 0.000000), 0, 0.000000 }
 };
 
 #define GEN_LIGHT_COUNT 3

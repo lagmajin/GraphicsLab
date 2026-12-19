@@ -1,4 +1,4 @@
-param(
+﻿param(
   [string]$Out = "captures\headless.png",
   [int]$Frames = 3,
   [switch]$Vulkan,
@@ -9,7 +9,8 @@ param(
   [int]$Width = 0,
   [int]$Height = 0,
   [double]$SS = 0,
-  [string]$Shader = "shaders\examples\04_underwater.hlsl"
+  [string]$Shader = "shaders\examples\04_underwater.hlsl",
+  [string]$Atlas = ""
 )
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
@@ -24,6 +25,14 @@ if ($Width -gt 0 -and $Height -gt 0) {
   $argsList += "--height=$Height"
 }
 if ($SS -gt 0) { $argsList += "--ss=$SS" }
+if ($Atlas -ne "") {
+  $raw = Join-Path $PSScriptRoot 'captures\atlas.rgba'
+  & (Join-Path $PSScriptRoot 'tools\pack_texture.ps1') -In $Atlas -Out $raw | Out-Null
+  $meta = Get-Content ([IO.Path]::ChangeExtension($raw, '.json')) -Raw | ConvertFrom-Json
+  $argsList += "--atlas=$raw"
+  $argsList += "--atlasw=$($meta.width)"
+  $argsList += "--atlash=$($meta.height)"
+}
 $argsList += "--headless"
 $argsList += "--frames=$Frames"
 $argsList += "--out=$Out"

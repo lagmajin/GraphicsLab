@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include <windows.h>
 #include <cstdint>
 #include <vector>
@@ -9,7 +9,7 @@ inline constexpr unsigned studioGrains = 36;
 
 // Generated scene geometry (scene_generated.bin, StructuredBuffers t5/t6).
 // Records use only float4/int4 so DXIL and SPIR-V layouts are identical.
-inline constexpr uint32_t kSceneTriangleStride = 112; // GenTriangleData
+inline constexpr uint32_t kSceneTriangleStride = 160; // GenTriangleData
 inline constexpr uint32_t kSceneBvhNodeStride = 48;   // GenBvhNodeData
 
 // Shared uniform block. Layout is float4-only so HLSL cbuffer packing

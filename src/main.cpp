@@ -1,4 +1,4 @@
-#include "renderer.h"
+﻿#include "renderer.h"
 #include "dx12.h"
 #include "vulkan_backend.h"
 #include "../include/shaderlab/render_settings.h"
@@ -216,7 +216,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
   int headlessFrames = 3;
   std::string headlessOut = "captures\\headless.png";
   std::string shaderPath, coastFile;
-  std::string widthArg, heightArg, ssArg;
+  std::string widthArg, heightArg, ssArg, atlasArg, atlasWArg, atlasHArg;
   {
     std::string cmd = lpCmdLine ? lpCmdLine : "";
     std::transform(cmd.begin(), cmd.end(), cmd.begin(), ::tolower);
@@ -254,6 +254,9 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
       widthArg = getArg("--width=");
       heightArg = getArg("--height=");
       ssArg = getArg("--ss=");
+      atlasArg = getArg("--atlas=");
+      atlasWArg = getArg("--atlasw=");
+      atlasHArg = getArg("--atlash=");
     }
     // shader path: first token not starting with --
     std::stringstream ss(lpCmdLine ? lpCmdLine : "");
@@ -358,6 +361,25 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
       bool okAtlas = renderer->setAtlasTexture(atlasBytes.data(), aw, ah, am, aoffs.data(), apitch.data(), (int)atlasBytes.size());
       traceLog(okAtlas ? "atlas applied" : "atlas FAILED");
       if (!okAtlas) { std::ofstream(".shader_errors.txt") << "atlas texture upload failed\n"; }
+    }
+  }
+  if (!atlasArg.empty()) {
+    // Headless/tools path: replace the default atlas with a raw RGBA8 image
+    // packed by tools/pack_texture.ps1 so scene shaders can sample real
+    // textures through the existing t3 binding.
+    std::ifstream af(atlasArg, std::ios::binary);
+    std::vector<uint8_t> px((std::istreambuf_iterator<char>(af)), std::istreambuf_iterator<char>());
+    int aw = atlasWArg.empty() ? 0 : atoi(atlasWArg.c_str());
+    int ah = atlasHArg.empty() ? 0 : atoi(atlasHArg.c_str());
+    if (aw <= 0 || ah <= 0 || px.size() != (size_t)aw * (size_t)ah * 4) {
+      std::ofstream(".shader_errors.txt") << "atlas override: bad size\n";
+      traceLog("atlas override: bad size");
+    } else {
+      std::vector<uint32_t> offs{0};
+      std::vector<uint32_t> pits{(uint32_t)(aw * 4)};
+      bool ok = renderer->setAtlasTexture(px.data(), aw, ah, 1, offs.data(), pits.data(), (int)px.size());
+      traceLog(ok ? "atlas override applied" : "atlas override FAILED");
+      if (!ok) std::ofstream(".shader_errors.txt") << "atlas override upload failed\n";
     }
   }
   traceLog("init ok");

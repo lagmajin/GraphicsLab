@@ -1,0 +1,5 @@
+wood095_color.jpg
+- Source: ambientCG (https://ambientcg.com), asset "Wood095", 1K JPG color map
+- License: CC0 1.0 (public domain)
+- Downloaded: 2026-12-19, downscaled to 512x512 JPEG q88 for the repository
+- Original URL: https://ambientcg.com/get?file=Wood095_1K-JPG.zip

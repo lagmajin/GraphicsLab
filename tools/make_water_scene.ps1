@@ -15,21 +15,25 @@ if (-not [IO.Path]::IsPathRooted($AssetDir)) { $AssetDir = Join-Path $root $Asse
 if (-not [IO.Path]::IsPathRooted($SceneOut)) { $SceneOut = Join-Path $root $SceneOut }
 New-Item -ItemType Directory -Force -Path $AssetDir | Out-Null
 
-function Write-MeshBin([string]$name, $positions, $normals, $indices) {
+function Write-MeshBin([string]$name, $positions, $normals, $uvs, $indices) {
   $posBytes = New-Object byte[] ($positions.Count * 4)
   [Buffer]::BlockCopy([single[]]$positions.ToArray(), 0, $posBytes, 0, $posBytes.Length)
   $nrmBytes = New-Object byte[] ($normals.Count * 4)
   [Buffer]::BlockCopy([single[]]$normals.ToArray(), 0, $nrmBytes, 0, $nrmBytes.Length)
+  $uvBytes = New-Object byte[] ($uvs.Count * 4)
+  [Buffer]::BlockCopy([single[]]$uvs.ToArray(), 0, $uvBytes, 0, $uvBytes.Length)
   $idxBytes = New-Object byte[] ($indices.Count * 4)
   [Buffer]::BlockCopy([uint32[]]$indices.ToArray(), 0, $idxBytes, 0, $idxBytes.Length)
-  $all = New-Object byte[] ($posBytes.Length + $nrmBytes.Length + $idxBytes.Length)
+  $all = New-Object byte[] ($posBytes.Length + $nrmBytes.Length + $uvBytes.Length + $idxBytes.Length)
   [Buffer]::BlockCopy($posBytes, 0, $all, 0, $posBytes.Length)
   [Buffer]::BlockCopy($nrmBytes, 0, $all, $posBytes.Length, $nrmBytes.Length)
-  [Buffer]::BlockCopy($idxBytes, 0, $all, $posBytes.Length + $nrmBytes.Length, $idxBytes.Length)
+  [Buffer]::BlockCopy($uvBytes, 0, $all, $posBytes.Length + $nrmBytes.Length, $uvBytes.Length)
+  [Buffer]::BlockCopy($idxBytes, 0, $all, $posBytes.Length + $nrmBytes.Length + $uvBytes.Length, $idxBytes.Length)
   [IO.File]::WriteAllBytes((Join-Path $AssetDir "$name.bin"), $all)
   return @{
     PosBytes = $posBytes.Length
     NrmBytes = $nrmBytes.Length
+    UvBytes = $uvBytes.Length
     IdxBytes = $idxBytes.Length
     Total = $all.Length
     VertCount = [int]($positions.Count / 3)
@@ -45,17 +49,19 @@ function Write-MeshGltf([string]$meshName, [string]$outName, $sizes, [double[]]$
     scene = 0
     scenes = @(@{ nodes = @(0) })
     nodes = @($node)
-    meshes = @(@{ name = $meshName; primitives = @(@{ attributes = @{ POSITION = 0; NORMAL = 1 }; indices = 2; mode = 4 }) })
+    meshes = @(@{ name = $meshName; primitives = @(@{ attributes = @{ POSITION = 0; NORMAL = 1; TEXCOORD_0 = 2 }; indices = 3; mode = 4 }) })
     buffers = @(@{ uri = "$meshName.bin"; byteLength = $sizes.Total })
     bufferViews = @(
       @{ buffer = 0; byteOffset = 0; byteLength = $sizes.PosBytes; target = 34962 },
       @{ buffer = 0; byteOffset = $sizes.PosBytes; byteLength = $sizes.NrmBytes; target = 34962 },
-      @{ buffer = 0; byteOffset = $sizes.PosBytes + $sizes.NrmBytes; byteLength = $sizes.IdxBytes; target = 34963 }
+      @{ buffer = 0; byteOffset = $sizes.PosBytes + $sizes.NrmBytes; byteLength = $sizes.UvBytes; target = 34962 },
+      @{ buffer = 0; byteOffset = $sizes.PosBytes + $sizes.NrmBytes + $sizes.UvBytes; byteLength = $sizes.IdxBytes; target = 34963 }
     )
     accessors = @(
       @{ bufferView = 0; componentType = 5126; count = $sizes.VertCount; type = "VEC3" },
       @{ bufferView = 1; componentType = 5126; count = $sizes.VertCount; type = "VEC3" },
-      @{ bufferView = 2; componentType = 5125; count = $sizes.IdxCount; type = "SCALAR" }
+      @{ bufferView = 2; componentType = 5126; count = $sizes.VertCount; type = "VEC2" },
+      @{ bufferView = 3; componentType = 5125; count = $sizes.IdxCount; type = "SCALAR" }
     )
   }
   $gltf | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $AssetDir "$outName.gltf") -Encoding UTF8
@@ -65,14 +71,16 @@ function New-Builder {
   return @{
     Pos = New-Object System.Collections.Generic.List[float]
     Nrm = New-Object System.Collections.Generic.List[float]
+    Uv = New-Object System.Collections.Generic.List[float]
     Idx = New-Object System.Collections.Generic.List[uint32]
   }
 }
 
-function Add-Vertex($b, [double]$x, [double]$y, [double]$z, [double]$nx, [double]$ny, [double]$nz) {
+function Add-Vertex($b, [double]$x, [double]$y, [double]$z, [double]$nx, [double]$ny, [double]$nz, [double]$u = 0.0, [double]$v = 0.0) {
   $i = [uint32]($b.Pos.Count / 3)
   $b.Pos.Add([single]$x); $b.Pos.Add([single]$y); $b.Pos.Add([single]$z)
   $b.Nrm.Add([single]$nx); $b.Nrm.Add([single]$ny); $b.Nrm.Add([single]$nz)
+  $b.Uv.Add([single]$u); $b.Uv.Add([single]$v)
   return $i
 }
 
@@ -166,6 +174,36 @@ function Add-Sphere($b, [int]$segs, [int]$rings, [double]$r) {
   }
 }
 
+# Axis-aligned box with per-face UVs in meters, so a tiling texture keeps a
+# uniform density on every face regardless of its size.
+function Add-BoxMesh($b, [double[]]$center, [double[]]$half) {
+  $faces = @(
+    @(@(0, 0, 1), @(1, 0, 0), @(0, 1, 0)),
+    @(@(0, 0, -1), @(-1, 0, 0), @(0, 1, 0)),
+    @(@(1, 0, 0), @(0, 0, -1), @(0, 1, 0)),
+    @(@(-1, 0, 0), @(0, 0, 1), @(0, 1, 0)),
+    @(@(0, 1, 0), @(1, 0, 0), @(0, 0, -1)),
+    @(@(0, -1, 0), @(1, 0, 0), @(0, 0, 1))
+  )
+  foreach ($f in $faces) {
+    $n = $f[0]; $ua = $f[1]; $va = $f[2]
+    $hn = [Math]::Abs($n[0]) * $half[0] + [Math]::Abs($n[1]) * $half[1] + [Math]::Abs($n[2]) * $half[2]
+    $hu = [Math]::Abs($ua[0]) * $half[0] + [Math]::Abs($ua[1]) * $half[1] + [Math]::Abs($ua[2]) * $half[2]
+    $hv = [Math]::Abs($va[0]) * $half[0] + [Math]::Abs($va[1]) * $half[1] + [Math]::Abs($va[2]) * $half[2]
+    $quad = @()
+    foreach ($s in @(@(-1, -1), @(1, -1), @(1, 1), @(-1, 1))) {
+      $x = $center[0] + $n[0] * $hn + $ua[0] * ($s[0] * $hu) + $va[0] * ($s[1] * $hv)
+      $y = $center[1] + $n[1] * $hn + $ua[1] * ($s[0] * $hu) + $va[1] * ($s[1] * $hv)
+      $z = $center[2] + $n[2] * $hn + $ua[2] * ($s[0] * $hu) + $va[2] * ($s[1] * $hv)
+      $u = ($s[0] * 0.5 + 0.5) * (2.0 * $hu)
+      $v = ($s[1] * 0.5 + 0.5) * (2.0 * $hv)
+      $quad += Add-Vertex $b $x $y $z $n[0] $n[1] $n[2] $u $v
+    }
+    Add-Tri $b $quad[0] $quad[1] $quad[2]
+    Add-Tri $b $quad[0] $quad[2] $quad[3]
+  }
+}
+
 # Flat annulus between inner and outer radius, facing +Y.
 function Add-Annulus($b, [int]$segs, [double]$y, [double]$inner, [double]$outer) {
   $inRing = @(); $outRing = @()
@@ -195,7 +233,7 @@ Add-Disc $glass $segs 0.0 $rOutBot -1.0
 Add-Annulus $glass $segs $height $rInTop $rOutTop
 Add-Wall $glass $segs $baseThick $height $rInBot $rInTop $true
 Add-Disc $glass $segs $baseThick $rInBot 1.0
-$glassSizes = Write-MeshBin "glass_cup" $glass.Pos $glass.Nrm $glass.Idx
+$glassSizes = Write-MeshBin "glass_cup" $glass.Pos $glass.Nrm $glass.Uv $glass.Idx
 
 # Water volume inside the glass: closed cylinder with a small air gap from the
 # glass walls so rays cross glass -> air -> water in a well-defined order.
@@ -225,7 +263,7 @@ Add-Wall $water $segs $waterTop ($waterTop + $meniscusH) $rWaterTop $rWallTop $f
 Add-Disc $water $segs $waterBottom $rWaterBot -1.0
 Add-Disc $water $segs $waterTop $rMeniscus 1.0
 Add-Meniscus $water $segs $profile
-$waterSizes = Write-MeshBin "water_in_glass" $water.Pos $water.Nrm $water.Idx
+$waterSizes = Write-MeshBin "water_in_glass" $water.Pos $water.Nrm $water.Uv $water.Idx
 
 # World placement: glass sits near the back edge of the pier.
 $tableTop = 0.55
@@ -233,11 +271,21 @@ $glassPos = @(-0.02, $tableTop, -0.02)
 Write-MeshGltf "glass_cup" "glass_cup" $glassSizes $glassPos
 Write-MeshGltf "water_in_glass" "water_in_glass" $waterSizes $glassPos
 
+# Pedestal: a plinth and a wider ledge as textured box meshes (UVs in meters).
+$plinth = New-Builder
+Add-BoxMesh $plinth @(-0.02, 0.50, -0.02) @(0.15, 0.05, 0.15)
+$plinthSizes = Write-MeshBin "plinth" $plinth.Pos $plinth.Nrm $plinth.Uv $plinth.Idx
+Write-MeshGltf "plinth" "plinth" $plinthSizes @(0, 0, 0)
+$ledge = New-Builder
+Add-BoxMesh $ledge @(-0.05, 0.435, -0.05) @(0.26, 0.015, 0.24)
+$ledgeSizes = Write-MeshBin "ledge" $ledge.Pos $ledge.Nrm $ledge.Uv $ledge.Idx
+Write-MeshGltf "ledge" "ledge" $ledgeSizes @(0, 0, 0)
+
 # Air bubbles suspended in the water: one small icosphere-style sphere mesh,
 # reused by several glTF nodes with different translation/scale.
 $bubble = New-Builder
 Add-Sphere $bubble 14 10 0.0016
-$bubbleSizes = Write-MeshBin "bubble" $bubble.Pos $bubble.Nrm $bubble.Idx
+$bubbleSizes = Write-MeshBin "bubble" $bubble.Pos $bubble.Nrm $bubble.Uv $bubble.Idx
 $bubbleSpots = @(
   @(-0.012, 0.010, 0.95), @(0.006, 0.022, 0.80), @(0.016, -0.004, 0.65),
   @(-0.004, 0.030, 0.55), @(-0.018, -0.010, 0.45), @(0.010, 0.012, 0.35),
@@ -287,14 +335,14 @@ $scene = [ordered]@{
     water_cup = [ordered]@{ albedo = @(0.02, 0.06, 0.07); metal = 0.0; rough = 0.02; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.333; absorption = @(18.0, 4.2, 2.0); scatter = @(3.0, 0.8, 0.45) }
     bubble = [ordered]@{ albedo = @(0.05, 0.06, 0.06); metal = 0.0; rough = 0.0; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.2; absorption = @(0.0, 0.0, 0.0) }
     glass = [ordered]@{ albedo = @(0.04, 0.06, 0.05); metal = 0.0; rough = 0.02; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.52; absorption = @(0.35, 0.12, 0.22) }
-    wood = [ordered]@{ albedo = @(0.13, 0.080, 0.045); metal = 0.0; rough = 0.38; emission = @(0, 0, 0); emissionStrength = 0.0; pattern = "wood" }
+    wood = [ordered]@{ albedo = @(1.0, 1.0, 1.0); metal = 0.0; rough = 0.42; emission = @(0, 0, 0); emissionStrength = 0.0; textureScale = 2.0 }
     sand = [ordered]@{ albedo = @(0.52, 0.45, 0.32); metal = 0.0; rough = 0.90; emission = @(0, 0, 0); emissionStrength = 0.0; pattern = "sand" }
   }
   objects = @(
     [ordered]@{ name = "ocean"; type = "ocean"; center = @(0, 0, 0); material = "sea" }
     [ordered]@{ name = "seafloor"; type = "plane"; center = @(0, -4.0, 0); normal = @(0, 1, 0); size = @(400.0, 400.0); material = "sand" }
-    [ordered]@{ name = "plinth"; type = "box"; center = @(-0.02, 0.50, -0.02); size = @(0.30, 0.10, 0.30); material = "wood" }
-    [ordered]@{ name = "ledge"; type = "box"; center = @(-0.05, 0.435, -0.05); size = @(0.52, 0.03, 0.48); material = "wood" }
+    [ordered]@{ name = "plinth"; type = "mesh"; asset = "assets/plinth.gltf"; material = "wood" }
+    [ordered]@{ name = "ledge"; type = "mesh"; asset = "assets/ledge.gltf"; material = "wood" }
     [ordered]@{ name = "glass_cup"; type = "mesh"; asset = "assets/glass_cup.gltf"; material = "glass" }
     [ordered]@{ name = "water_in_glass"; type = "mesh"; asset = "assets/water_in_glass.gltf"; material = "water_cup" }
   ) + @(foreach ($bn in $bubbleNames) { [ordered]@{ name = $bn; type = "mesh"; asset = "assets/$bn.gltf"; material = "bubble" } })

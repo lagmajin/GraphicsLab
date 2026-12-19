@@ -196,6 +196,9 @@ JSON の例。実装ではメッシュは外部アセット（glTF/OBJ/自前バ
   水中には小さな空気泡を配置する（1 つの球メッシュを glTF ノードの TRS 違いで
   再利用）。透過経路が近距離の不透明面に当たる場合は、Voronoi エッジの
   手続き型コースティクスで太陽直射を変調する（真の集光ではなく近似）。
+  台座は UV 付きの箱メッシュ（面ごとにメートル単位の UV）にしてあり、
+  `scenes/textures/wood095_color.jpg`（ambientCG Wood095、CC0）を
+  `-Atlas` で読み込ませると `textureScale` 付きの材質が実テクスチャをサンプルする。
 - 未対応: `.glb`、スパースアクセサ、スキニング、アニメーション、UV/テクスチャ、
   glTF マテリアルの自動取り込み（材質はシーン JSON 側で指定）、BVH の SAH
   構築やインスタンシング、GPU 上での構築。
@@ -213,6 +216,13 @@ JSON の例。実装ではメッシュは外部アセット（glTF/OBJ/自前バ
   `rough` が 0 より大きい誘電体は界面法線を円錐内で揺らして反射/屈折をぼかす。
   `scatter`（1/m）は媒質内の散乱係数で、区間ごとの単散乱近似（空 + 太陽の
   局所環境放射 × `sigma_s`）として水の内部を明るくする。
+- 三角形メッシュは `TEXCOORD_0` を読み込み、ヒット時に重心座標で補間した UV を
+  返す。`textureScale`（0 で無効）を持つ材質は、ハーネスの t3 アトラススロット
+  （`Texture2D SandAtlas`）を `uv * textureScale` でサンプルし、sRGB デコード
+  した値をアルベドに乗算する。画像のデコードはツール側
+  （`tools/pack_texture.ps1` が JPG/PNG → RGBA8 raw）で行い、
+  `capture_headless.ps1 -Atlas <image>` が `--atlas=`/`--atlasw=`/`--atlash=`
+  としてハーネスに渡す。C++ 側は raw ピクセルを既存のアトラスに差し替えるだけ。
   任意の `pattern`（`wood`/`sand`/`stone`）はワールド座標の手続き型ノイズで
   アルベドを変調し、テクスチャなしプリミティブの「塗り壁感」を減らす。
 - 例: `scenes/mtlx_still_life.json` と `scenes/materials/*.mtlx`。

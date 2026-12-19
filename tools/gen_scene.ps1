@@ -45,7 +45,7 @@ function Resolve-SceneMaterial($m, [string]$name) {
       $resolved[$f] = $mx.$f
     }
   }
-  foreach ($f in @("albedo", "metal", "rough", "emission", "emissionStrength", "transmission", "ior", "absorption", "scatter", "pattern")) {
+  foreach ($f in @("albedo", "metal", "rough", "emission", "emissionStrength", "transmission", "ior", "absorption", "scatter", "pattern", "textureScale")) {
     $v = Get-MaterialValue $m $f
     if ($null -ne $v) { $resolved[$f] = $v }
   }
@@ -58,6 +58,7 @@ function Resolve-SceneMaterial($m, [string]$name) {
   if (-not $resolved.ContainsKey("ior") -or $null -eq $resolved["ior"]) { $resolved["ior"] = 1.5 }
   if (-not $resolved.ContainsKey("absorption") -or $null -eq $resolved["absorption"]) { $resolved["absorption"] = @(0.0, 0.0, 0.0) }
   if (-not $resolved.ContainsKey("scatter") -or $null -eq $resolved["scatter"]) { $resolved["scatter"] = @(0.0, 0.0, 0.0) }
+  if (-not $resolved.ContainsKey("textureScale") -or $null -eq $resolved["textureScale"]) { $resolved["textureScale"] = 0.0 }
   $patternTypeMap = @{ "none" = 0; "wood" = 1; "sand" = 2; "stone" = 3 }
   $pat = if ($resolved.ContainsKey("pattern") -and $null -ne $resolved["pattern"]) { [string]$resolved["pattern"] } else { "none" }
   if (-not $patternTypeMap.ContainsKey($pat)) { throw "material '$name': unknown pattern '$pat'" }
@@ -141,7 +142,7 @@ foreach ($o in @($root.objects)) {
     $tris = @(& $gltfTool -Path $assetPath)
     if ($tris.Count -eq 0) { throw "mesh object '$($o.name)': no triangles in '$asset'" }
     foreach ($t in $tris) {
-      $script:AllTris.Add([pscustomobject]@{ p0 = $t.p0; p1 = $t.p1; p2 = $t.p2; n0 = $t.n0; n1 = $t.n1; n2 = $t.n2; material = $mi })
+      $script:AllTris.Add([pscustomobject]@{ p0 = $t.p0; p1 = $t.p1; p2 = $t.p2; n0 = $t.n0; n1 = $t.n1; n2 = $t.n2; u0 = $t.u0; u1 = $t.u1; u2 = $t.u2; material = $mi })
     }
     continue
   }
@@ -182,7 +183,7 @@ $triangleCount = $script:OrderedTris.Count
 $bvhNodeCount = $script:BvhNodes.Count
 
 # GPU geometry binary (StructuredBuffers t5/t6). Layout matches GenTriangleData
-# (6 x float4 + int4 = 112 bytes) and GenBvhNodeData (2 x float4 + int4 = 48 bytes).
+# (9 x float4 + int4 = 160 bytes) and GenBvhNodeData (2 x float4 + int4 = 48 bytes).
 if ([string]::IsNullOrWhiteSpace($MeshOut)) { $MeshOut = [IO.Path]::ChangeExtension($Out, ".bin") }
 $meshFs = [IO.File]::Open($MeshOut, [IO.FileMode]::Create)
 $bw = New-Object IO.BinaryWriter($meshFs)
@@ -195,6 +196,10 @@ try {
     foreach ($p in @($t.p0, $t.p1, $t.p2, $t.n0, $t.n1, $t.n2)) {
       $a = @($p)
       $bw.Write([single]$a[0]); $bw.Write([single]$a[1]); $bw.Write([single]$a[2]); $bw.Write([single]0)
+    }
+    foreach ($uv in @($t.u0, $t.u1, $t.u2)) {
+      $a = @($uv)
+      $bw.Write([single]$a[0]); $bw.Write([single]$a[1]); $bw.Write([single]0); $bw.Write([single]0)
     }
     $bw.Write([int32]$t.material); $bw.Write([int32]0); $bw.Write([int32]0); $bw.Write([int32]0)
   }
@@ -212,7 +217,7 @@ try {
 $materialLines = New-Object System.Collections.Generic.List[string]
 foreach ($p in $root.materials.PSObject.Properties) {
   $m = Resolve-SceneMaterial $p.Value $p.Name
-  $materialLines.Add("  { $(F3 $m.albedo), $(Num $m.metal), $(Num $m.rough), $(F3 $m.emission), $(Num $m.emissionStrength), $(Num $m.transmission), $(Num $m.ior), $(F3 $m.absorption), $(F3 $m.scatter), $($m.pattern) }")
+  $materialLines.Add("  { $(F3 $m.albedo), $(Num $m.metal), $(Num $m.rough), $(F3 $m.emission), $(Num $m.emissionStrength), $(Num $m.transmission), $(Num $m.ior), $(F3 $m.absorption), $(F3 $m.scatter), $($m.pattern), $(Num $m.textureScale) }")
 }
 
 $lightLines = New-Object System.Collections.Generic.List[string]
@@ -256,6 +261,7 @@ if ($objectLines.Count -gt 0) {
 [void]$sb.AppendLine("struct GenTriangle {")
 [void]$sb.AppendLine("  float3 p0; float3 p1; float3 p2;")
 [void]$sb.AppendLine("  float3 n0; float3 n1; float3 n2;")
+[void]$sb.AppendLine("  float2 uv0; float2 uv1; float2 uv2;")
 [void]$sb.AppendLine("  int material;")
 [void]$sb.AppendLine("};")
 [void]$sb.AppendLine("#define GEN_BVH_NODE_COUNT $bvhNodeCount")
@@ -269,6 +275,7 @@ if ($objectLines.Count -gt 0) {
 [void]$sb.AppendLine("struct GenTriangleData {")
 [void]$sb.AppendLine("  float4 p0; float4 p1; float4 p2;")
 [void]$sb.AppendLine("  float4 n0; float4 n1; float4 n2;")
+[void]$sb.AppendLine("  float4 uv0; float4 uv1; float4 uv2;")
 [void]$sb.AppendLine("  int4 material; // x = material index")
 [void]$sb.AppendLine("};")
 [void]$sb.AppendLine("struct GenBvhNodeData {")
@@ -282,6 +289,7 @@ if ($objectLines.Count -gt 0) {
 [void]$sb.AppendLine("  GenTriangle t;")
 [void]$sb.AppendLine("  t.p0 = d.p0.xyz; t.p1 = d.p1.xyz; t.p2 = d.p2.xyz;")
 [void]$sb.AppendLine("  t.n0 = d.n0.xyz; t.n1 = d.n1.xyz; t.n2 = d.n2.xyz;")
+[void]$sb.AppendLine("  t.uv0 = d.uv0.xy; t.uv1 = d.uv1.xy; t.uv2 = d.uv2.xy;")
 [void]$sb.AppendLine("  t.material = d.material.x;")
 [void]$sb.AppendLine("  return t;")
 [void]$sb.AppendLine("}")
@@ -294,7 +302,7 @@ if ($objectLines.Count -gt 0) {
 [void]$sb.AppendLine("}")
 [void]$sb.AppendLine("")
 [void]$sb.AppendLine("#define GEN_MATERIAL_COUNT $(@($root.materials.PSObject.Properties).Count)")
-[void]$sb.AppendLine("struct GenMaterial { float3 albedo; float metal; float rough; float3 emission; float emissionStrength; float transmission; float ior; float3 absorption; float3 scatter; int pattern; };")
+[void]$sb.AppendLine("struct GenMaterial { float3 albedo; float metal; float rough; float3 emission; float emissionStrength; float transmission; float ior; float3 absorption; float3 scatter; int pattern; float textureScale; };")
 [void]$sb.AppendLine("static GenMaterial g_materials[GEN_MATERIAL_COUNT] = {")
 [void]$sb.AppendLine(($materialLines -join ",`n"))
 [void]$sb.AppendLine("};")
