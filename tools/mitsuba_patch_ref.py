@@ -10,7 +10,7 @@ import numpy as np
 
 mi.set_variant("llvm_ad_rgb")
 
-WIDTH, HEIGHT = 378, 191
+WIDTH, HEIGHT = int(os.environ.get("MT_W", "378")), int(os.environ.get("MT_H", "191"))
 SPP = int(os.environ.get("MT_SPP", "1024"))
 
 scene = mi.load_dict({
