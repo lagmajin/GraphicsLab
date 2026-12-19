@@ -45,7 +45,10 @@ def main(scene_path, *dump_paths):
         power = cells[:, :3].sum(axis=1).reshape(FINE, order="C")  # index (x, y, z)
         proj = power.sum(axis=1)  # x,z
         counts, _ = np.histogram(r.ravel(), bins=EDGES, weights=proj.ravel())
-        cols.append(counts / counts[2])
+        # Per-area value so it is directly comparable with the AOV profile.
+        area = np.pi * (EDGES[1:] ** 2 - EDGES[:-1] ** 2)
+        dens = counts / area
+        cols.append(dens / dens[2])
 
     an = analytic_profile(center, radius, ior, 0.0)
     an = an / an[2]
