@@ -29,6 +29,7 @@ struct Hit {
   float2 uv;    // interpolated TEXCOORD_0 for triangle meshes, (0,0) otherwise
   float3 tangent; // dP/du for normal mapping, (0,0,0) for analytic primitives
   float slopeRms; // unresolved wave slope on the ocean (re-used as roughness)
+  bool entering;  // ray hits the front face (dot(rd, n) < 0)
   int object;   // -1 miss
   int material;
 };
@@ -359,7 +360,7 @@ float hitBvh(float3 ro, float3 rd, float3 invRd, float maxT, bool shadowPass, ou
 
 Hit traceScene(float3 ro, float3 rd, float time, bool shadowPass) {
   Hit h;
-  h.t = 1e9; h.p = float3(0, 0, 0); h.n = float3(0, 1, 0); h.uv = float2(0, 0); h.tangent = float3(0, 0, 0); h.slopeRms = 0; h.object = -1; h.material = -1;
+  h.t = 1e9; h.p = float3(0, 0, 0); h.n = float3(0, 1, 0); h.uv = float2(0, 0); h.tangent = float3(0, 0, 0); h.slopeRms = 0; h.entering = true; h.object = -1; h.material = -1;
   [loop] for (int i = 0; i < GEN_OBJECT_COUNT; ++i) {
     GenObject o = g_objects[i];
     // Shadow rays treat dielectrics (glass/water) as transparent so sunlit
@@ -396,6 +397,7 @@ Hit traceScene(float3 ro, float3 rd, float time, bool shadowPass) {
     GenTriangle tri = loadGenTriangle(triIndex);
     h.t = tt; h.object = GEN_OBJECT_COUNT + triIndex; h.material = tri.material; h.p = ro + rd * tt; h.n = tn; h.uv = tuv; h.tangent = tTang;
   }
+  h.entering = dot(rd, h.n) < 0.0;
   return h;
 }
 
@@ -903,12 +905,13 @@ void photonDeposit(float3 p, float3 e) {
     InterlockedAdd(g_photonGrid[cell].z, vw.z);
   }
 }
-float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float time, inout uint seed, out float firstT, out float3 primaryN, out float3 primaryAlbedo, out int primaryObject) {
+float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float time, inout uint seed, out float firstT, out float3 primaryN, out float3 primaryAlbedo, out int primaryObject, out float3 primaryRim) {
   float3 throughput = 1;
   float3 radiance = 0;
   primaryN = float3(0, 1, 0);
   primaryAlbedo = 0;
   primaryObject = -1;
+  primaryRim = 0;
   float3 mediumAbs = 0;
   float3 mediumScatter = 0;
   float envCone = 0; // angular radius for prefiltered environment lookups
@@ -1068,7 +1071,10 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
                       slAtmosphereSunTransmittance(a, h.p, sd) * 0.06 *
                       (0.4 + 0.6 * saturate(dot(nf, sd)));
         }
-        radiance += throughput * rim * rimLight;
+        if (h.entering) {
+          radiance += throughput * rim * rimLight;
+          primaryRim = rim * rimLight;
+        }
       }
       // Foam: steep wave slopes break into whitecaps, lit by sun + ambient.
       if (h.object >= 0 && h.object < GEN_OBJECT_COUNT && g_objects[h.object].type == 3) {
@@ -1232,6 +1238,7 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
   float3 hdr = 0;
   float3 primaryP = 0, primaryN = 0, primaryAlbedo = 0;
   int primaryObject = -1;
+  float3 primaryRim = 0;
   float primaryT = 1e9;
   [loop] for (int s = 0; s < SAMPLES; ++s) {
     uint seed = hash(asuint(pos.x) * 1973u + asuint(pos.y) * 9277u + uint(s) * 26699u + 0x9e3779b9u);
@@ -1243,7 +1250,7 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
 
     uint pathSeed = hash(seed ^ 0xa5a5a5a5u);
     float firstT;
-    float3 surface = pathTrace(ro, rd, atmo, envSunDir, time, pathSeed, firstT, primaryN, primaryAlbedo, primaryObject);
+    float3 surface = pathTrace(ro, rd, atmo, envSunDir, time, pathSeed, firstT, primaryN, primaryAlbedo, primaryObject, primaryRim);
     primaryP = ro + rd * firstT; primaryT = firstT;
 
     float fogT;
@@ -1278,6 +1285,9 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
     else if (aov == 2) dbg = primaryN * 0.5 + 0.5;
     else if (aov == 3) { float d = saturate(primaryT / 8.0); dbg = (1.0 - d).xxx; }
     else if (aov == 4) dbg = primaryAlbedo;
+    else if (aov == 7) {
+      dbg = slExposeAndToneMap(primaryRim * 8.0, exposure);
+    }
     else if (aov == 6) {
       // Foam mask on the ocean at the primary hit (white = full whitecap).
       bool oceanPrimary = primaryObject >= 0 && primaryObject < GEN_OBJECT_COUNT && g_objects[primaryObject].type == 3;
