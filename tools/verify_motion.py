@@ -79,6 +79,8 @@ def main(scene_path, aov_path):
     center, radius = BALL
     errs = []
     exp_mag = []
+    disocc_bad = 0
+    disocc_total = 0
     for py in range(4, h - 4, 3):
         for px in range(4, w - 4, 3):
             o, d = ray(cam, px + 0.5, py + 0.5, res)
@@ -94,18 +96,35 @@ def main(scene_path, aov_path):
                 continue  # the ball occludes this floor point
             hit = o + d * t_floor
             p = project(prev, hit, res)
-            if p is None:
-                continue
-            expected = p - np.array([px + 0.5, py + 0.5])
-            measured = (lin[py, px, :2] - 0.5) * 2.0 * res
-            errs.append(np.abs(expected - measured))
-            exp_mag.append(np.linalg.norm(expected))
+            # Disocclusion: the point is missing in the previous frame when it
+            # is behind that camera or the ball lies between it and the point.
+            prev_pos, _, _, _ = camera_basis(prev)
+            blocked = p is None
+            measured_b = lin[py, px, 2]
+            if p is not None:
+                to_hit = hit - prev_pos
+                dist = np.linalg.norm(to_hit)
+                dirn = to_hit / dist
+                oc = prev_pos - center
+                bb = np.dot(oc, dirn)
+                cc = np.dot(oc, oc) - radius * radius
+                if bb * bb - cc > 0 and -bb - np.sqrt(bb * bb - cc) < dist - 0.005:
+                    blocked = True
+                expected = p - np.array([px + 0.5, py + 0.5])
+                measured = (lin[py, px, :2] - 0.5) * 2.0 * res
+                if measured_b <= 0.5:  # motion is only defined where visible
+                    errs.append(np.abs(expected - measured))
+                    exp_mag.append(np.linalg.norm(expected))
+            if blocked != (measured_b > 0.5):
+                disocc_bad += 1
+            disocc_total += 1
     errs = np.array(errs)
     print(f"{aov_path}: {len(errs)} floor pixels checked")
     print(f"  mean |error| = {errs.mean(axis=0)} px")
     print(f"  p99  |error| = {np.percentile(errs, 99, axis=0)} px")
     print(f"  max  |error| = {errs.max(axis=0)} px")
     print(f"  mean |expected offset| = {np.mean(exp_mag):.2f} px")
+    print(f"  disocclusion mask mismatches = {disocc_bad} / {disocc_total} pixels")
 
 
 if __name__ == "__main__":

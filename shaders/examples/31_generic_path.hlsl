@@ -1365,10 +1365,12 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
   float lumSqSum = 0;
   float2 motionSum = 0;
   int motionValid = 0;
+  int motionBlocked = 0;
   float primaryT = 1e9;
   // Runtime sample count from iMouse.w (CLI --samples=N), capped by SAMPLES.
   int samplesRuntime = int(iMouse.w + 0.5);
   int sampleCount = samplesRuntime > 0 ? min(samplesRuntime, SAMPLES) : SAMPLES;
+  int aov = int(iMouse.z + 0.5);
   [loop] for (int s = 0; s < sampleCount; ++s) {
     uint seed = hash(asuint(pos.x) * 1973u + asuint(pos.y) * 9277u + uint(s) * 26699u + 0x9e3779b9u);
     float2 jitter = random2(seed) - 0.5;
@@ -1396,11 +1398,25 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
     primaryP = ro + rd * firstT; primaryT = firstT;
     // Motion vector: where the visible surface point was in the previous
     // frame (pixel space, y down). Reprojection offset = prev - current.
-    if (firstT < 1e8) {
+    // Disocclusion: a point is "missing" in the previous frame when it lies
+    // behind that camera or when scene geometry occludes it from there. The
+    // offline harness has the whole scene, so an occlusion ray from the
+    // previous camera is an exact visibility test (no depth-buffer sampling).
+    if (aov == 18 && firstT < 1e8) {
       float2 prevPixel;
       if (slWorldToPixel(prevCam, primaryP, iResolution.xy, prevPixel)) {
-        motionSum += prevPixel - pos.xy;
-        motionValid += 1;
+        float3 toP = primaryP - prevCam.position;
+        float dist = length(toP);
+        Hit oc = traceScene(prevCam.position, toP / max(dist, 1e-5), g_time, false);
+        bool visible = oc.object < 0 || oc.t > dist - 0.005;
+        if (visible) {
+          motionSum += prevPixel - pos.xy;
+          motionValid += 1;
+        } else {
+          motionBlocked += 1;
+        }
+      } else {
+        motionBlocked += 1; // behind the previous camera
       }
     }
 
@@ -1433,7 +1449,6 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
   float exposure = slExposureScale(cam.exposureEV100, cam.exposureComp);
   // Debug AOVs (--aov=N, N in iMouse.z): 1 caustics, 2 world normal,
   // 3 depth, 4 primary albedo. 0 is the final image.
-  int aov = int(iMouse.z + 0.5);
   if (aov != 0) {
     float3 dbg = 0;
     if (aov == 1) { // caustic irradiance at the first opaque hit, relative to the sun
@@ -1456,15 +1471,14 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
     else if (aov == 16) dbg = 1.0 - dbgAcc.absorption; // 0 none, 1 fully absorbed
     else if (aov == 17) dbg = slExposeAndToneMap(fogAcc / float(sampleCount), exposure);
     else if (aov == 18) {
-      // Motion vector: R/G = prev - current pixel offset (y down), encoded as
-      // 0.5 + 0.5 * offset / resolution; 0.5 is static. B = 1 when the point
-      // was behind the previous camera.
-      if (motionValid > 0) {
-        float2 mv = motionSum / float(motionValid);
-        dbg = float3(0.5 + 0.5 * mv.x / iResolution.x, 0.5 + 0.5 * mv.y / iResolution.y, 0.0);
-      } else {
-        dbg = float3(0.5, 0.5, 1.0);
-      }
+      // Motion vector: R/G = prev - current pixel offset (y down) averaged
+      // over samples that were visible in the previous frame, encoded as
+      // 0.5 + 0.5 * offset / resolution (0.5 = static). B = fraction of
+      // samples that were disoccluded (1 = not in the previous frame).
+      int total = motionValid + motionBlocked;
+      float2 mv = motionValid > 0 ? motionSum / float(motionValid) : float2(0, 0);
+      float disocc = total > 0 ? float(motionBlocked) / float(total) : 1.0;
+      dbg = float3(0.5 + 0.5 * mv.x / iResolution.x, 0.5 + 0.5 * mv.y / iResolution.y, disocc);
     }
     else if (aov == 19) {
       // Relative standard error sqrt(var / N) / mean: a direct measure of
