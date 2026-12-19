@@ -290,7 +290,7 @@ function Add-Annulus($b, [int]$segs, [double]$y, [double]$inner, [double]$outer)
 # Glass tumbler dimensions (meters, local y from base bottom).
 $segs = 64
 $rOutBot = 0.0375; $rOutTop = 0.0420
-$rInBot = 0.0340; $rInTop = 0.0385
+$rInBot = 0.0300; $rInTop = 0.0385
 $height = 0.118; $baseThick = 0.013
 
 $glass = New-Builder
