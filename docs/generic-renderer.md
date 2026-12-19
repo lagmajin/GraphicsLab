@@ -206,7 +206,8 @@ JSON の例。実装ではメッシュは外部アセット（glTF/OBJ/自前バ
   `iMouse.z` に載せて 1 = コースティクスのみ、2 = ワールド法線、3 = 深度、
   4 = 主ヒットのアルベド、5 = 水中グリッドの断面を出す。
   デノイズは `tools/denoise.ps1` が法線/深度 AOV をガイドにした
-  ジョイントバイラテラル（カラー差・法線差・深度差の重み）で行う:
+  ジョイントバイラテラルの à-trous ピラミッド（5 反復、タップ間隔を 2 倍ずつ、
+  既定 sigma 0.2 / 0.18 / 0.06。`-Method bilateral` で単発版も選べる）で行う:
   `.\tools\denoise.ps1 -Color captures\dn_0.png -Normal captures\dn_2.png -Depth captures\dn_3.png -Out captures\dn_0_denoised.png`
   （OIDN のような学習ベースではなく、依存なしの軽量版）。
   台座は UV 付きの箱メッシュ（面ごとにメートル単位の UV）にしてあり、

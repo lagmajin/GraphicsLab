@@ -1,10 +1,12 @@
-param(
+﻿param(
   [Parameter(Mandatory = $true)][string]$Color,
   [string]$Normal = "",
   [string]$Depth = "",
   [string]$Out = "",
   [int]$Radius = 2,
-  [double]$SigmaColor = 0.12,
+  [int]$Iterations = 5,
+  [ValidateSet("atrous", "bilateral")][string]$Method = "atrous",
+  [double]$SigmaColor = 0.2,
   [double]$SigmaNormal = 0.18,
   [double]$SigmaDepth = 0.06
 )
@@ -32,6 +34,51 @@ Add-Type -TypeDefinition @"
 using System;
 
 public static class AovBilateral {
+  // A-trous (wavelet) bilateral pyramid: each iteration doubles the tap
+  // spacing, so 4 iterations cover a 33-pixel support at O(9 taps) per pixel.
+  public static byte[] ATrous(byte[] color, int w, int h, int iterations,
+                              byte[] normal, byte[] depth,
+                              double sigmaColor, double sigmaNormal, double sigmaDepth) {
+    double[] k = { 1.0/16, 2.0/16, 1.0/16, 2.0/16, 4.0/16, 2.0/16, 1.0/16, 2.0/16, 1.0/16 };
+    double sc2 = 2.0 * sigmaColor * sigmaColor;
+    byte[] cur = (byte[])color.Clone();
+    for (int it = 0; it < iterations; ++it) {
+      int step = 1 << it;
+      byte[] next = new byte[cur.Length];
+      for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+          int i = (y * w + x) * 4;
+          double r = 0, g = 0, b = 0, ws = 0;
+          int ki = 0;
+          for (int dy = -1; dy <= 1; ++dy) {
+            int yy = y + dy * step; if (yy < 0) yy = 0; if (yy >= h) yy = h - 1;
+            for (int dx = -1; dx <= 1; ++dx, ++ki) {
+              int xx = x + dx * step; if (xx < 0) xx = 0; if (xx >= w) xx = w - 1;
+              int j = (yy * w + xx) * 4;
+              double wgt = k[ki];
+              double dr = cur[j] - cur[i], dg = cur[j + 1] - cur[i + 1], db = cur[j + 2] - cur[i + 2];
+              wgt *= Math.Exp(-(dr * dr + dg * dg + db * db) / (255.0 * 255.0 * sc2));
+              if (normal != null) {
+                double nx = normal[j] - normal[i], ny = normal[j + 1] - normal[i + 1], nz = normal[j + 2] - normal[i + 2];
+                wgt *= W((nx * nx + ny * ny + nz * nz) / (255.0 * 255.0), sigmaNormal);
+              }
+              if (depth != null) {
+                double dd = (depth[j] - depth[i]) / 255.0;
+                wgt *= W(dd * dd, sigmaDepth);
+              }
+              r += cur[j] * wgt; g += cur[j + 1] * wgt; b += cur[j + 2] * wgt; ws += wgt;
+            }
+          }
+          next[i] = (byte)Math.Min(255.0, Math.Max(0.0, r / ws));
+          next[i + 1] = (byte)Math.Min(255.0, Math.Max(0.0, g / ws));
+          next[i + 2] = (byte)Math.Min(255.0, Math.Max(0.0, b / ws));
+          next[i + 3] = cur[i + 3];
+        }
+      }
+      cur = next;
+    }
+    return cur;
+  }
   static double W(double d2, double sigma) { return Math.Exp(-d2 / (2.0 * sigma * sigma)); }
 
   public static byte[] Run(byte[] color, int w, int h, int radius,
@@ -97,9 +144,15 @@ foreach ($pair in @(@($n, "normal"), @($d, "depth"))) {
 
 $nBytes = $null; if ($null -ne $n) { $nBytes = $n.bytes }
 $dBytes = $null; if ($null -ne $d) { $dBytes = $d.bytes }
-$outBytes = [AovBilateral]::Run($c.bytes, $c.w, $c.h, $Radius,
-                               $nBytes, $dBytes,
-                               $SigmaColor, $SigmaNormal, $SigmaDepth)
+if ($Method -eq "bilateral") {
+  $outBytes = [AovBilateral]::Run($c.bytes, $c.w, $c.h, $Radius,
+                                 $nBytes, $dBytes,
+                                 $SigmaColor, $SigmaNormal, $SigmaDepth)
+} else {
+  $outBytes = [AovBilateral]::ATrous($c.bytes, $c.w, $c.h, $Iterations,
+                                    $nBytes, $dBytes,
+                                    $SigmaColor, $SigmaNormal, $SigmaDepth)
+}
 
 $outBmp = New-Object System.Drawing.Bitmap $c.w, $c.h, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
 try {
@@ -108,4 +161,4 @@ try {
   try { [Runtime.InteropServices.Marshal]::Copy($outBytes, 0, $data.Scan0, $outBytes.Length) } finally { $outBmp.UnlockBits($data) }
   $outBmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
 } finally { $outBmp.Dispose() }
-Write-Host "denoised $colorPath -> $Out ($($c.w)x$($c.h), radius $Radius, guides: $(if($n){'normal '})$(if($d){'depth'}))"
+Write-Host "denoised $colorPath -> $Out ($($c.w)x$($c.h), a-trous iterations $Iterations, guides: $(if($n){'normal '})$(if($d){'depth'}))"
