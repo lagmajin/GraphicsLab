@@ -782,7 +782,7 @@ RWStructuredBuffer<uint4> g_photonGrid : register(u7);
 #define UW_SHIFT 8.0  // and this far down-sun, where refracted photons land
 #define PHOTON_SCALE 600.0
 #define PHOTON_ORIGIN_SIZE 1.2
-#define PHOTONS_PER_PIXEL 32
+#define PHOTONS_PER_PIXEL 48
 // The caustic is physically normalized irradiance (same units as the sun's
 // intensity). Measured distribution over caustic pixels: p50/p90/p99 =
 // 19/29/35 x sun (DX12 and Vulkan agree within 3%). Matching p99 to the
@@ -790,7 +790,7 @@ RWStructuredBuffer<uint4> g_photonGrid : register(u7);
 // bleaches the surface because the distribution is compressed near the top.
 // Instead cap at a quarter of the local cosine-weighted sun radiance: derived
 // from the same analytic value, but keeping the caustic pattern readable.
-#define CAUSTIC_MAX_FRACTION 0.25
+#define CAUSTIC_MAX_FRACTION 0.5
 #define CAUSTIC_EXPOSURE 1.0
 
 float3 photonGridCenter() {
@@ -993,8 +993,16 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
       // micro-normal distribution. On the ocean the unresolved wave slope is
       // folded into the roughness, so the distant sea blurs its reflection
       // instead of turning into a perfect mirror.
-      float roughEff = saturate(max(m.rough, h.slopeRms * 0.45));
-      if (roughEff > 0.001) nf = sampleGgxNormal(nf, roughEff, seed);
+      float roughEff = saturate(max(m.rough, h.slopeRms * 0.85));
+      bool isOcean = h.object >= 0 && h.object < GEN_OBJECT_COUNT && g_objects[h.object].type == 3;
+      if (isOcean) {
+        // The prefiltered environment carries the unresolved wave slope, so
+        // no extra stochastic normal jitter is needed on the sea.
+        envCone = max(atan(h.slopeRms), m.rough * 0.85);
+      } else if (roughEff > 0.001) {
+        nf = sampleGgxNormal(nf, roughEff, seed);
+        envCone = 0;
+      }
       float cosI = saturate(-dot(rd, nf));
       float eta = entering ? 1.0 / m.ior : m.ior;
       float F = fresnelDielectric(cosI, eta);
@@ -1010,6 +1018,27 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
           mediumScatter = entering ? m.scatter : float3(0, 0, 0);
           throughDielectric = true;
           envCone = 0;
+        }
+      }
+      // Analytic GGX sun-glitter: a deterministic specular lobe along the
+      // mirror path of the sun, which forms the classic bright streak on the
+      // water. The cone-prefiltered sky above cannot produce this because the
+      // sun disk averaged over a wide cone is nearly zero.
+      if (isOcean && sunIdx >= 0) {
+        float3 sd = normalize(g_lights[sunIdx].direction);
+        float3 V = -rd;
+        float3 H = normalize(V + sd);
+        float NoH = saturate(dot(h.n, H));
+        float NoV = saturate(dot(h.n, V));
+        float NoL = saturate(dot(h.n, sd));
+        if (NoH > 0.0 && NoV > 0.0 && NoL > 0.0) {
+          float aRough = max(sqrt(roughEff), 0.03);
+          float D = D_GGX(h.n, H, aRough);
+          float G = G_Schlick(NoV, aRough) * G_Schlick(NoL, aRough);
+          float F = fresnelDielectric(NoV, 1.0 / max(m.ior, 1.0001));
+          float3 sunE = g_lights[sunIdx].color * g_lights[sunIdx].intensity *
+                        slAtmosphereSunTransmittance(a, h.p, sd);
+          radiance += throughput * F * D * G / (4.0 * max(NoV, 1e-3)) * sunE;
         }
       }
       // Foam: steep wave slopes break into whitecaps, lit by sun + ambient.
