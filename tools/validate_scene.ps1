@@ -1,4 +1,4 @@
-param(
+﻿param(
   [string]$Path = "scenes\still_life.json"
 )
 
@@ -69,13 +69,13 @@ function Resolve-ValidatedMaterial($m, [string]$label) {
       try {
         $mx = & $mtlxTool -Path $mxPath -Object
         foreach ($w in @($mx.warnings)) { if ($w) { Add-Warning "${label}.materialx ($rel): $w" } }
-        foreach ($f in @("albedo","metal","rough","emission","emissionStrength")) { $fields[$f] = $mx.$f }
+        foreach ($f in @("albedo","metal","rough","emission","emissionStrength","transmission","ior","absorption")) { if ($null -ne $mx.PSObject.Properties[$f]) { $fields[$f] = $mx.$f } }
       } catch {
         Add-Error "${label}.materialx: $($_.Exception.Message)"
       }
     }
   }
-  foreach ($f in @("albedo","metal","rough","emission","emissionStrength")) {
+  foreach ($f in @("albedo","metal","rough","emission","emissionStrength","transmission","ior","absorption")) {
     $prop = $m.PSObject.Properties[$f]
     if ($null -ne $prop -and $null -ne $prop.Value) { $fields[$f] = $prop.Value }
   }
@@ -94,6 +94,12 @@ if ($null -eq $scene.materials) { Add-Error "missing materials" } else {
     if ($null -ne $fields.emission) { if (-not (Assert-Vec3 $fields.emission "$label.emission")) { } }
     if ($null -ne $fields.metal -and ([double]$fields.metal -lt 0 -or [double]$fields.metal -gt 1)) { Add-Error "$label.metal must be 0..1" }
     if ($null -ne $fields.rough -and ([double]$fields.rough -lt 0 -or [double]$fields.rough -gt 1)) { Add-Error "$label.rough must be 0..1" }
+    if ($null -ne $fields.transmission -and ([double]$fields.transmission -lt 0 -or [double]$fields.transmission -gt 1)) { Add-Error "$label.transmission must be 0..1" }
+    if ($null -ne $fields.ior -and [double]$fields.ior -lt 1.0) { Add-Error "$label.ior must be >= 1.0" }
+    if ($null -ne $fields.absorption) {
+      $a = @($fields.absorption)
+      if ($a.Count -ne 3) { Add-Error "$label.absorption: expected 3" } else { foreach ($v in $a) { if ([double]$v -lt 0) { Add-Error "$label.absorption values must be >= 0" } } }
+    }
   }
 }
 
@@ -120,6 +126,9 @@ if ($null -eq $scene.objects) { Add-Error "missing objects" } else {
         if ($null -eq $o.normal) { Add-Error "$label.normal: missing" } else { $null = Assert-Vec3 $o.normal "$label.normal" }
         if ($null -eq $o.size) { Add-Error "$label.size: missing" } else { $s = @($o.size); if ($s.Count -ne 2) { Add-Error "$label.size: expected 2" } }
       }
+      "ocean" {
+        if ($null -eq $o.center) { Add-Error "$label.center: missing" } else { $null = Assert-Vec3 $o.center "$label.center" }
+      }
       "mesh" {
         if ([string]::IsNullOrWhiteSpace([string]$o.asset)) {
           Add-Error "${label}.asset: missing (mesh objects need a glTF asset path)"
@@ -138,7 +147,7 @@ if ($null -eq $scene.objects) { Add-Error "missing objects" } else {
         }
         Add-Warning "${label}: mesh is loaded as world-space triangles by the generator (no UV/texture/skinning yet)"
       }
-      default { Add-Error "$label.type: unsupported '$($o.type)' (sphere/box/plane/mesh)" }
+      default { Add-Error "$label.type: unsupported '$($o.type)' (sphere/box/plane/ocean/mesh)" }
     }
     if ($null -eq $o.material) { Add-Error "$label.material: missing" }
     elseif (-not (@($scene.materials.PSObject.Properties.Name) -contains $o.material)) {

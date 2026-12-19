@@ -1,0 +1,225 @@
+﻿param(
+  [string]$AssetDir = "scenes\assets",
+  [string]$SceneOut = "scenes\water_showcase.json"
+)
+
+# Generates the water test scene: a glass tumbler of water on a dark pier in
+# front of a procedural ocean under a low sunset sky. The cup and water volume
+# are authored as glTF meshes so the generic path tracer (31) renders them with
+# its dielectric refraction path. Re-run to regenerate assets and JSON:
+#   .\tools\make_water_scene.ps1
+
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+if (-not [IO.Path]::IsPathRooted($AssetDir)) { $AssetDir = Join-Path $root $AssetDir }
+if (-not [IO.Path]::IsPathRooted($SceneOut)) { $SceneOut = Join-Path $root $SceneOut }
+New-Item -ItemType Directory -Force -Path $AssetDir | Out-Null
+
+function Write-MeshBin([string]$name, $positions, $normals, $indices) {
+  $posBytes = New-Object byte[] ($positions.Count * 4)
+  [Buffer]::BlockCopy([single[]]$positions.ToArray(), 0, $posBytes, 0, $posBytes.Length)
+  $nrmBytes = New-Object byte[] ($normals.Count * 4)
+  [Buffer]::BlockCopy([single[]]$normals.ToArray(), 0, $nrmBytes, 0, $nrmBytes.Length)
+  $idxBytes = New-Object byte[] ($indices.Count * 4)
+  [Buffer]::BlockCopy([uint32[]]$indices.ToArray(), 0, $idxBytes, 0, $idxBytes.Length)
+  $all = New-Object byte[] ($posBytes.Length + $nrmBytes.Length + $idxBytes.Length)
+  [Buffer]::BlockCopy($posBytes, 0, $all, 0, $posBytes.Length)
+  [Buffer]::BlockCopy($nrmBytes, 0, $all, $posBytes.Length, $nrmBytes.Length)
+  [Buffer]::BlockCopy($idxBytes, 0, $all, $posBytes.Length + $nrmBytes.Length, $idxBytes.Length)
+  [IO.File]::WriteAllBytes((Join-Path $AssetDir "$name.bin"), $all)
+  return @{
+    PosBytes = $posBytes.Length
+    NrmBytes = $nrmBytes.Length
+    IdxBytes = $idxBytes.Length
+    Total = $all.Length
+    VertCount = [int]($positions.Count / 3)
+    IdxCount = $indices.Count
+  }
+}
+
+function Write-MeshGltf([string]$meshName, [string]$outName, $sizes, [double[]]$translation = @(0, 0, 0)) {
+  $gltf = @{
+    asset = @{ version = "2.0"; generator = "ShaderLab tools/make_water_scene.ps1" }
+    scene = 0
+    scenes = @(@{ nodes = @(0) })
+    nodes = @(@{ name = $outName; mesh = 0; translation = $translation })
+    meshes = @(@{ name = $meshName; primitives = @(@{ attributes = @{ POSITION = 0; NORMAL = 1 }; indices = 2; mode = 4 }) })
+    buffers = @(@{ uri = "$meshName.bin"; byteLength = $sizes.Total })
+    bufferViews = @(
+      @{ buffer = 0; byteOffset = 0; byteLength = $sizes.PosBytes; target = 34962 },
+      @{ buffer = 0; byteOffset = $sizes.PosBytes; byteLength = $sizes.NrmBytes; target = 34962 },
+      @{ buffer = 0; byteOffset = $sizes.PosBytes + $sizes.NrmBytes; byteLength = $sizes.IdxBytes; target = 34963 }
+    )
+    accessors = @(
+      @{ bufferView = 0; componentType = 5126; count = $sizes.VertCount; type = "VEC3" },
+      @{ bufferView = 1; componentType = 5126; count = $sizes.VertCount; type = "VEC3" },
+      @{ bufferView = 2; componentType = 5125; count = $sizes.IdxCount; type = "SCALAR" }
+    )
+  }
+  $gltf | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $AssetDir "$outName.gltf") -Encoding UTF8
+}
+
+function New-Builder {
+  return @{
+    Pos = New-Object System.Collections.Generic.List[float]
+    Nrm = New-Object System.Collections.Generic.List[float]
+    Idx = New-Object System.Collections.Generic.List[uint32]
+  }
+}
+
+function Add-Vertex($b, [double]$x, [double]$y, [double]$z, [double]$nx, [double]$ny, [double]$nz) {
+  $i = [uint32]($b.Pos.Count / 3)
+  $b.Pos.Add([single]$x); $b.Pos.Add([single]$y); $b.Pos.Add([single]$z)
+  $b.Nrm.Add([single]$nx); $b.Nrm.Add([single]$ny); $b.Nrm.Add([single]$nz)
+  return $i
+}
+
+function Add-Tri($b, [uint32]$a, [uint32]$bIdx, [uint32]$c) {
+  $b.Idx.Add($a); $b.Idx.Add($bIdx); $b.Idx.Add($c)
+}
+
+# Truncated-cone wall between two rings. Normals follow the profile slope.
+function Add-Wall($b, [int]$segs, [double]$y0, [double]$y1, [double]$r0, [double]$r1, [bool]$inward) {
+  $dr = ($r1 - $r0) / ($y1 - $y0)
+  $len = [Math]::Sqrt(1.0 + $dr * $dr)
+  $bottom = @(); $top = @()
+  for ($s = 0; $s -le $segs; $s++) {
+    $a = 2.0 * [Math]::PI * $s / $segs
+    $cx = [Math]::Cos($a); $sz = [Math]::Sin($a)
+    if ($inward) { $nx = -$cx / $len; $ny = $dr / $len; $nz = -$sz / $len }
+    else { $nx = $cx / $len; $ny = -$dr / $len; $nz = $sz / $len }
+    $bottom += Add-Vertex $b ($r0 * $cx) $y0 ($r0 * $sz) $nx $ny $nz
+    $top += Add-Vertex $b ($r1 * $cx) $y1 ($r1 * $sz) $nx $ny $nz
+  }
+  for ($s = 0; $s -lt $segs; $s++) {
+    $b0 = [uint32]$bottom[$s]; $t0 = [uint32]$top[$s]
+    $b1 = [uint32]$bottom[$s + 1]; $t1 = [uint32]$top[$s + 1]
+    Add-Tri $b $b0 $t0 $b1
+    Add-Tri $b $b1 $t0 $t1
+  }
+}
+
+# Flat disc facing +Y (ny=1) or -Y (ny=-1).
+function Add-Disc($b, [int]$segs, [double]$y, [double]$radius, [double]$ny) {
+  $c = Add-Vertex $b 0.0 $y 0.0 0.0 $ny 0.0
+  $ring = @()
+  for ($s = 0; $s -le $segs; $s++) {
+    $a = 2.0 * [Math]::PI * $s / $segs
+    $ring += Add-Vertex $b ($radius * [Math]::Cos($a)) $y ($radius * [Math]::Sin($a)) 0.0 $ny 0.0
+  }
+  for ($s = 0; $s -lt $segs; $s++) {
+    Add-Tri $b $c ([uint32]$ring[$s + 1]) ([uint32]$ring[$s])
+  }
+}
+
+# Flat annulus between inner and outer radius, facing +Y.
+function Add-Annulus($b, [int]$segs, [double]$y, [double]$inner, [double]$outer) {
+  $inRing = @(); $outRing = @()
+  for ($s = 0; $s -le $segs; $s++) {
+    $a = 2.0 * [Math]::PI * $s / $segs
+    $cx = [Math]::Cos($a); $sz = [Math]::Sin($a)
+    $inRing += Add-Vertex $b ($inner * $cx) $y ($inner * $sz) 0.0 1.0 0.0
+    $outRing += Add-Vertex $b ($outer * $cx) $y ($outer * $sz) 0.0 1.0 0.0
+  }
+  for ($s = 0; $s -lt $segs; $s++) {
+    $i0 = [uint32]$inRing[$s]; $i1 = [uint32]$inRing[$s + 1]
+    $o0 = [uint32]$outRing[$s]; $o1 = [uint32]$outRing[$s + 1]
+    Add-Tri $b $i0 $o0 $i1
+    Add-Tri $b $i1 $o0 $o1
+  }
+}
+
+# Glass tumbler dimensions (meters, local y from base bottom).
+$segs = 64
+$rOutBot = 0.0375; $rOutTop = 0.0420
+$rInBot = 0.0340; $rInTop = 0.0385
+$height = 0.118; $baseThick = 0.013
+
+$glass = New-Builder
+Add-Wall $glass $segs 0.0 $height $rOutBot $rOutTop $false
+Add-Disc $glass $segs 0.0 $rOutBot -1.0
+Add-Annulus $glass $segs $height $rInTop $rOutTop
+Add-Wall $glass $segs $baseThick $height $rInBot $rInTop $true
+Add-Disc $glass $segs $baseThick $rInBot 1.0
+$glassSizes = Write-MeshBin "glass_cup" $glass.Pos $glass.Nrm $glass.Idx
+
+# Water volume inside the glass: closed cylinder with a small air gap from the
+# glass walls so rays cross glass -> air -> water in a well-defined order.
+$gap = 0.0018
+$waterBottom = $baseThick + 0.0016
+$waterTop = $baseThick + 0.70 * ($height - $baseThick)
+$rInAt = { param([double]$y) return $rInBot + ($rInTop - $rInBot) * ($y - $baseThick) / ($height - $baseThick) }
+$rWaterBot = (& $rInAt $waterBottom) - $gap
+$rWaterTop = (& $rInAt $waterTop) - $gap
+
+$water = New-Builder
+Add-Wall $water $segs $waterBottom $waterTop $rWaterBot $rWaterTop $false
+Add-Disc $water $segs $waterBottom $rWaterBot -1.0
+Add-Disc $water $segs $waterTop $rWaterTop 1.0
+$waterSizes = Write-MeshBin "water_in_glass" $water.Pos $water.Nrm $water.Idx
+
+# World placement: glass sits near the back edge of the pier.
+$tableTop = 0.55
+$glassPos = @(-0.12, $tableTop, -0.02)
+Write-MeshGltf "glass_cup" "glass_cup" $glassSizes $glassPos
+Write-MeshGltf "water_in_glass" "water_in_glass" $waterSizes $glassPos
+
+$sunDir = @(0.34, 0.22, 1.0)
+$scene = [ordered]@{
+  version = 1
+  units = "meter"
+  up = @(0, 1, 0)
+  camera = [ordered]@{
+    position = @(0.0, 0.72, -0.58)
+    target = @(0.0, 0.51, 1.42)
+    up = @(0, 1, 0)
+    focalLengthMm = 32.0
+    sensorHeightMm = 24.0
+    fNumber = 2.4
+    focusDistance = 0.60
+    exposureEV100 = 2.6
+    exposureComp = 0.0
+    shutterAngle = 180.0
+  }
+  environment = [ordered]@{
+    type = "atmosphere"
+    rayleighScattering = @(5.8e-6, 13.5e-6, 33.1e-6)
+    mieScattering = 4.2e-6
+    mieExtinction = 4.6e-6
+    mieAnisotropy = 0.76
+    sunDirection = $sunDir
+    sunIntensity = 55.0
+    steps = 32
+  }
+  materials = [ordered]@{
+    sea = [ordered]@{ albedo = @(0.02, 0.05, 0.06); metal = 0.0; rough = 0.05; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.333; absorption = @(0.42, 0.075, 0.035) }
+    water_cup = [ordered]@{ albedo = @(0.02, 0.06, 0.07); metal = 0.0; rough = 0.02; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.333; absorption = @(3.0, 0.60, 0.28) }
+    glass = [ordered]@{ albedo = @(0.04, 0.06, 0.05); metal = 0.0; rough = 0.02; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.52; absorption = @(0.35, 0.12, 0.22) }
+    wood = [ordered]@{ albedo = @(0.16, 0.095, 0.05); metal = 0.0; rough = 0.42; emission = @(0, 0, 0); emissionStrength = 0.0 }
+    sand = [ordered]@{ albedo = @(0.52, 0.45, 0.32); metal = 0.0; rough = 0.90; emission = @(0, 0, 0); emissionStrength = 0.0 }
+  }
+  objects = @(
+    [ordered]@{ name = "ocean"; type = "ocean"; center = @(0, 0, 0); material = "sea" }
+    [ordered]@{ name = "seafloor"; type = "plane"; center = @(0, -4.0, 0); normal = @(0, 1, 0); size = @(400.0, 400.0); material = "sand" }
+    [ordered]@{ name = "plinth"; type = "box"; center = @(-0.12, 0.45, -0.02); size = @(0.46, 0.20, 0.46); material = "wood" }
+    [ordered]@{ name = "step"; type = "box"; center = @(-0.48, 0.30, -0.06); size = @(0.42, 0.60, 0.54); material = "wood" }
+    [ordered]@{ name = "glass_cup"; type = "mesh"; asset = "assets/glass_cup.gltf"; material = "glass" }
+    [ordered]@{ name = "water_in_glass"; type = "mesh"; asset = "assets/water_in_glass.gltf"; material = "water_cup" }
+  )
+  lights = @(
+    [ordered]@{ type = "sun"; direction = $sunDir; color = @(1.0, 0.93, 0.82); intensity = 55.0; angularRadius = 0.010 }
+    [ordered]@{ type = "ambient"; color = @(0.03, 0.045, 0.09); intensity = 1.0 }
+  )
+  volume = [ordered]@{
+    type = "height_fog"
+    density = 0.009
+    extinctionScale = 1.25
+    heightScale = 4.0
+    anisotropy = 0.60
+    color = @(1.0, 1.0, 1.0)
+  }
+  animation = [ordered]@{ fps = 24; duration = 0.0; time = 0.0 }
+}
+$scene | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $SceneOut -Encoding UTF8
+
+Write-Host "wrote $SceneOut (glass $($glass.Idx.Count / 3) tris, water $($water.Idx.Count / 3) tris)"

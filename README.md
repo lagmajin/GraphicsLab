@@ -1,4 +1,4 @@
-# GraphicsLab — DX12 / Vulkan シェーディング・シミュレーション実験環境
+﻿# GraphicsLab — DX12 / Vulkan シェーディング・シミュレーション実験環境
 
 [2D と薄層 3D の砂柱を比較する](tools/mpm/README.md#薄層-3d-の砂柱実験)　[薄層 3D の雪柱を計算する](tools/mpm/README.md#薄層-3d-の雪柱実験)　[高解像度 3D 雪 MPM](tools/mpm/README.md#高解像度-3d-雪-mpm)　[比較動画](https://shaderlab-sand-films.perfectmap4.chatgpt.site/#slab)
 
@@ -87,11 +87,11 @@ cbuffer Params : register(b0) {
 - `shaders/main.hlsl`（`examples/28_cinematic.hlsl`）— 物理カメラ・大気散乱・ゴッドレイ・ブルームの夕景デモ
 - `shaders/examples/29_studio.hlsl` — 銅とガラスの球のスタジオシーン
 - `shaders/examples/30_path_cinematic.hlsl` — 28 のパストレース版（多重バウンス GI、太陽円盤のソフトシャドウ、128 spp の静止画）
-- `shaders/examples/31_generic_path.hlsl` — JSON 生成シーン + PBR/point/ambient + 高さフォグの汎用パストレース（プロトタイプ）
+- `shaders/examples/31_generic_path.hlsl` — JSON 生成シーン + PBR/point/ambient + 大気/高さフォグ + 誘電体透過（ガラス/水）+ 解析的波面の海の汎用パストレース（プロトタイプ）
 
 ### 汎用レンダラ/シーン
 
-`docs/generic-renderer.md` に、シーンとレンダラを分離するアーキテクチャ（アセット/シーン記述、プロセッサ、GPU レンダラ、アプリ、検証）と実装段階を書いています。`scenes/still_life.json` はスキーマの例、`tools/validate_scene.ps1` は JSON のバリデータ（`.\tools\validate_scene.ps1` で実行）、`tools/gen_scene.ps1` は JSON から HLSL のシーン定数を生成します。プロトタイプとして `31_generic_path.hlsl` が生成済みインクルードを読み、sphere/box/plane + PBR + sun/point/ambient + atmosphere + height fog のパストレースを実行します（DX12/Vulkan 1103×641 で差 0.532）。本番のローダ/シーンバッファ/BVH/メッシュ取り込み/面積ライト/ボリュームの多重散乱は後続で、コード生成はプロトタイプに限定します。
+`docs/generic-renderer.md` に、シーンとレンダラを分離するアーキテクチャ（アセット/シーン記述、プロセッサ、GPU レンダラ、アプリ、検証）と実装段階を書いています。`scenes/still_life.json` はスキーマの例、`tools/validate_scene.ps1` は JSON のバリデータ（`.\tools\validate_scene.ps1` で実行）、`tools/gen_scene.ps1` は JSON から HLSL のシーン定数を生成します。プロトタイプとして `31_generic_path.hlsl` が生成済みインクルードを読み、sphere/box/plane/ocean/mesh + PBR + 誘電体透過（transmission/ior/Beer-Lambert 吸収）+ sun/point/ambient + atmosphere + height fog のパストレースを実行します（DX12/Vulkan 1103×641 で差 0.532）。本番のローダ/シーンバッファ/BVH/メッシュ取り込み/面積ライト/ボリュームの多重散乱は後続で、コード生成はプロトタイプに限定します。
 
 #### 汎用パストレース (31)
 
@@ -100,7 +100,7 @@ cbuffer Params : register(b0) {
 .\capture_headless.ps1 -Shader "shaders\examples\31_generic_path.hlsl" -Frames 1 -Width 900 -Height 560 -SS 1 -Out captures\generic.png
 ```
 
-31 は PBR 材質、太陽の円盤 NEE（4 標本）、点光（inverse-square + 影）、ambient、大気の空、高さフォグ（カメラ in-scatter + 光/バウンスの解析 transmittance）、128 spp/8 バウンス。メッシュ/UV/テクスチャ、面積ライト、光経路のボリューム in-scatter/多重散乱、デノイズ/時間蓄積は未実装。生成物は再生成が必要なので、JSON を編集したら `gen_scene.ps1` を再実行してください。
+31 は PBR 材質、太陽の円盤 NEE（4 標本）、点光（inverse-square + 影）、ambient、大気の空、高さフォグ（カメラ in-scatter + 光/バウンスの解析 transmittance）、128 spp/12 バウンス。オブジェクトにメッシュ/UV/テクスチャ、面積ライト、光経路のボリューム in-scatter/多重散乱、デノイズ/時間蓄積は未実装。生成物は再生成が必要なので、JSON を編集したら `gen_scene.ps1` を再実行してください。
 
 材質は JSON のインライン値のほか、`"materialx": "materials/copper.mtlx"` で MaterialX の `standard_surface` / `open_pbr_surface` / `gltf_pbr` を参照できます（パスはシーン JSON からの相対。定数と `constant`/`multiply`/`add`/`mix`/`clamp`/`convert` のノードグラフに対応、未対応入力は警告）。例は `scenes/mtlx_still_life.json`、変換ツールは `tools/mtlx_material.ps1`、MaterialX と Filament の参照整理は [docs/materialx-filament.md](docs/materialx-filament.md) を参照してください。
 
@@ -122,6 +122,15 @@ cbuffer Params : register(b0) {
 .\tools\make_complex_scene.ps1
 .\tools\validate_scene.ps1 -Path scenes\complex_showcase.json
 .\tools\gen_scene.ps1 -Scene scenes\complex_showcase.json -Out shaders\examples\scene_generated.hlsl
+```
+
+水のテストシーンは `scenes/water_showcase.json` です。`tools/make_water_scene.ps1` がガラスコップと水の閉じたメッシュ（glTF、512/256 三角形）を `scenes/assets/` に生成し、`ocean` プリミティブ（解析的な方向波の法線で水面を撹拌）、海底、低い太陽の大気散乱と高さフォグ、DOF 付きカメラで構成します。材質の任意フィールド `transmission`（0..1）、`ior`、`absorption`（1/m、内部での Beer-Lambert 吸収）でガラス/水を滑らかな誘電体としてパストレースします（影レイは誘電体を透過扱い、コースティクス集光は未実装）。
+
+```powershell
+.\tools\make_water_scene.ps1
+.\tools\validate_scene.ps1 -Path scenes\water_showcase.json
+.\tools\gen_scene.ps1 -Scene scenes\water_showcase.json -Out shaders\examples\scene_generated.hlsl
+.\capture_headless.ps1 -Shader "shaders\examples\31_generic_path.hlsl" -Frames 1 -Width 480 -Height 300 -SS 1 -Out captures\water_showcase.png
 ```
 
 ## 共通シェーダーライブラリ (`shaders/lib/`)

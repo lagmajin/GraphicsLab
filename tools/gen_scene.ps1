@@ -45,7 +45,7 @@ function Resolve-SceneMaterial($m, [string]$name) {
       $resolved[$f] = $mx.$f
     }
   }
-  foreach ($f in @("albedo", "metal", "rough", "emission", "emissionStrength")) {
+  foreach ($f in @("albedo", "metal", "rough", "emission", "emissionStrength", "transmission", "ior", "absorption")) {
     $v = Get-MaterialValue $m $f
     if ($null -ne $v) { $resolved[$f] = $v }
   }
@@ -54,10 +54,13 @@ function Resolve-SceneMaterial($m, [string]$name) {
       throw "material '$name': missing '$f' (set it inline or provide a materialx surfaceshader)"
     }
   }
+  if (-not $resolved.ContainsKey("transmission") -or $null -eq $resolved["transmission"]) { $resolved["transmission"] = 0.0 }
+  if (-not $resolved.ContainsKey("ior") -or $null -eq $resolved["ior"]) { $resolved["ior"] = 1.5 }
+  if (-not $resolved.ContainsKey("absorption") -or $null -eq $resolved["absorption"]) { $resolved["absorption"] = @(0.0, 0.0, 0.0) }
   return $resolved
 }
 
-$objectTypeMap = @{ "sphere" = 0; "box" = 1; "plane" = 2 }
+$objectTypeMap = @{ "sphere" = 0; "box" = 1; "plane" = 2; "ocean" = 3 }
 $lightTypeMap = @{ "sun" = 0; "point" = 1; "ambient" = 2 }
 
 $materialNames = @($root.materials.PSObject.Properties.Name)
@@ -137,12 +140,14 @@ foreach ($o in @($root.objects)) {
     }
     continue
   }
-  if (-not $objectTypeMap.ContainsKey($type)) { throw "unsupported object type '$type' in object $($o.name); supported: sphere/box/plane/mesh" }
+  if (-not $objectTypeMap.ContainsKey($type)) { throw "unsupported object type '$type' in object $($o.name); supported: sphere/box/plane/ocean/mesh" }
   $center = F3 $o.center
   if ($type -eq "sphere") {
     $objectLines.Add("  { $($objectTypeMap[$type]), $center, float3(0,0,0), $(Num $o.radius), float3(0,1,0), $mi }")
   } elseif ($type -eq "box") {
     $objectLines.Add("  { $($objectTypeMap[$type]), $center, $(F3 $o.size), 0, float3(0,1,0), $mi }")
+  } elseif ($type -eq "ocean") {
+    $objectLines.Add("  { 3, $center, float3(0,0,0), 0, float3(0,1,0), $mi }")
   } else {
     $objectLines.Add("  { $($objectTypeMap[$type]), $center, $(F3 $o.size), 0, $(F3 $o.normal), $mi }")
   }
@@ -202,7 +207,7 @@ try {
 $materialLines = New-Object System.Collections.Generic.List[string]
 foreach ($p in $root.materials.PSObject.Properties) {
   $m = Resolve-SceneMaterial $p.Value $p.Name
-  $materialLines.Add("  { $(F3 $m.albedo), $(Num $m.metal), $(Num $m.rough), $(F3 $m.emission), $(Num $m.emissionStrength) }")
+  $materialLines.Add("  { $(F3 $m.albedo), $(Num $m.metal), $(Num $m.rough), $(F3 $m.emission), $(Num $m.emissionStrength), $(Num $m.transmission), $(Num $m.ior), $(F3 $m.absorption) }")
 }
 
 $lightLines = New-Object System.Collections.Generic.List[string]
@@ -227,7 +232,7 @@ $sb = New-Object System.Text.StringBuilder
 [void]$sb.AppendLine("")
 [void]$sb.AppendLine("#define GEN_OBJECT_COUNT $($objectLines.Count)")
 [void]$sb.AppendLine("struct GenObject {")
-[void]$sb.AppendLine("  int type; // 0 sphere, 1 box (full size; shader halves), 2 plane (full size; shader halves)")
+[void]$sb.AppendLine("  int type; // 0 sphere, 1 box (full size; shader halves), 2 plane (full size; shader halves), 3 ocean")
 [void]$sb.AppendLine("  float3 center;")
 [void]$sb.AppendLine("  float3 size; // box full size, plane full size; z unused for plane")
 [void]$sb.AppendLine("  float radius;")
@@ -284,7 +289,7 @@ if ($objectLines.Count -gt 0) {
 [void]$sb.AppendLine("}")
 [void]$sb.AppendLine("")
 [void]$sb.AppendLine("#define GEN_MATERIAL_COUNT $(@($root.materials.PSObject.Properties).Count)")
-[void]$sb.AppendLine("struct GenMaterial { float3 albedo; float metal; float rough; float3 emission; float emissionStrength; };")
+[void]$sb.AppendLine("struct GenMaterial { float3 albedo; float metal; float rough; float3 emission; float emissionStrength; float transmission; float ior; float3 absorption; };")
 [void]$sb.AppendLine("static GenMaterial g_materials[GEN_MATERIAL_COUNT] = {")
 [void]$sb.AppendLine(($materialLines -join ",`n"))
 [void]$sb.AppendLine("};")

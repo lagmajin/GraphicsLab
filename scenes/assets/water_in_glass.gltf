@@ -1,0 +1,86 @@
+﻿{
+    "nodes":  [
+                  {
+                      "translation":  [
+                                          -0.12,
+                                          0.55,
+                                          -0.02
+                                      ],
+                      "name":  "water_in_glass",
+                      "mesh":  0
+                  }
+              ],
+    "bufferViews":  [
+                        {
+                            "byteLength":  3144,
+                            "byteOffset":  0,
+                            "target":  34962,
+                            "buffer":  0
+                        },
+                        {
+                            "byteLength":  3144,
+                            "byteOffset":  3144,
+                            "target":  34962,
+                            "buffer":  0
+                        },
+                        {
+                            "byteLength":  3072,
+                            "byteOffset":  6288,
+                            "target":  34963,
+                            "buffer":  0
+                        }
+                    ],
+    "meshes":  [
+                   {
+                       "name":  "water_in_glass",
+                       "primitives":  [
+                                          {
+                                              "attributes":  {
+                                                                 "NORMAL":  1,
+                                                                 "POSITION":  0
+                                                             },
+                                              "indices":  2,
+                                              "mode":  4
+                                          }
+                                      ]
+                   }
+               ],
+    "asset":  {
+                  "version":  "2.0",
+                  "generator":  "ShaderLab tools/make_water_scene.ps1"
+              },
+    "accessors":  [
+                      {
+                          "type":  "VEC3",
+                          "bufferView":  0,
+                          "count":  262,
+                          "componentType":  5126
+                      },
+                      {
+                          "type":  "VEC3",
+                          "bufferView":  1,
+                          "count":  262,
+                          "componentType":  5126
+                      },
+                      {
+                          "type":  "SCALAR",
+                          "bufferView":  2,
+                          "count":  768,
+                          "componentType":  5125
+                      }
+                  ],
+    "scenes":  [
+                   {
+                       "nodes":  [
+                                     0
+                                 ]
+                   }
+               ],
+    "buffers":  [
+                    {
+                        "uri":  "water_in_glass.bin",
+                        "byteLength":  9360
+                    }
+                ],
+    "scene":  0
+}

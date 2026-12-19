@@ -5,7 +5,7 @@
 
 #define GEN_OBJECT_COUNT 4
 struct GenObject {
-  int type; // 0 sphere, 1 box (full size; shader halves), 2 plane (full size; shader halves)
+  int type; // 0 sphere, 1 box (full size; shader halves), 2 plane (full size; shader halves), 3 ocean
   float3 center;
   float3 size; // box full size, plane full size; z unused for plane
   float radius;
@@ -61,12 +61,12 @@ GenBvhNode loadGenBvhNode(int i) {
 }
 
 #define GEN_MATERIAL_COUNT 4
-struct GenMaterial { float3 albedo; float metal; float rough; float3 emission; float emissionStrength; };
+struct GenMaterial { float3 albedo; float metal; float rough; float3 emission; float emissionStrength; float transmission; float ior; float3 absorption; };
 static GenMaterial g_materials[GEN_MATERIAL_COUNT] = {
-  { float3(0.950000, 0.420000, 0.170000), 0.900000, 0.045000, float3(0.000000, 0.000000, 0.000000), 0.000000 },
-  { float3(0.035000, 0.330000, 0.360000), 0.350000, 0.040000, float3(0.000000, 0.000000, 0.000000), 0.000000 },
-  { float3(0.105000, 0.098000, 0.086000), 0.000000, 0.820000, float3(0.000000, 0.000000, 0.000000), 0.000000 },
-  { float3(0.038000, 0.033000, 0.028000), 0.000000, 0.055000, float3(0.000000, 0.000000, 0.000000), 0.000000 }
+  { float3(0.950000, 0.420000, 0.170000), 0.900000, 0.045000, float3(0.000000, 0.000000, 0.000000), 0.000000, 0.000000, 1.500000, float3(0.000000, 0.000000, 0.000000) },
+  { float3(0.035000, 0.330000, 0.360000), 0.350000, 0.040000, float3(0.000000, 0.000000, 0.000000), 0.000000, 0.000000, 1.500000, float3(0.000000, 0.000000, 0.000000) },
+  { float3(0.105000, 0.098000, 0.086000), 0.000000, 0.820000, float3(0.000000, 0.000000, 0.000000), 0.000000, 0.000000, 1.500000, float3(0.000000, 0.000000, 0.000000) },
+  { float3(0.038000, 0.033000, 0.028000), 0.000000, 0.055000, float3(0.000000, 0.000000, 0.000000), 0.000000, 0.000000, 1.500000, float3(0.000000, 0.000000, 0.000000) }
 };
 
 #define GEN_LIGHT_COUNT 3

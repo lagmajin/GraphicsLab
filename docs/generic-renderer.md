@@ -1,4 +1,4 @@
-# 汎用レンダラのアーキテクチャ（Houdini/Blender クラスの CG 向け）
+﻿# 汎用レンダラのアーキテクチャ（Houdini/Blender クラスの CG 向け）
 
 これは 27/28/30 のようにシーンをシェーダーへ直書きする方向から、
 シーン内容（ジオメトリ、材質、ライト、カメラ、ボリューム、アニメーション）と
@@ -187,6 +187,11 @@ JSON の例。実装ではメッシュは外部アセット（glTF/OBJ/自前バ
   （金/銅）、MaterialX の gem/stone/ground、セラミック、発光球、太陽 + 色付き
   点光 2 つ + ambient、高さフォグ、薄レンズ DOF を含む。DX12/Vulkan の両方で
   480x300・128 spp が 10 秒前後で完走し、画像も一致する。
+- 水の検証シーンは `scenes/water_showcase.json`。`tools/make_water_scene.ps1` が
+  ガラスコップ（外壁/底面/縁/内壁/内底の閉じたメッシュ）と水（ガラス内壁から
+  1.8 mm の空気層を挟んだ閉じた円柱）を glTF で生成する。`ocean` 型は y=0 の
+  平面交差に複数の方向波（Gerstner 近似の法線摂動、距離で高周波をフェード）を
+  加え、誘電体として空の映り込み・太陽グリット・海底への屈折と吸収を描く。
 - 未対応: `.glb`、スパースアクセサ、スキニング、アニメーション、UV/テクスチャ、
   glTF マテリアルの自動取り込み（材質はシーン JSON 側で指定）、BVH の SAH
   構築やインスタンシング、GPU 上での構築。
@@ -197,8 +202,10 @@ JSON の例。実装ではメッシュは外部アセット（glTF/OBJ/自前バ
   パスはシーン JSON からの相対。`tools/mtlx_material.ps1` が `standard_surface` /
   `open_pbr_surface` / `gltf_pbr` と、定数・`multiply`/`add`/`mix`/`clamp`/`convert`
   のノードグラフを評価して `albedo`/`metal`/`rough`/`emission`/`emissionStrength` に
-  変換する。現行スキーマで表せない入力（IOR、transmission、coat、sheen など）は
+  変換する。現行スキーマで表せない入力（coat、sheen、MaterialX 側の IOR/transmission など）は
   無視してバリデータが WARN を出す。JSON 側の値は MaterialX の値を上書きできる。
+  JSON の材質は任意で `transmission`/`ior`/`absorption` を持て、31 は滑らかな
+  誘電体（Fresnel 反射/屈折の確率的選択 + 経路長の Beer-Lambert 吸収）として扱う。
 - 例: `scenes/mtlx_still_life.json` と `scenes/materials/*.mtlx`。
   検証は `tools/validate_scene.ps1`、生成は `tools/gen_scene.ps1`。
 - `mesh` オブジェクトは `"asset": "assets/cube.gltf"` で glTF 2.0 の三角形メッシュを
