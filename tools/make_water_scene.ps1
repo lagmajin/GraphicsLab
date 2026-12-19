@@ -204,6 +204,34 @@ function Add-BoxMesh($b, [double[]]$center, [double[]]$half) {
   }
 }
 
+# Domed disc (punt) around the Y axis. ny = -1 faces down (outer bottom),
+# ny = +1 faces up. The centre is lifted by `sag`, which turns the base into
+# a lens and focuses transmitted light into a ring.
+function Add-Dome($b, [int]$segs, [int]$rings, [double]$radius, [double]$yEdge, [double]$sag, [double]$ny) {
+  $rows = @()
+  for ($k = 0; $k -le $rings; $k++) {
+    $rr = $radius * $k / $rings
+    $y = $yEdge + $sag * (1.0 - ($rr / $radius) * ($rr / $radius))
+    $dydr = -2.0 * $sag * $rr / ($radius * $radius)
+    $nl = [Math]::Sqrt($dydr * $dydr + 1.0)
+    $row = @()
+    for ($s = 0; $s -le $segs; $s++) {
+      $a = 2.0 * [Math]::PI * $s / $segs
+      $cx = [Math]::Cos($a); $sz = [Math]::Sin($a)
+      $row += Add-Vertex $b ($rr * $cx) $y ($rr * $sz) (($dydr / $nl) * $cx) ($ny / $nl) (($dydr / $nl) * $sz)
+    }
+    $rows += ,$row
+  }
+  for ($k = 0; $k -lt $rings; $k++) {
+    for ($s = 0; $s -lt $segs; $s++) {
+      $a0 = [uint32]$rows[$k][$s]; $a1 = [uint32]$rows[$k][$s + 1]
+      $b0 = [uint32]$rows[$k + 1][$s]; $b1 = [uint32]$rows[$k + 1][$s + 1]
+      Add-Tri $b $a0 $b0 $a1
+      Add-Tri $b $a1 $b0 $b1
+    }
+  }
+}
+
 # Flat annulus between inner and outer radius, facing +Y.
 function Add-Annulus($b, [int]$segs, [double]$y, [double]$inner, [double]$outer) {
   $inRing = @(); $outRing = @()
@@ -229,7 +257,7 @@ $height = 0.118; $baseThick = 0.013
 
 $glass = New-Builder
 Add-Wall $glass $segs 0.0 $height $rOutBot $rOutTop $false
-Add-Disc $glass $segs 0.0 $rOutBot -1.0
+Add-Dome $glass $segs 12 $rOutBot 0.0 0.0035 -1.0
 Add-Annulus $glass $segs $height $rInTop $rOutTop
 Add-Wall $glass $segs $baseThick $height $rInBot $rInTop $true
 Add-Disc $glass $segs $baseThick $rInBot 1.0
