@@ -711,7 +711,13 @@ RWStructuredBuffer<uint4> g_photonGrid : register(u7);
 #define PHOTON_GRID_Z 192
 #define PHOTON_HALF float3(1.0, 0.5, 1.0)
 #define PHOTON_SCALE 60.0
+#define PHOTON_ORIGIN_SIZE 1.2
+#define PHOTONS_PER_PIXEL 16
 #define PHOTON_GATHER 0.00012
+// Artistic scaling of the physically normalized caustic irradiance. The exact
+// normalization puts the focus far above the tone-mapped range (real caustics
+// clip), so it is scaled down to keep the highlight readable.
+#define CAUSTIC_EXPOSURE 0.0005
 
 float3 photonGridCenter() {
   SlCamera cam = makeSceneCamera();
@@ -739,7 +745,14 @@ float3 photonGather(float3 p) {
     float w = (dx == 1 ? f.x : 1.0 - f.x) * (dy == 1 ? f.y : 1.0 - f.y) * (dz == 1 ? f.z : 1.0 - f.z);
     acc += float3(v.xyz) * w;
   }
-  return acc * PHOTON_GATHER;
+  // Physical normalization: each photon carries E_sun * A_origin / N_photons
+  // and deposits into a cell of volume dV, so irradiance = sum * power / dV.
+  float3 cell = PHOTON_HALF * 2.0 / float3(PHOTON_GRID_X, PHOTON_GRID_Y, PHOTON_GRID_Z);
+  float cellVol = cell.x * cell.y * cell.z;
+  float nPhotons = PHOTONS_PER_PIXEL * iResolution.x * iResolution.y;
+  float sunE = g_lights[findSunLight()].intensity;
+  float power = sunE * PHOTON_ORIGIN_SIZE * PHOTON_ORIGIN_SIZE / max(nPhotons, 1.0);
+  return acc / PHOTON_SCALE * power / cellVol * CAUSTIC_EXPOSURE;
 }
 float3 photonGatherTaps(float3 p) {
   // Four rotated taps at half a cell: softens the cell-scale edges of the
@@ -940,7 +953,6 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
 // the first diffuse hit. Runs as a fullscreen pixel shader because FL11.0
 // only allows UAV writes from the pixel (and compute) stage. The grid is
 // cleared by the backend before this draw, so the result is deterministic.
-#define PHOTONS_PER_PIXEL 16
 float4 PSPhoton(float4 pos : SV_POSITION) : SV_TARGET {
   int sunIdx = findSunLight();
   if (sunIdx < 0) return 0;
@@ -949,7 +961,12 @@ float4 PSPhoton(float4 pos : SV_POSITION) : SV_TARGET {
   GenLight sun = g_lights[sunIdx];
   float3 Ld = normalize(sun.direction);
   float3 Ls = sampleSunDisk(Ld, sun.angularRadius, seed);
-  float3 ro = photonGridCenter() + Ls * 5.0; // start above, travelling toward the sun
+  // Photons enter over an area (not all through one point), so the deposit is
+  // the true image of the sunlit area through the glass, not a point image.
+  float3 right = normalize(cross(Ls, abs(Ls.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0)));
+  float3 upv = cross(right, Ls);
+  float2 q2 = random2(seed) - 0.5;
+  float3 ro = photonGridCenter() + Ls * 5.0 + (right * q2.x + upv * q2.y) * PHOTON_ORIGIN_SIZE;
   float3 rd = -Ls;
   float3 power = 1;
   [loop] for (int b = 0; b < 10; ++b) {
