@@ -75,6 +75,18 @@ int findAmbientLight() {
     if (g_lights[i].type == 2) return i;
   return -1;
 }
+int findPointLight() {
+  [loop] for (int i = 0; i < GEN_LIGHT_COUNT; ++i)
+    if (g_lights[i].type == 1) return i;
+  return -1;
+}
+// Uniform direction on the unit sphere (for photon emission from a point).
+float3 sampleSphereDir(inout uint seed) {
+  float z = 1.0 - 2.0 * uniform01(seed);
+  float phi = 2.0 * PI_F * uniform01(seed);
+  float r = sqrt(max(1.0 - z * z, 0.0));
+  return float3(r * cos(phi), z, r * sin(phi));
+}
 
 SlCamera makeSceneCamera() {
   SlCamera c;
@@ -911,8 +923,15 @@ float3 photonGather(float3 p) {
   float3 cell = halfExt * 2.0 / float3(dims);
   float cellVol = cell.x * cell.y * cell.z;
   float nPhotons = PHOTONS_PER_PIXEL * iResolution.x * iResolution.y;
-  float sunE = g_lights[findSunLight()].intensity;
-  float power = sunE * PHOTON_ORIGIN_SIZE * PHOTON_ORIGIN_SIZE / max(nPhotons, 1.0);
+  int si = findSunLight();
+  float power;
+  if (si >= 0) {
+    power = g_lights[si].intensity * PHOTON_ORIGIN_SIZE * PHOTON_ORIGIN_SIZE / max(nPhotons, 1.0);
+  } else {
+    // Point emitter: total emitted power is 4 pi * intensity.
+    int pi = findPointLight();
+    power = pi >= 0 ? 4.0 * PI_F * g_lights[pi].intensity / max(nPhotons, 1.0) : 0.0;
+  }
   return acc / PHOTON_SCALE * power / cellVol;
 }
 
@@ -923,7 +942,7 @@ float3 photonTapOffset(float3 p) {
   int3 dims; float3 center; float3 halfExt; uint offset;
   photonGridFor(p, dims, center, halfExt, offset);
   float n = PHOTONS_PER_PIXEL * iResolution.x * iResolution.y;
-  float spacing = sqrt(PHOTON_ORIGIN_SIZE * PHOTON_ORIGIN_SIZE / max(n, 1.0));
+  float spacing = findSunLight() >= 0 ? sqrt(PHOTON_ORIGIN_SIZE * PHOTON_ORIGIN_SIZE / max(n, 1.0)) : 0.0;
   float3 cell = halfExt * 2.0 / float3(dims);
   return max(cell * 0.3, spacing.xxx * 2.0);
 }
@@ -1296,19 +1315,28 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
 // cleared by the backend before this draw, so the result is deterministic.
 float4 PSPhoton(float4 pos : SV_POSITION) : SV_TARGET {
   int sunIdx = findSunLight();
-  if (sunIdx < 0) return 0;
+  int ptIdx = findPointLight();
+  if (sunIdx < 0 && ptIdx < 0) return 0;
   [loop] for (int pk = 0; pk < PHOTONS_PER_PIXEL; ++pk) {
   uint seed = hash(asuint(pos.x) * 1973u + asuint(pos.y) * 9277u + uint(pk) * 26699u + 0x9e3779b9u);
-  GenLight sun = g_lights[sunIdx];
-  float3 Ld = normalize(sun.direction);
-  float3 Ls = sampleSunDisk(Ld, sun.angularRadius, seed);
-  // Photons enter over an area (not all through one point), so the deposit is
-  // the true image of the sunlit area through the glass, not a point image.
-  float3 right = normalize(cross(Ls, abs(Ls.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0)));
-  float3 upv = cross(right, Ls);
-  float2 q2 = random2(seed) - 0.5;
-  float3 ro = photonGridCenter() + Ls * 5.0 + (right * q2.x + upv * q2.y) * PHOTON_ORIGIN_SIZE;
-  float3 rd = -Ls;
+  float3 ro, rd;
+  if (sunIdx >= 0) {
+    GenLight sun = g_lights[sunIdx];
+    float3 Ld = normalize(sun.direction);
+    float3 Ls = sampleSunDisk(Ld, sun.angularRadius, seed);
+    // Photons enter over an area (not all through one point), so the deposit is
+    // the true image of the sunlit area through the glass, not a point image.
+    float3 right = normalize(cross(Ls, abs(Ls.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0)));
+    float3 upv = cross(right, Ls);
+    float2 q2 = random2(seed) - 0.5;
+    ro = photonGridCenter() + Ls * 5.0 + (right * q2.x + upv * q2.y) * PHOTON_ORIGIN_SIZE;
+    rd = -Ls;
+  } else {
+    // Point emitter: photons start at the light and go uniformly in all
+    // directions (total power 4 pi * intensity).
+    ro = g_lights[ptIdx].position;
+    rd = sampleSphereDir(seed);
+  }
   float3 power = 1;
   float3 mediumExt = 0; // extinction of the medium the photon is currently in
   // Only photons that went through a specular (glass/water) surface are
@@ -1452,7 +1480,8 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
   if (aov != 0) {
     float3 dbg = 0;
     if (aov == 1) { // caustic irradiance at the first opaque hit, relative to the sun
-      float3 e = primaryCaustic / max(g_lights[findSunLight()].intensity, 1e-3);
+      int si = findSunLight();
+      float3 e = primaryCaustic / max(si >= 0 ? g_lights[si].intensity : 1.0, 1e-3);
       // Reinhard instead of a hard divisor: the axial spike reaches tens of suns
       // and must not clip. Invert as e = y / (1 - y).
       dbg = e / (1.0 + e);
