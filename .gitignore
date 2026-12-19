@@ -15,3 +15,5 @@ tools/denoise.exe
 
 # Python simulation tools
 __pycache__/
+
+tools/oidn/

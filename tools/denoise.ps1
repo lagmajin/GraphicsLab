@@ -2,10 +2,13 @@
   [Parameter(Mandatory = $true)][string]$Color,
   [string]$Normal = "",
   [string]$Depth = "",
+  [string]$Albedo = "",
   [string]$Out = "",
   [int]$Radius = 2,
   [int]$Iterations = 5,
-  [ValidateSet("atrous", "bilateral")][string]$Method = "atrous",
+  [ValidateSet("atrous", "bilateral", "oidn")][string]$Method = "atrous",
+  [string]$OidnBin = "",
+  [switch]$OidnSrgb,
   [double]$SigmaColor = 0.2,
   [double]$SigmaNormal = 0.18,
   [double]$SigmaDepth = 0.06
@@ -27,11 +30,13 @@ function Resolve-PathArg([string]$p) {
 $colorPath = Resolve-PathArg $Color
 $normalPath = Resolve-PathArg $Normal
 $depthPath = Resolve-PathArg $Depth
+$albedoPath = Resolve-PathArg $Albedo
 if ([string]::IsNullOrWhiteSpace($Out)) { $Out = Join-Path ([IO.Path]::GetDirectoryName($colorPath)) ([IO.Path]::GetFileNameWithoutExtension($colorPath) + "_denoised.png") }
 
 Add-Type -AssemblyName System.Drawing
 Add-Type -TypeDefinition @"
 using System;
+using System.Runtime.InteropServices;
 
 public static class AovBilateral {
   // A-trous (wavelet) bilateral pyramid: each iteration doubles the tap
@@ -117,6 +122,105 @@ public static class AovBilateral {
     return dst;
   }
 }
+
+// Minimal P/Invoke wrapper around the Open Image Denoise C API (RT filter).
+// oidn is fetched by tools/get_oidn.ps1; the DLL and its dependencies live in
+// tools/oidn/bin, which is added to the loader search path at runtime.
+public static class OidnDenoise {
+  const string Dll = "OpenImageDenoise.dll";
+  [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern bool SetDllDirectory(string path);
+  [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+  static extern IntPtr oidnNewDevice(int type);
+  [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+  static extern void oidnCommitDevice(IntPtr device);
+  [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+  static extern IntPtr oidnNewFilter(IntPtr device, [MarshalAs(UnmanagedType.LPStr)] string type);
+  [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+  static extern void oidnSetSharedFilterImage(IntPtr filter, [MarshalAs(UnmanagedType.LPStr)] string name,
+      IntPtr ptr, int format, UIntPtr width, UIntPtr height, UIntPtr byteOffset, UIntPtr bytePixelStride, UIntPtr byteRowStride);
+  [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+  static extern void oidnSetFilterBool(IntPtr filter, [MarshalAs(UnmanagedType.LPStr)] string name, bool value);
+  [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+  static extern void oidnCommitFilter(IntPtr filter);
+  [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+  static extern void oidnExecuteFilter(IntPtr filter);
+  [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+  static extern void oidnReleaseFilter(IntPtr filter);
+  [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+  static extern void oidnReleaseDevice(IntPtr device);
+  [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+  static extern int oidnGetDeviceError(IntPtr device, out IntPtr message);
+
+  public static void SetPath(string dir) { SetDllDirectory(dir); }
+
+  public static byte[] Run(byte[] color, int w, int h, byte[] normal, byte[] albedo, bool srgb) {
+    int n = w * h;
+    float[] c = new float[n * 3], o = new float[n * 3];
+    for (int i = 0; i < n; ++i) {
+      c[i * 3] = color[i * 4 + 2] / 255f;
+      c[i * 3 + 1] = color[i * 4 + 1] / 255f;
+      c[i * 3 + 2] = color[i * 4] / 255f;
+    }
+    float[] nm = null;
+    if (normal != null) {
+      nm = new float[n * 3];
+      for (int i = 0; i < n; ++i) {
+        nm[i * 3] = normal[i * 4 + 2] / 127.5f - 1f;
+        nm[i * 3 + 1] = normal[i * 4 + 1] / 127.5f - 1f;
+        nm[i * 3 + 2] = normal[i * 4] / 127.5f - 1f;
+      }
+    }
+    float[] am = null;
+    if (albedo != null) {
+      am = new float[n * 3];
+      for (int i = 0; i < n; ++i) {
+        am[i * 3] = albedo[i * 4 + 2] / 255f;
+        am[i * 3 + 1] = albedo[i * 4 + 1] / 255f;
+        am[i * 3 + 2] = albedo[i * 4] / 255f;
+      }
+    }
+    IntPtr dev = oidnNewDevice(1); // OIDN_DEVICE_TYPE_CPU
+    oidnCommitDevice(dev);
+    IntPtr f = oidnNewFilter(dev, "RT");
+    GCHandle hc = GCHandle.Alloc(c, GCHandleType.Pinned);
+    GCHandle ho = GCHandle.Alloc(o, GCHandleType.Pinned);
+    GCHandle hn = default(GCHandle);
+    GCHandle ha = default(GCHandle);
+    try {
+      oidnSetSharedFilterImage(f, "color", hc.AddrOfPinnedObject(), 3, (UIntPtr)w, (UIntPtr)h, UIntPtr.Zero, UIntPtr.Zero, UIntPtr.Zero);
+      if (nm != null) {
+        hn = GCHandle.Alloc(nm, GCHandleType.Pinned);
+        oidnSetSharedFilterImage(f, "normal", hn.AddrOfPinnedObject(), 3, (UIntPtr)w, (UIntPtr)h, UIntPtr.Zero, UIntPtr.Zero, UIntPtr.Zero);
+      }
+      if (am != null) {
+        ha = GCHandle.Alloc(am, GCHandleType.Pinned);
+        oidnSetSharedFilterImage(f, "albedo", ha.AddrOfPinnedObject(), 3, (UIntPtr)w, (UIntPtr)h, UIntPtr.Zero, UIntPtr.Zero, UIntPtr.Zero);
+      }
+      oidnSetSharedFilterImage(f, "output", ho.AddrOfPinnedObject(), 3, (UIntPtr)w, (UIntPtr)h, UIntPtr.Zero, UIntPtr.Zero, UIntPtr.Zero);
+      if (srgb) oidnSetFilterBool(f, "srgb", true);
+      oidnCommitFilter(f);
+      oidnExecuteFilter(f);
+      IntPtr msg;
+      int err = oidnGetDeviceError(dev, out msg);
+      if (err != 0) throw new Exception("OIDN error " + err + ": " + (msg == IntPtr.Zero ? "(no message)" : Marshal.PtrToStringAnsi(msg)));
+    } finally {
+      if (hn.IsAllocated) hn.Free();
+      if (ha.IsAllocated) ha.Free();
+      ho.Free(); hc.Free();
+      oidnReleaseFilter(f);
+      oidnReleaseDevice(dev);
+    }
+    byte[] res = new byte[color.Length];
+    for (int i = 0; i < n; ++i) {
+      res[i * 4] = (byte)Math.Min(255.0, Math.Max(0.0, o[i * 3 + 2] * 255.0));
+      res[i * 4 + 1] = (byte)Math.Min(255.0, Math.Max(0.0, o[i * 3 + 1] * 255.0));
+      res[i * 4 + 2] = (byte)Math.Min(255.0, Math.Max(0.0, o[i * 3] * 255.0));
+      res[i * 4 + 3] = 255;
+    }
+    return res;
+  }
+}
 "@
 
 function Read-Rgba([string]$path) {
@@ -135,6 +239,7 @@ function Read-Rgba([string]$path) {
 $c = Read-Rgba $colorPath
 $n = if ($normalPath) { Read-Rgba $normalPath } else { $null }
 $d = if ($depthPath) { Read-Rgba $depthPath } else { $null }
+$alb = if ($albedoPath) { Read-Rgba $albedoPath } else { $null }
 foreach ($pair in @(@($n, "normal"), @($d, "depth"))) {
   $img = $pair[0]
   if ($null -ne $img -and ($img.w -ne $c.w -or $img.h -ne $c.h)) {
@@ -144,7 +249,15 @@ foreach ($pair in @(@($n, "normal"), @($d, "depth"))) {
 
 $nBytes = $null; if ($null -ne $n) { $nBytes = $n.bytes }
 $dBytes = $null; if ($null -ne $d) { $dBytes = $d.bytes }
-if ($Method -eq "bilateral") {
+$aBytes = $null; if ($null -ne $alb) { $aBytes = $alb.bytes }
+if ($Method -eq "oidn") {
+  if ([string]::IsNullOrWhiteSpace($OidnBin)) { $OidnBin = Join-Path $PSScriptRoot 'oidn\bin' }
+  if (-not (Test-Path -LiteralPath (Join-Path $OidnBin 'OpenImageDenoise.dll'))) {
+    throw "OIDN not found in $OidnBin - run .\tools\get_oidn.ps1 first"
+  }
+  [OidnDenoise]::SetPath((Resolve-Path -LiteralPath $OidnBin).Path)
+  $outBytes = [OidnDenoise]::Run($c.bytes, $c.w, $c.h, $nBytes, $aBytes, $OidnSrgb)
+} elseif ($Method -eq "bilateral") {
   $outBytes = [AovBilateral]::Run($c.bytes, $c.w, $c.h, $Radius,
                                  $nBytes, $dBytes,
                                  $SigmaColor, $SigmaNormal, $SigmaDepth)
@@ -161,4 +274,4 @@ try {
   try { [Runtime.InteropServices.Marshal]::Copy($outBytes, 0, $data.Scan0, $outBytes.Length) } finally { $outBmp.UnlockBits($data) }
   $outBmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
 } finally { $outBmp.Dispose() }
-Write-Host "denoised $colorPath -> $Out ($($c.w)x$($c.h), a-trous iterations $Iterations, guides: $(if($n){'normal '})$(if($d){'depth'}))"
+Write-Host "denoised $colorPath -> $Out ($($c.w)x$($c.h), method $Method, guides: $(if($n){'normal '})$(if($d){'depth'})$(if($alb){'albedo'}))"
