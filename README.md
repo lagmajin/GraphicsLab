@@ -1,4 +1,4 @@
-# ShaderLab — DX12 / Vulkan シェーディング実験環境
+# GraphicsLab — DX12 / Vulkan シェーディング・シミュレーション実験環境
 
 [2D と薄層 3D の砂柱を比較する](tools/mpm/README.md#薄層-3d-の砂柱実験)　[薄層 3D の雪柱を計算する](tools/mpm/README.md#薄層-3d-の雪柱実験)　[高解像度 3D 雪 MPM](tools/mpm/README.md#高解像度-3d-雪-mpm)　[比較動画](https://shaderlab-sand-films.perfectmap4.chatgpt.site/#slab)
 
