@@ -150,10 +150,25 @@ JSON の例。実装ではメッシュは外部アセット（glTF/OBJ/自前バ
 ```
 
 `type` の例: `sphere`（center/radius）、`box`（center/size）、
-`plane`（center/normal/size）、`mesh`（`asset` または `vertices`/`indices`、
-`transform`、`material`）。ライトは `sun`（方向/円盤角）、`point`（位置/
+`plane`（center/normal/size）、`mesh`（`asset` に glTF 2.0 `.gltf` パス、
+`material`）。ライトは `sun`（方向/円盤角）、`point`（位置/
 範囲/強度）、`area`（矩形/球、将来）、`ambient`/環境。ボリュームは
 `height_fog`、`uniform`、`texture`（VDB/3D texture、将来）。
+
+### メッシュ（glTF サブセット）
+
+- `mesh` オブジェクトは `asset` で `.gltf` を参照する（シーン JSON からの相対）。
+  `tools/gltf_mesh.ps1` が JSON `.gltf` / 外部 `.bin` / base64 data URI、
+  ノード階層（matrix または TRS）、`TRIANGLES` プリミティブ、
+  POSITION/NORMAL/indices を読み、ワールド座標の三角形へ展開する。
+  法線は逆転置行列で変換し、NORMAL が無ければ面法線を生成する。
+- `tools/gen_scene.ps1` は三角形を `GenTriangle g_triangles[]` として生成し、
+  `31_generic_path.hlsl` は総当たりの Möller–Trumbore 交差と重心補間法線で描く。
+  例: `scenes/gltf_still_life.json` は `still_life.json` の柱 box を
+  `scenes/assets/cube.gltf`（TRS 付き立方体メッシュ）に置き換えたもの。
+- 未対応: `.glb`、スパースアクセサ、スキニング、アニメーション、UV/テクスチャ、
+  glTF マテリアルの自動取り込み（材質はシーン JSON 側で指定）、高速化の BVH。
+  三角形数が多いシーンはまだ遅い。
 
 ## 材質入力（MaterialX）と Filament の参照
 
@@ -165,6 +180,8 @@ JSON の例。実装ではメッシュは外部アセット（glTF/OBJ/自前バ
   無視してバリデータが WARN を出す。JSON 側の値は MaterialX の値を上書きできる。
 - 例: `scenes/mtlx_still_life.json` と `scenes/materials/*.mtlx`。
   検証は `tools/validate_scene.ps1`、生成は `tools/gen_scene.ps1`。
+- `mesh` オブジェクトは `"asset": "assets/cube.gltf"` で glTF 2.0 の三角形メッシュを
+  取り込む（`tools/gltf_mesh.ps1`）。例: `scenes/gltf_still_life.json`。
 - MaterialX は材質データ/シェーディングモデルの参照、Filament はリアルタイム
   描画（PBR パラメータ、マテリアルバリアント、フレーム構成、トーンマップ）の
   参照として使う。どちらも中核のパストレース/ボリューム/物理カメラの参照では

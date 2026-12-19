@@ -8,7 +8,7 @@ ShaderLab の 4 本柱（シェーディング / ボリューム / レイトレ�
 
 | ライブラリ | ライセンス | 言語/形式 | 何に使うか |
 |---|---|---|---|
-| [cgltf](https://github.com/jkuhlmann/cgltf) | MIT | 単一ヘッダ C | 汎用レンダラ段階4の glTF 2.0 ローダ。メッシュ/UV/マテリアル/カメラ/ライトの取り込み。ShaderLab の C++ ハーネスへ追加しやすい |
+| [cgltf](https://github.com/jkuhlmann/cgltf) | MIT | 単一ヘッダ C | 汎用レンダラ段階4の glTF 2.0 ローダ。メッシュ/UV/マテリアル/カメラ/ライトの取り込み。ShaderLab の C++ ハーネスへ追加しやすい。プロトタイプは `tools/gltf_mesh.ps1` のサブセットで先行実装済み（`.gltf` + 三角形/ノード変換） |
 | [meshoptimizer](https://github.com/zeux/meshoptimizer) | MIT | C++ | メッシュ最適化・簡略化・圧縮。BVH/インスタンス化の前処理 |
 | [pbrt-v4](https://github.com/mmp/pbrt-v4) | Apache-2.0 | C++20 | BSDF/ボリューム/MIS/分光/薄レンズカメラの**参照実装兼オラクル**。30/31 の収束・エネルギー検証の比較対象 |
 | [Mitsuba 3](https://github.com/mitsuba-renderer/mitsuba3) | BSD-3-Clause | C++/Python | ボリューム輸送・ヌル衝突・分光・随伴法の参照。高さフォグ/多重散乱の検証に使える |

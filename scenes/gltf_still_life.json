@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "units": "meter",
+  "up": [0, 1, 0],
+  "camera": {
+    "position": [0.0, 1.15, -6.5],
+    "target": [0.0, 1.45, 1.0],
+    "up": [0, 1, 0],
+    "focalLengthMm": 38.0,
+    "sensorHeightMm": 24.0,
+    "fNumber": 2.8,
+    "focusDistance": 3.6,
+    "exposureEV100": 3.3,
+    "exposureComp": 0.0,
+    "shutterAngle": 180.0
+  },
+  "environment": {
+    "type": "atmosphere",
+    "rayleighScattering": [5.8e-6, 13.5e-6, 33.1e-6],
+    "mieScattering": 3.2e-6,
+    "mieExtinction": 3.6e-6,
+    "mieAnisotropy": 0.76,
+    "sunDirection": [-0.16, 0.10, 1.0],
+    "sunIntensity": 70.0,
+    "steps": 24
+  },
+  "materials": {
+    "copper": { "albedo": [0.95, 0.42, 0.17], "metal": 0.9, "rough": 0.045, "emission": [0, 0, 0], "emissionStrength": 0.0 },
+    "gem": { "materialx": "materials/gem.mtlx" },
+    "stone": { "materialx": "materials/stone.mtlx" },
+    "ground": { "materialx": "materials/ground.mtlx" }
+  },
+  "objects": [
+    { "name": "hero", "type": "sphere", "center": [-0.78, 0.98, -3.05], "radius": 0.40, "material": "copper", "transform": null },
+    { "name": "gem", "type": "sphere", "center": [0.95, 0.75, -2.85], "radius": 0.27, "material": "gem", "transform": null },
+    { "name": "pillar", "type": "mesh", "asset": "assets/cube.gltf", "material": "stone", "transform": null },
+    { "name": "floor", "type": "plane", "center": [0.0, 0.0, 0.0], "normal": [0, 1, 0], "size": [100.0, 100.0], "material": "ground", "transform": null }
+  ],
+  "lights": [
+    { "type": "sun", "direction": [-0.16, 0.10, 1.0], "color": [1.0, 1.0, 1.0], "intensity": 70.0, "angularRadius": 0.006 },
+    { "type": "point", "position": [-2.0, 3.0, 0.0], "color": [0.6, 0.7, 1.0], "intensity": 5.0, "radius": 0.0 },
+    { "type": "ambient", "color": [0.05, 0.08, 0.16], "intensity": 1.0 }
+  ],
+  "volume": {
+    "type": "height_fog",
+    "density": 0.018,
+    "extinctionScale": 1.35,
+    "heightScale": 2.4,
+    "anisotropy": 0.58,
+    "color": [1.0, 1.0, 1.0]
+  },
+  "animation": { "fps": 24, "duration": 0.0, "time": 0.0 }
+}

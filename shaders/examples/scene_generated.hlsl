@@ -19,6 +19,14 @@ static GenObject g_objects[GEN_OBJECT_COUNT] = {
   { 2, float3(0.000000, 0.000000, 0.000000), float3(100.000000, 100.000000, 0.000000), 0, float3(0.000000, 1.000000, 0.000000), 3 }
 };
 
+#define GEN_TRIANGLE_COUNT 0
+struct GenTriangle {
+  float3 p0; float3 p1; float3 p2;
+  float3 n0; float3 n1; float3 n2;
+  int material;
+};
+static GenTriangle g_triangles[1] = { { float3(0,0,0), float3(0,0,0), float3(0,0,0), float3(0,1,0), float3(0,1,0), float3(0,1,0), 0 } };
+
 #define GEN_MATERIAL_COUNT 4
 struct GenMaterial { float3 albedo; float metal; float rough; float3 emission; float emissionStrength; };
 static GenMaterial g_materials[GEN_MATERIAL_COUNT] = {

@@ -83,9 +83,8 @@ SlAtmosphere makeSceneAtmosphere() {
   return a;
 }
 
-Mat getMaterial(int obj) {
-  GenObject o = g_objects[obj];
-  GenMaterial m = g_materials[o.material];
+Mat getMaterial(int materialIndex) {
+  GenMaterial m = g_materials[materialIndex];
   Mat mat;
   mat.albedo = m.albedo;
   mat.metal = m.metal;
@@ -129,6 +128,26 @@ float hitPlane(float3 ro, float3 rd, float3 center, float3 n, out float3 normal)
   return t > 0.002 ? t : -1.0;
 }
 
+float hitTriangle(float3 ro, float3 rd, GenTriangle tri, out float3 n) {
+  float3 e1 = tri.p1 - tri.p0;
+  float3 e2 = tri.p2 - tri.p0;
+  float3 pvec = cross(rd, e2);
+  float det = dot(e1, pvec);
+  if (abs(det) < 1e-8) { n = tri.n0; return -1.0; }
+  float invDet = 1.0 / det;
+  float3 tvec = ro - tri.p0;
+  float u = dot(tvec, pvec) * invDet;
+  if (u < 0.0 || u > 1.0) { n = tri.n0; return -1.0; }
+  float3 qvec = cross(tvec, e1);
+  float v = dot(rd, qvec) * invDet;
+  if (v < 0.0 || u + v > 1.0) { n = tri.n0; return -1.0; }
+  float t = dot(e2, qvec) * invDet;
+  if (t <= 0.002) { n = tri.n0; return -1.0; }
+  float w = 1.0 - u - v;
+  n = normalize(w * tri.n0 + u * tri.n1 + v * tri.n2);
+  return t;
+}
+
 Hit traceScene(float3 ro, float3 rd, float time) {
   Hit h;
   h.t = 1e9; h.p = float3(0, 0, 0); h.n = float3(0, 1, 0); h.object = -1; h.material = -1;
@@ -146,6 +165,14 @@ Hit traceScene(float3 ro, float3 rd, float time) {
     }
     if (t > 0.0 && t < h.t) {
       h.t = t; h.object = i; h.material = o.material; h.p = ro + rd * t; h.n = n;
+    }
+  }
+  [loop] for (int ti = 0; ti < GEN_TRIANGLE_COUNT; ++ti) {
+    GenTriangle tri = g_triangles[ti];
+    float3 tn;
+    float tt = hitTriangle(ro, rd, tri, tn);
+    if (tt > 0.0 && tt < h.t) {
+      h.t = tt; h.object = GEN_OBJECT_COUNT + ti; h.material = tri.material; h.p = ro + rd * tt; h.n = tn;
     }
   }
   return h;
@@ -358,7 +385,7 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
       break;
     }
     if (bounce == 0) firstT = h.t;
-    Mat m = getMaterial(h.object);
+    Mat m = getMaterial(h.material);
     radiance += m.emission * m.emissionStrength;
     radiance += throughput * directLighting(h, m, -rd, a, time, seed);
 

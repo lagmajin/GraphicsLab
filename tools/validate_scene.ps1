@@ -56,6 +56,7 @@ if ($null -eq $env) { Add-Error "missing environment" } else {
 
 $sceneDir = Split-Path -Parent (Resolve-Path -LiteralPath $Path).Path
 $mtlxTool = Join-Path $PSScriptRoot "mtlx_material.ps1"
+$gltfTool = Join-Path $PSScriptRoot "gltf_mesh.ps1"
 
 function Resolve-ValidatedMaterial($m, [string]$label) {
   $fields = @{}
@@ -119,7 +120,24 @@ if ($null -eq $scene.objects) { Add-Error "missing objects" } else {
         if ($null -eq $o.normal) { Add-Error "$label.normal: missing" } else { $null = Assert-Vec3 $o.normal "$label.normal" }
         if ($null -eq $o.size) { Add-Error "$label.size: missing" } else { $s = @($o.size); if ($s.Count -ne 2) { Add-Error "$label.size: expected 2" } }
       }
-      "mesh" { Add-Warning "${label}: mesh support is planned; the validator accepts the schema but the first renderer may not load it" }
+      "mesh" {
+        if ([string]::IsNullOrWhiteSpace([string]$o.asset)) {
+          Add-Error "${label}.asset: missing (mesh objects need a glTF asset path)"
+        } else {
+          $assetPath = Join-Path $sceneDir ([string]$o.asset)
+          if (-not (Test-Path -LiteralPath $assetPath)) {
+            Add-Error "${label}.asset: glTF file not found: $($o.asset)"
+          } else {
+            try {
+              $tris = @(& $gltfTool -Path $assetPath)
+              if ($tris.Count -eq 0) { Add-Error "${label}.asset: no triangles in $($o.asset)" }
+            } catch {
+              Add-Error "${label}.asset: $($_.Exception.Message)"
+            }
+          }
+        }
+        Add-Warning "${label}: mesh is loaded as world-space triangles by the generator (no UV/texture/skinning yet)"
+      }
       default { Add-Error "$label.type: unsupported '$($o.type)' (sphere/box/plane/mesh)" }
     }
     if ($null -eq $o.material) { Add-Error "$label.material: missing" }

@@ -107,6 +107,13 @@ cbuffer Params : register(b0) {
 .\tools\gen_scene.ps1 -Scene scenes\mtlx_still_life.json -Out shaders\examples\scene_generated.hlsl
 ```
 
+31 は glTF 2.0 の三角形メッシュにも対応しています。`scenes/gltf_still_life.json` は柱を `scenes/assets/cube.gltf` に置き換えた例で、`tools/gltf_mesh.ps1` が `.gltf` の三角形・ノード変換（TRS/matrix）・法線を読み、`gen_scene.ps1` が三角形配列を生成します（`.glb`、UV/テクスチャ、スキニング、アニメーション、glTF 材質の自動取り込みは未対応。材質はシーン JSON 側で指定）。
+
+```powershell
+.\tools\validate_scene.ps1 -Path scenes\gltf_still_life.json
+.\tools\gen_scene.ps1 -Scene scenes\gltf_still_life.json -Out shaders\examples\scene_generated.hlsl
+```
+
 ## 共通シェーダーライブラリ (`shaders/lib/`)
 
 物理カメラ（薄レンズ被写界深度・EV100露出）、Rayleigh/Mie大気散乱、ボリューメトリック光条とスクリーンスペースのゴッドレイ、ブルーム、ACESトーンマップなどのポスト処理を、DXIL/SPIR-V両対応の再利用可能な `.hlsli` としてまとめています。関数一覧と組み込み手順は [shaders/lib/README.md](shaders/lib/README.md)、C++側の対応定数は `include/shaderlab/render_settings.h` を参照してください。

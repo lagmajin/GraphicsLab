@@ -24,6 +24,7 @@ if (-not (Test-Path -LiteralPath $Scene)) { throw "scene not found: $Scene" }
 $root = Get-Content -LiteralPath $Scene -Raw | ConvertFrom-Json
 $sceneDir = Split-Path -Parent (Resolve-Path -LiteralPath $Scene).Path
 $mtlxTool = Join-Path $PSScriptRoot "mtlx_material.ps1"
+$gltfTool = Join-Path $PSScriptRoot "gltf_mesh.ps1"
 
 function Get-MaterialValue($m, [string]$name) {
   $prop = $m.PSObject.Properties[$name]
@@ -60,13 +61,25 @@ $lightTypeMap = @{ "sun" = 0; "point" = 1; "ambient" = 2 }
 
 $materialNames = @($root.materials.PSObject.Properties.Name)
 $objectLines = New-Object System.Collections.Generic.List[string]
-$index = 0
+$triangleLines = New-Object System.Collections.Generic.List[string]
 foreach ($o in @($root.objects)) {
   $type = [string]$o.type
   if ([string]::IsNullOrWhiteSpace($type)) { throw "object '$($o.name)' has no type" }
-  if (-not $objectTypeMap.ContainsKey($type)) { throw "unsupported object type '$type' in object $($o.name); supported: sphere/box/plane" }
   if (-not ($materialNames -contains $o.material)) { throw "object $($o.name) references unknown material '$($o.material)'" }
   $mi = [array]::IndexOf($materialNames, $o.material)
+  if ($type -eq "mesh") {
+    $asset = [string]$o.asset
+    if ([string]::IsNullOrWhiteSpace($asset)) { throw "mesh object '$($o.name)' needs an 'asset' glTF path" }
+    $assetPath = Join-Path $sceneDir $asset
+    if (-not (Test-Path -LiteralPath $assetPath)) { throw "mesh object '$($o.name)': glTF asset not found: $asset" }
+    $tris = @(& $gltfTool -Path $assetPath)
+    if ($tris.Count -eq 0) { throw "mesh object '$($o.name)': no triangles in '$asset'" }
+    foreach ($t in $tris) {
+      $triangleLines.Add("  { $(F3 $t.p0), $(F3 $t.p1), $(F3 $t.p2), $(F3 $t.n0), $(F3 $t.n1), $(F3 $t.n2), $mi }")
+    }
+    continue
+  }
+  if (-not $objectTypeMap.ContainsKey($type)) { throw "unsupported object type '$type' in object $($o.name); supported: sphere/box/plane/mesh" }
   $center = F3 $o.center
   if ($type -eq "sphere") {
     $objectLines.Add("  { $($objectTypeMap[$type]), $center, float3(0,0,0), $(Num $o.radius), float3(0,1,0), $mi }")
@@ -75,7 +88,6 @@ foreach ($o in @($root.objects)) {
   } else {
     $objectLines.Add("  { $($objectTypeMap[$type]), $center, $(F3 $o.size), 0, $(F3 $o.normal), $mi }")
   }
-  $index++
 }
 
 $materialLines = New-Object System.Collections.Generic.List[string]
@@ -104,7 +116,7 @@ $sb = New-Object System.Text.StringBuilder
 [void]$sb.AppendLine("#ifndef GEN_SCENE_INCLUDED")
 [void]$sb.AppendLine("#define GEN_SCENE_INCLUDED")
 [void]$sb.AppendLine("")
-[void]$sb.AppendLine("#define GEN_OBJECT_COUNT $($root.objects.Count)")
+[void]$sb.AppendLine("#define GEN_OBJECT_COUNT $($objectLines.Count)")
 [void]$sb.AppendLine("struct GenObject {")
 [void]$sb.AppendLine("  int type; // 0 sphere, 1 box (full size; shader halves), 2 plane (full size; shader halves)")
 [void]$sb.AppendLine("  float3 center;")
@@ -113,9 +125,27 @@ $sb = New-Object System.Text.StringBuilder
 [void]$sb.AppendLine("  float3 normal;")
 [void]$sb.AppendLine("  int material;")
 [void]$sb.AppendLine("};")
-[void]$sb.AppendLine("static GenObject g_objects[GEN_OBJECT_COUNT] = {")
-[void]$sb.AppendLine(($objectLines -join ",`n"))
+if ($objectLines.Count -gt 0) {
+  [void]$sb.AppendLine("static GenObject g_objects[GEN_OBJECT_COUNT] = {")
+  [void]$sb.AppendLine(($objectLines -join ",`n"))
+  [void]$sb.AppendLine("};")
+} else {
+  [void]$sb.AppendLine("static GenObject g_objects[1] = { { 0, float3(0,0,0), float3(0,0,0), 0, float3(0,1,0), 0 } };")
+}
+[void]$sb.AppendLine("")
+[void]$sb.AppendLine("#define GEN_TRIANGLE_COUNT $($triangleLines.Count)")
+[void]$sb.AppendLine("struct GenTriangle {")
+[void]$sb.AppendLine("  float3 p0; float3 p1; float3 p2;")
+[void]$sb.AppendLine("  float3 n0; float3 n1; float3 n2;")
+[void]$sb.AppendLine("  int material;")
 [void]$sb.AppendLine("};")
+if ($triangleLines.Count -gt 0) {
+  [void]$sb.AppendLine("static GenTriangle g_triangles[GEN_TRIANGLE_COUNT] = {")
+  [void]$sb.AppendLine(($triangleLines -join ",`n"))
+  [void]$sb.AppendLine("};")
+} else {
+  [void]$sb.AppendLine("static GenTriangle g_triangles[1] = { { float3(0,0,0), float3(0,0,0), float3(0,0,0), float3(0,1,0), float3(0,1,0), float3(0,1,0), 0 } };")
+}
 [void]$sb.AppendLine("")
 [void]$sb.AppendLine("#define GEN_MATERIAL_COUNT $(@($root.materials.PSObject.Properties).Count)")
 [void]$sb.AppendLine("struct GenMaterial { float3 albedo; float metal; float rough; float3 emission; float emissionStrength; };")
