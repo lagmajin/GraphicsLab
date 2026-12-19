@@ -843,12 +843,22 @@ float waterSurfaceY() {
 
 // Picks the grid for a point: fine above the water line, coarse below it.
 void photonGridFor(float3 p, out int3 dims, out float3 center, out float3 halfExt, out uint offset) {
-  if (p.y < waterSurfaceY()) {
+  float wy = waterSurfaceY();
+  if (p.y < wy) {
     dims = int3(UW_GRID_X, UW_GRID_Y, UW_GRID_Z);
-    center = photonGridCenter() - float3(0, UW_DROP, 0);
+    float3 c = photonGridCenter();
     int si = findSunLight();
-    if (si >= 0) center.xz -= normalize(g_lights[si].direction).xz * UW_SHIFT;
-    halfExt = UW_HALF;
+    if (si >= 0) c.xz -= normalize(g_lights[si].direction).xz * UW_SHIFT;
+    // Probe the water depth once per thread (static caches it across calls)
+    // so the coarse grid hugs the actual water body instead of assuming a
+    // fixed 5.6 m column.
+    static float depth = -1.0;
+    if (depth < 0.0) {
+      Hit dh = traceScene(float3(c.x, wy - 0.02, c.z), float3(0, -1, 0), g_time, false);
+      depth = dh.object < 0 ? 5.6 : max(dh.t, 0.3);
+    }
+    center = float3(c.x, wy - 0.02 - depth * 0.5, c.z);
+    halfExt = float3(UW_HALF.x, max(depth * 0.6, 0.3), UW_HALF.z);
     offset = UW_OFFSET;
   } else {
     dims = int3(PHOTON_GRID_X, PHOTON_GRID_Y, PHOTON_GRID_Z);
