@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "units": "meter",
+  "up": [0, 1, 0],
+  "camera": {
+    "position": [0.0, 0.52, -0.95],
+    "target": [0.0, 0.34, 0.60],
+    "up": [0, 1, 0],
+    "focalLengthMm": 50.0,
+    "sensorHeightMm": 24.0,
+    "fNumber": 4.0,
+    "focusDistance": 1.25,
+    "exposureEV100": 2.2,
+    "exposureComp": 0.0,
+    "shutterAngle": 180.0
+  },
+  "environment": {
+    "type": "atmosphere",
+    "rayleighScattering": [5.8e-6, 13.5e-6, 33.1e-6],
+    "mieScattering": 3.4e-6,
+    "mieExtinction": 3.8e-6,
+    "mieAnisotropy": 0.76,
+    "sunDirection": [0.35, 0.55, 1.0],
+    "sunIntensity": 55.0,
+    "steps": 24
+  },
+  "materials": {
+    "ball": { "albedo": [0.03, 0.05, 0.04], "metal": 0.0, "rough": 0.0, "emission": [0, 0, 0], "emissionStrength": 0.0, "transmission": 1.0, "ior": 1.52, "absorption": [0.2, 0.1, 0.15] },
+    "stone": { "albedo": [0.30, 0.28, 0.24], "metal": 0.0, "rough": 0.85, "emission": [0, 0, 0], "emissionStrength": 0.0, "pattern": "stone" }
+  },
+  "objects": [
+    { "name": "glass_ball", "type": "sphere", "center": [0.0, 0.46, 0.35], "radius": 0.06, "material": "ball" },
+    { "name": "floor", "type": "plane", "center": [0.0, 0.0, 0.0], "normal": [0, 1, 0], "size": [100.0, 100.0], "material": "stone" }
+  ],
+  "lights": [
+    { "type": "sun", "direction": [0.35, 0.55, 1.0], "color": [1.0, 0.95, 0.88], "intensity": 55.0, "angularRadius": 0.010 },
+    { "type": "ambient", "color": [0.03, 0.045, 0.09], "intensity": 1.0 }
+  ],
+  "volume": {
+    "type": "height_fog",
+    "density": 0.004,
+    "extinctionScale": 1.2,
+    "heightScale": 3.0,
+    "anisotropy": 0.55,
+    "color": [1.0, 1.0, 1.0]
+  },
+  "animation": { "fps": 24, "duration": 0.0, "time": 0.0 }
+}

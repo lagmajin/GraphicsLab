@@ -6,7 +6,8 @@
   [int]$FineZ = 256,
   [int]$YFrom = 34,
   [int]$YTo = 62,
-  [int]$Window = 0
+  [int]$Window = 0,
+  [int]$HighPass = 0
 )
 
 # Analyses the raw photon deposit (dumped with --dumpphotons): projects the fine
@@ -29,7 +30,7 @@ using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 
 public static class PhotonSlice {
-  public static double[] Run(byte[] b, int w, int h, int d, int y0, int y1, string outPath, int window) {
+  public static double[] Run(byte[] b, int w, int h, int d, int y0, int y1, string outPath, int window, int highPass) {
     double[] img = new double[w * d];
     double total = 0;
     for (int y = y0; y < y1 && y < h; ++y) {
@@ -45,12 +46,38 @@ public static class PhotonSlice {
         }
       }
     }
+    if (highPass > 0) {
+      // Remove the smooth illumination background so the caustic ridge is
+      // measured on its own (a caustic is the deviation from uniform light).
+      double[] hp = new double[img.Length];
+      int rad = highPass;
+      for (int z = 0; z < d; ++z) for (int x = 0; x < w; ++x) {
+        double s = 0; int n = 0;
+        for (int dz = -rad; dz <= rad; ++dz) for (int dx = -rad; dx <= rad; ++dx) {
+          int xx = x + dx, zz = z + dz;
+          if (xx < 0 || zz < 0 || xx >= w || zz >= d) continue;
+          s += img[zz * w + xx]; ++n;
+        }
+        hp[z * w + x] = Math.Max(img[z * w + x] - s / n, 0);
+      }
+      img = hp;
+    }
     // Shape moments over cells above 2% of the peak.
     double peak = 0;
     for (int i = 0; i < img.Length; ++i) if (img[i] > peak) peak = img[i];
     double sum = 0, mx = 0, mz = 0;
+    // First pass: centroid of the whole above-threshold region, so the
+    // window follows the caustic instead of the grid centre.
     for (int z = 0; z < d; ++z) for (int x = 0; x < w; ++x) {
-      if (window > 0 && (Math.Abs(x - w / 2) > window || Math.Abs(z - d / 2) > window)) continue;
+      double v = img[z * w + x];
+      if (v < 0.02 * peak) continue;
+      sum += v; mx += v * x; mz += v * z;
+    }
+    if (sum > 1e-9) { mx /= sum; mz /= sum; }
+    int cx = (int)Math.Round(mx), cz = (int)Math.Round(mz);
+    sum = 0; mx = 0; mz = 0;
+    for (int z = 0; z < d; ++z) for (int x = 0; x < w; ++x) {
+      if (window > 0 && (Math.Abs(x - cx) > window || Math.Abs(z - cz) > window)) continue;
       double v = img[z * w + x];
       if (v < 0.02 * peak) continue;
       sum += v; mx += v * x; mz += v * z;
@@ -59,7 +86,7 @@ public static class PhotonSlice {
     double cxx = 0, czz = 0, cxz = 0;
     int nWin = 0;
     for (int z = 0; z < d; ++z) for (int x = 0; x < w; ++x) {
-      if (window > 0 && (Math.Abs(x - w / 2) > window || Math.Abs(z - d / 2) > window)) continue;
+      if (window > 0 && (Math.Abs(x - cx) > window || Math.Abs(z - cz) > window)) continue;
       double v = img[z * w + x];
       if (v < 0.02 * peak) continue;
       ++nWin;
@@ -93,7 +120,7 @@ public static class PhotonSlice {
 }
 "@
 
-$r = [PhotonSlice]::Run($bytes, $FineX, $FineY, $FineZ, $YFrom, $YTo, $Out, $Window)
+$r = [PhotonSlice]::Run($bytes, $FineX, $FineY, $FineZ, $YFrom, $YTo, $Out, $Window, $HighPass)
 "slice y=[$YFrom,$YTo) written to $Out"
 "centroid cell = ({0:N1}, {1:N1})  major/minor = {2:N2} / {3:N2}  elongation = {4:N2}" -f $r[0], $r[1], $r[2], $r[3], $r[4]
 "deposited power = {0:N0}  (in above-threshold region {1:N0})" -f $r[5], $r[6]
