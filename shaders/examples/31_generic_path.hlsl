@@ -812,8 +812,8 @@ float oceanFoamMask(float3 n) {
   float slope = length(n.xz);
   // Two-scale crest mask: a broad ramp plus a sharper core so whitecaps have
   // soft edges and bright centres instead of uniform speckle.
-  float broad = saturate((slope - 0.20) * 4.0);
-  float core = saturate((slope - 0.34) * 10.0);
+  float broad = saturate((slope - 0.10) * 4.0);
+  float core = saturate((slope - 0.22) * 8.0);
   return saturate(broad * 0.5 + core * 1.0);
 }
 
