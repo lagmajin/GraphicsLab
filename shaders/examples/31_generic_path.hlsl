@@ -1101,7 +1101,7 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
             foamLight += g_lights[sunIdx].color * g_lights[sunIdx].intensity *
                          slAtmosphereSunTransmittance(a, h.p, sd) * saturate(dot(h.n, sd));
           }
-          radiance += throughput * foam * 0.9 * foamLight;
+          radiance += throughput * foam * 2.5 * foamLight;
         }
       }
       allowDisk = true; // smooth reflection/refraction shows sharp sun glints
