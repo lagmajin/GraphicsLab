@@ -830,9 +830,16 @@ float3 photonGridCenter() {
   return cam.position + fwd * max(cam.focusDistance, 0.3);
 }
 
+// Height of the first ocean-style water surface in the scene (0 if none).
+float waterSurfaceY() {
+  [loop] for (int i = 0; i < GEN_OBJECT_COUNT; ++i)
+    if (g_objects[i].type == 3) return g_objects[i].center.y;
+  return 0.0;
+}
+
 // Picks the grid for a point: fine above the water line, coarse below it.
 void photonGridFor(float3 p, out int3 dims, out float3 center, out float3 halfExt, out uint offset) {
-  if (p.y < 0.0) {
+  if (p.y < waterSurfaceY()) {
     dims = int3(UW_GRID_X, UW_GRID_Y, UW_GRID_Z);
     center = photonGridCenter() - float3(0, UW_DROP, 0);
     int si = findSunLight();
@@ -921,13 +928,14 @@ void photonDeposit(float3 p, float3 e) {
     InterlockedAdd(g_photonGrid[cell].z, vw.z);
   }
 }
-float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float time, inout uint seed, out float firstT, out float3 primaryN, out float3 primaryAlbedo, out int primaryObject, out float3 primaryRim) {
+float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float time, inout uint seed, out float firstT, out float3 primaryN, out float3 primaryAlbedo, out int primaryObject, out float3 primaryRim, out float3 firstOpaqueCaustic) {
   float3 throughput = 1;
   float3 radiance = 0;
   primaryN = float3(0, 1, 0);
   primaryAlbedo = 0;
   primaryObject = -1;
   primaryRim = 0;
+  firstOpaqueCaustic = 0;
   float3 mediumAbs = 0;
   float3 mediumScatter = 0;
   float envCone = 0; // angular radius for prefiltered environment lookups
@@ -1156,6 +1164,9 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
     // so the concentration cap does not turn every caustic white.
     float causticLum = dot(causticE, float3(0.2126, 0.7152, 0.0722));
     float3 causticChroma = causticE / max(causticLum, 1e-5);
+    if (h.object != -1 && firstOpaqueCaustic.x + firstOpaqueCaustic.y + firstOpaqueCaustic.z <= 0.0) {
+      firstOpaqueCaustic = causticChroma * causticLum;
+    }
     if (sunIdx >= 0) {
       float cosSun = saturate(dot(h.n, normalize(g_lights[sunIdx].direction)));
       causticLum = min(causticLum, g_lights[sunIdx].intensity * cosSun * CAUSTIC_MAX_FRACTION);
@@ -1254,6 +1265,7 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
   float3 primaryP = 0, primaryN = 0, primaryAlbedo = 0;
   int primaryObject = -1;
   float3 primaryRim = 0;
+  float3 primaryCaustic = 0;
   float primaryT = 1e9;
   // Runtime sample count from iMouse.w (CLI --samples=N), capped by SAMPLES.
   int samplesRuntime = int(iMouse.w + 0.5);
@@ -1268,7 +1280,7 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
 
     uint pathSeed = hash(seed ^ 0xa5a5a5a5u);
     float firstT;
-    float3 surface = pathTrace(ro, rd, atmo, envSunDir, time, pathSeed, firstT, primaryN, primaryAlbedo, primaryObject, primaryRim);
+    float3 surface = pathTrace(ro, rd, atmo, envSunDir, time, pathSeed, firstT, primaryN, primaryAlbedo, primaryObject, primaryRim, primaryCaustic);
     primaryP = ro + rd * firstT; primaryT = firstT;
 
     float fogT;
@@ -1295,9 +1307,8 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
   int aov = int(iMouse.z + 0.5);
   if (aov != 0) {
     float3 dbg = 0;
-    if (aov == 1) { // caustic irradiance relative to the analytic direct sun
-      // 64x headroom above the sun so the distribution is not clipped
-      float3 e = photonGatherTaps(primaryP) / max(g_lights[findSunLight()].intensity, 1e-3);
+    if (aov == 1) { // caustic irradiance at the first opaque hit, relative to the sun
+      float3 e = primaryCaustic / max(g_lights[findSunLight()].intensity, 1e-3);
       dbg = saturate(e / 64.0);
     }
     else if (aov == 2) dbg = primaryN * 0.5 + 0.5;
