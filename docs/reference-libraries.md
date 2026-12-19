@@ -46,6 +46,40 @@ ShaderLab の 4 本柱（シェーディング / ボリューム / レイトレ�
 - **RTXDI / RTXGI**（NVIDIA RTX SDK License）: ReSTIR/DDGI の参照。NRD と同様に
   ライセンス確認が前提。
 
+## 水・水面レンダリングの参照 OSS
+
+2026-12-19 に GitHub のリポジトリ/license メタデータと README/LICENSE を確認。
+いずれも MIT / BSD-3-Clause / Apache-2.0 で、コピーレフトの強い GPL 系は除外した。
+Unity プロジェクトは C# とシェーダーが混在するため、エンジンごと取り込まず
+アルゴリズムと HLSL/GLSL の断片を参照する。
+
+| ライブラリ | ライセンス | 言語/形式 | 何に使うか |
+|---|---|---|---|
+| [Crest Ocean System](https://github.com/wave-harmonic/crest) | MIT | C#/HLSL (Unity) | 本番向け海洋システム。FFT 波形、LOD、泡、反射/屈折、水中、浅瀬などの機能分解とシェーダー設計の参照。Unity 依存部分はそのまま使わず、水面の物理・描画パス構成を読む |
+| [Ultra-Water](https://github.com/IanCadle/Ultra-Water) | MIT | JavaScript/GLSL (three.js WebGL2) | 4 カスケードの Tessendorf FFT（Stockham IFFT、JONSWAP+うねり）、境界付きカメラ中心グリッド、ヤコビアン泡、平面反射、深度付き屈折+Beer-Lambert、砕波、コースティクス、水中表示。現代的な水面実装の機能一覧と最適化の参照に向く。`THIRD_PARTY_NOTICES.md` に three.js など MIT の帰属あり |
+| [FFT-Ocean](https://github.com/gasgiant/FFT-Ocean) / [Ocean-URP](https://github.com/gasgiant/Ocean-URP) | MIT | C#/HLSL (Unity) | コンパクトな FFT 海洋プロトタイプとその後継 URP 版（geomorphing、水中など）。小規模で読みやすく、最初にアルゴリズムを追う教材に向く |
+| [WaterSurfaceRendering](https://github.com/kentril0/WaterSurfaceRendering) | MIT | C++/GLSL (Vulkan) | CPU AVX/OpenMP の Tessendorf FFT で変位メッシュを生成し、Baboud/Décoret 系の光学シェーディングと Preetham 空で描画する Vulkan 実装。水面生成と Vulkan パイプラインの構成参照 |
+| [GX-EncinoWaves](https://github.com/speps/GX-EncinoWaves) | Apache-2.0 | C#/HLSL (Unity) | Christopher J. Horvath の経験的方向波スペクトルに基づく FFT 海洋。スペクトル形状・波の分散の比較用 |
+| [URP-WaterShaders](https://github.com/aniruddhahar/URP-WaterShaders) | MIT | Unity Shader Graph | プロシージャル水面と水中コースティクス/歪みのテンプレート。Shader Graph なので数式・ノード構成の抽出向き |
+| [three.js Water / Water2 / WaterMesh / Sky](https://github.com/mrdoob/three.js/tree/dev/examples/jsm/objects) | MIT | JavaScript/GLSL (WebGL) | 最小構成の Fresnel・反射屈折・法線マップ水面と Preetham 空。機能比較のベースラインとして手早く読める |
+
+## 大気散乱・空の参照 OSS
+
+既出の [Bruneton Atmospheric Scattering](https://github.com/ebruneton/precomputed_atmospheric_scattering)
+（BSD-3-Clause）と [Hillaire / UnrealEngineSkyAtmosphere](https://github.com/sebh/UnrealEngineSkyAtmosphere)
+（MIT）が 2 本柱。追加候補もいずれも MIT / BSD-3-Clause。
+
+| ライブラリ | ライセンス | 言語/形式 | 何に使うか |
+|---|---|---|---|
+| [clear-sky-models](https://github.com/ebruneton/clear-sky-models) | BSD-3-Clause | C++/GLSL | 8 個のクリアスカイモデルを共通フレームワークで比較し、参照モデル・実測値と照合する検証フレームワーク。空モデルの数値検証オラクルに向く |
+| [MinimalAtmosphere](https://github.com/Fewes/MinimalAtmosphere) | MIT | HLSL/Cg (Unity `.cginc`) | 単一ファイルで Rayleigh/Mie 単散乱とオゾン吸収、惑星影による透過減衰を実装。シェーダーに Unity 固有コードがなく移植しやすい教材。最適化はしない前提 |
+| [Bruneton Sky Model](https://github.com/diharaw/bruneton-sky-model) | MIT | C++/GLSL (OpenGL compute) | Bruneton の事前計算を compute shader で行い、ラスタライズで空を描くデモ。LUT 事前計算の GPU 実装参照（Scrawk の Unity 移植がベース） |
+| [Sky Models](https://github.com/diharaw/sky-models) | MIT | C++/GLSL (OpenGL) | Bruneton、Preetham、Hosek-Wilkie を OpenGL で実装・比較。軽量空モデルの比較用 |
+| [UnityPhysicallyBasedSkyURP](https://github.com/jiaozi158/UnityPhysicallyBasedSkyURP) | MIT | C#/HLSL (Unity URP) | Physically Based Sky と Precomputed Atmospheric Scattering、高さフォグ、動的天空反射/アンビエント。URP の HLSL 構成参照 |
+| [Brunetons-Improved-Atmospheric-Scattering](https://github.com/Scrawk/Brunetons-Improved-Atmospheric-Scattering) | BSD-3-Clause | HLSL (Unity) | Bruneton 改良版の Unity 移植。diharaw 実装の元にもなった HLSL 版 |
+| [pmndrs/sky](https://github.com/pmndrs/sky) | MIT | TypeScript/WGSL (WebGPU/three.js) | Hillaire 2020 ベースの天空・PMREM ベイク・LUT・高度フォグ・ライトシャフト・夜空。新しい WebGPU 実装の参照（2026-12 時点で開発活発） |
+| [LOWTRAN (lowtran)](https://github.com/space-physics/lowtran) | MIT | Python/MATLAB | LOWTRAN の吸収・消散・散乱・日射モデル。リアルタイム空ではなく、スペクトル透過率/消散係数の数値検証向き |
+
 ## 採用しない/急がない判断
 
 - Filament、Diligent、bgfx、Falcor を**エンジンごと**取り込むと、現在の
@@ -75,7 +109,19 @@ ShaderLab の 4 本柱（シェーディング / ボリューム / レイトレ�
 - **Hillaire / UnrealEngineSkyAtmosphere** は MIT だが、ブログ記事や論文の図・コード
   断片そのものは別扱い。UE プラグインのコードから HLSL 関数を移植する際は MIT 表示を残す。
 - GPL 系（Cycles/GPL など）と NVIDIA RTX SDK（NRD/RTXGI/RTXDI）はコピーレフト/
-  専用条項があるため、コードを流用せず出力比較と設計参照に留める。
+  専用条項があるため、コードを流用せず出力比較と設計参照に留める。水・大気候補は
+  MIT / BSD-3-Clause / Apache-2.0 のみを掲載し、GPL 系の水面シェーダーは除外した。
+- **水・大気の Unity/WebGL 実装**は、コードの MIT/BSD/Apache ライセンスと、
+  Unity エディタ・同梱テクスチャ・デモ画像・Shader Graph アセットの条件を分けて確認する。
+  Unity プロジェクトから HLSL を抜き出して DXC で使う場合も、元の著作権表示と
+  ライセンス文を残す。`Ultra-Water` は `THIRD_PARTY_NOTICES.md`（three.js など）、
+  `Crest` は MIT の著作権表示を保持する。`clear-sky-models` の実測参照データを
+  再配布する場合は、コードの BSD-3-Clause とは別にデータ出典も確認する。
+- `MinimalAtmosphere` は Unity 用だが `Atmosphere.cginc` に Unity 固有 API がなく、
+  Rayleigh/Mie 単散乱＋オゾン吸収の移植教材として使いやすい。`Bruneton` の
+  事前計算 LUT をそのまま同梱・再配布する場合は、No-endorsement 条項と出典表示、
+  LUT の解像度・パラメータを記録する。`pmndrs/sky` など Hillaire 派生も元の
+  MIT 帰属を保持する。
 - アルゴリズム・数式・アイデア自体は著作権の対象外だが、コードの表現・コメント・
   ルックアップテーブルをそのまま写さない。写す場合は上記の帰属を必ず付ける。
 
@@ -87,3 +133,7 @@ ShaderLab の 4 本柱（シェーディング / ボリューム / レイトレ�
 3. 三角形/BVH は StructuredBuffer（`scene_generated.bin`、t5/t6）化済み。次に tinybvh 由来の SAH/HLBVH 構築と大規模メッシュのメモリ/走査性能を扱う。
 4. FidelityFX Denoiser を HLSL のまま 31 の低 spp 出力へ適用し、
    DX12/Vulkan パリティを確認する。
+5. 水面は `31` の平面に簡易水面（Fresnel + GGX + 法線波 + 反射/屈折）を載せ、
+   `Ultra-Water` / `Crest` / `WaterSurfaceRendering` の機能分解と数値を参照する。
+   空は既存の Hillaire/Bruneton 実装を `MinimalAtmosphere` の単散乱＋オゾン吸収で
+   段階的に検証し、`clear-sky-models` を数値オラクルに使う。
