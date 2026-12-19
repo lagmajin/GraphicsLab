@@ -24,7 +24,7 @@ scene = mi.load_dict({
             origin=[0.0, 0.30, -0.55], target=[0.0, 0.05, 0.10], up=[0.0, 1.0, 0.0]
         ),
         "film": {"type": "hdrfilm", "width": WIDTH, "height": HEIGHT, "rfilter": {"type": "box"}},
-        "sampler": {"type": "independent", "sample_count": SPP},
+        "sampler": {"type": "independent", "sample_count": SPP, "seed": int(os.environ.get("MT_SEED", "0"))},
     },
     "emitter": {
         "type": "sphere",
