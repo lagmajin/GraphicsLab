@@ -346,6 +346,21 @@ if ($objectLines.Count -gt 0) {
 [void]$sb.AppendLine("  $(Num $cam.focalLengthMm), $(Num $cam.sensorHeightMm), $(Num $cam.fNumber), $(Num $cam.focusDistance),")
 [void]$sb.AppendLine("  $(Num $cam.exposureEV100), $(Num $cam.exposureComp), $(Num $cam.shutterAngle)")
 [void]$sb.AppendLine("};")
+# Previous-frame camera for motion vectors: an optional previousCamera in the
+# scene JSON overrides individual fields; with no override it equals the camera
+# (zero motion).
+$prevCam = $cam
+if ($null -ne $root.previousCamera) {
+  $prevCam = $cam | Select-Object *
+  foreach ($pr in $root.previousCamera.PSObject.Properties) {
+    $prevCam | Add-Member -Force -NotePropertyName $pr.Name -NotePropertyValue $pr.Value
+  }
+}
+[void]$sb.AppendLine("static GenCamera g_prevCamera = {")
+[void]$sb.AppendLine("  $(F3 $prevCam.position), $(F3 $prevCam.target), $(F3 $prevCam.up),")
+[void]$sb.AppendLine("  $(Num $prevCam.focalLengthMm), $(Num $prevCam.sensorHeightMm), $(Num $prevCam.fNumber), $(Num $prevCam.focusDistance),")
+[void]$sb.AppendLine("  $(Num $prevCam.exposureEV100), $(Num $prevCam.exposureComp), $(Num $prevCam.shutterAngle)")
+[void]$sb.AppendLine("};")
 [void]$sb.AppendLine("")
 [void]$sb.AppendLine("struct GenEnvironment {")
 [void]$sb.AppendLine("  float3 rayleighScattering; float mieScattering; float mieExtinction; float mieAnisotropy;")

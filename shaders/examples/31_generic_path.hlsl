@@ -91,6 +91,23 @@ SlCamera makeSceneCamera() {
   return c;
 }
 
+// Previous-frame camera for motion vectors (equals the camera when the scene
+// does not override previousCamera).
+SlCamera makePrevCamera() {
+  SlCamera c;
+  c.position = g_prevCamera.position;
+  c.target = g_prevCamera.target;
+  c.up = g_prevCamera.up;
+  c.focalLengthMm = g_prevCamera.focalLengthMm;
+  c.sensorHeightMm = g_prevCamera.sensorHeightMm;
+  c.fNumber = g_prevCamera.fNumber;
+  c.focusDistance = g_prevCamera.focusDistance;
+  c.exposureEV100 = g_prevCamera.exposureEV100;
+  c.exposureComp = g_prevCamera.exposureComp;
+  c.shutterAngle = g_prevCamera.shutterAngle;
+  return c;
+}
+
 SlAtmosphere makeSceneAtmosphere() {
   SlAtmosphere a = slDefaultAtmosphere();
   a.rayleighScattering = g_environment.rayleighScattering;
@@ -1332,6 +1349,7 @@ float4 PSPhoton(float4 pos : SV_POSITION) : SV_TARGET {
 float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
   float time = g_time;
   SlCamera cam = makeSceneCamera();
+  SlCamera prevCam = makePrevCamera();
   SlAtmosphere atmo = makeSceneAtmosphere();
   float3 envSunDir = normalize(g_environment.sunDirection);
 
@@ -1345,6 +1363,8 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
   float3 fogAcc = 0;
   float lumSum = 0;
   float lumSqSum = 0;
+  float2 motionSum = 0;
+  int motionValid = 0;
   float primaryT = 1e9;
   // Runtime sample count from iMouse.w (CLI --samples=N), capped by SAMPLES.
   int samplesRuntime = int(iMouse.w + 0.5);
@@ -1374,6 +1394,15 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
     dbgAcc.absorption = di.absorption;
     dbgAcc.maxThroughput = max(dbgAcc.maxThroughput, di.maxThroughput);
     primaryP = ro + rd * firstT; primaryT = firstT;
+    // Motion vector: where the visible surface point was in the previous
+    // frame (pixel space, y down). Reprojection offset = prev - current.
+    if (firstT < 1e8) {
+      float2 prevPixel;
+      if (slWorldToPixel(prevCam, primaryP, iResolution.xy, prevPixel)) {
+        motionSum += prevPixel - pos.xy;
+        motionValid += 1;
+      }
+    }
 
     float fogT;
     float3 fogSum = fogInscatter(ro, rd, atmo, min(firstT, VOLUME_FAR), uniform01(seed), fogT);
@@ -1424,7 +1453,17 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
     else if (aov == 15) dbg = dbgAcc.transmission.xxx;
     else if (aov == 16) dbg = 1.0 - dbgAcc.absorption; // 0 none, 1 fully absorbed
     else if (aov == 17) dbg = slExposeAndToneMap(fogAcc / float(sampleCount), exposure);
-    else if (aov == 18) dbg = 0.5.xxx; // motion vectors need temporal history (not available)
+    else if (aov == 18) {
+      // Motion vector: R/G = prev - current pixel offset (y down), encoded as
+      // 0.5 + 0.5 * offset / resolution; 0.5 is static. B = 1 when the point
+      // was behind the previous camera.
+      if (motionValid > 0) {
+        float2 mv = motionSum / float(motionValid);
+        dbg = float3(0.5 + 0.5 * mv.x / iResolution.x, 0.5 + 0.5 * mv.y / iResolution.y, 0.0);
+      } else {
+        dbg = float3(0.5, 0.5, 1.0);
+      }
+    }
     else if (aov == 19) {
       // Relative standard error sqrt(var / N) / mean: a direct measure of
       // undersampling (red = noisy, green = converged).

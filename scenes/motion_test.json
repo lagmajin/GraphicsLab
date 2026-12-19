@@ -1,0 +1,177 @@
+﻿{
+    "version":  1,
+    "units":  "meter",
+    "up":  [
+               0,
+               1,
+               0
+           ],
+    "camera":  {
+                   "position":  [
+                                    0.0,
+                                    0.30,
+                                    -0.55
+                                ],
+                   "target":  [
+                                  0.0,
+                                  0.05,
+                                  0.10
+                              ],
+                   "up":  [
+                              0,
+                              1,
+                              0
+                          ],
+                   "focalLengthMm":  50.0,
+                   "sensorHeightMm":  24.0,
+                   "fNumber":  1000,
+                   "focusDistance":  0.75,
+                   "exposureEV100":  2.2,
+                   "exposureComp":  0.0,
+                   "shutterAngle":  180.0
+               },
+    "environment":  {
+                        "type":  "atmosphere",
+                        "rayleighScattering":  [
+                                                   5.8E-06,
+                                                   1.35E-05,
+                                                   3.31E-05
+                                               ],
+                        "mieScattering":  3.4E-06,
+                        "mieExtinction":  3.8E-06,
+                        "mieAnisotropy":  0.76,
+                        "sunDirection":  [
+                                             0,
+                                             1,
+                                             0
+                                         ],
+                        "sunIntensity":  55.0,
+                        "steps":  24
+                    },
+    "materials":  {
+                      "ball":  {
+                                   "albedo":  [
+                                                  0.0,
+                                                  0.0,
+                                                  0.0
+                                              ],
+                                   "metal":  0.0,
+                                   "rough":  0.0,
+                                   "emission":  [
+                                                    0,
+                                                    0,
+                                                    0
+                                                ],
+                                   "emissionStrength":  0.0,
+                                   "transmission":  1.0,
+                                   "ior":  1.52,
+                                   "absorption":  [
+                                                      0.0,
+                                                      0.0,
+                                                      0.0
+                                                  ]
+                               },
+                      "floor":  {
+                                    "albedo":  [
+                                                   0.5,
+                                                   0.5,
+                                                   0.5
+                                               ],
+                                    "metal":  0.0,
+                                    "rough":  0.9,
+                                    "emission":  [
+                                                     0,
+                                                     0,
+                                                     0
+                                                 ],
+                                    "emissionStrength":  0.0
+                                }
+                  },
+    "objects":  [
+                    {
+                        "name":  "glass_ball",
+                        "type":  "sphere",
+                        "center":  [
+                                       0.0,
+                                       0.16,
+                                       0.10
+                                   ],
+                        "radius":  0.06,
+                        "material":  "ball"
+                    },
+                    {
+                        "name":  "floor",
+                        "type":  "plane",
+                        "center":  [
+                                       0.0,
+                                       0.0,
+                                       0.0
+                                   ],
+                        "normal":  [
+                                       0,
+                                       1,
+                                       0
+                                   ],
+                        "size":  [
+                                     100.0,
+                                     100.0
+                                 ],
+                        "material":  "floor"
+                    }
+                ],
+    "lights":  [
+                   {
+                       "type":  "sun",
+                       "direction":  [
+                                         0,
+                                         1,
+                                         0
+                                     ],
+                       "color":  [
+                                     1.0,
+                                     1.0,
+                                     1.0
+                                 ],
+                       "intensity":  55.0,
+                       "angularRadius":  0.010
+                   },
+                   {
+                       "type":  "ambient",
+                       "color":  [
+                                     0.03,
+                                     0.045,
+                                     0.09
+                                 ],
+                       "intensity":  1.0
+                   }
+               ],
+    "volume":  {
+                   "type":  "height_fog",
+                   "density":  0.0,
+                   "extinctionScale":  1.0,
+                   "heightScale":  3.0,
+                   "anisotropy":  0.55,
+                   "color":  [
+                                 1.0,
+                                 1.0,
+                                 1.0
+                             ]
+               },
+    "animation":  {
+                      "fps":  24,
+                      "duration":  0.0,
+                      "time":  0.0
+                  },
+    "previousCamera":  {
+                           "position":  [
+                                            0.1,
+                                            0.3,
+                                            -0.55
+                                        ],
+                           "target":  [
+                                          0.1,
+                                          0.05,
+                                          0.1
+                                      ]
+                       }
+}

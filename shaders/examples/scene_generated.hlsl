@@ -98,6 +98,11 @@ static GenCamera g_camera = {
   38.000000, 24.000000, 2.800000, 3.600000,
   3.300000, 0.000000, 180.000000
 };
+static GenCamera g_prevCamera = {
+  float3(0.000000, 1.150000, -6.500000), float3(0.000000, 1.450000, 1.000000), float3(0.000000, 1.000000, 0.000000),
+  38.000000, 24.000000, 2.800000, 3.600000,
+  3.300000, 0.000000, 180.000000
+};
 
 struct GenEnvironment {
   float3 rayleighScattering; float mieScattering; float mieExtinction; float mieAnisotropy;

@@ -64,6 +64,24 @@ float3 slCameraRay(const SlCamera c, float2 pixel, float2 resolution) {
   return normalize(fwd * local.z + right * local.x + up * local.y);
 }
 
+// Inverse of slCameraRay: project a world point to pixel coordinates
+// (origin top-left). Returns false when the point is behind the camera.
+bool slWorldToPixel(const SlCamera c, float3 p, float2 resolution, out float2 pixel) {
+  float3 fwd, right, up;
+  slCameraBasis(c, fwd, right, up);
+  float3 v = p - c.position;
+  float z = dot(v, fwd);
+  if (z <= 1e-5) { pixel = float2(-1, -1); return false; }
+  float aspect = resolution.x / max(resolution.y, 1.0);
+  float halfH = 0.5 * c.sensorHeightMm;
+  float halfW = halfH * aspect;
+  float focal = max(c.focalLengthMm, 0.001);
+  float ndcX = dot(v, right) / z * focal / halfW;
+  float ndcY = dot(v, up) / z * focal / halfH;
+  pixel = float2((ndcX + 1.0) * 0.5 * resolution.x, (1.0 - ndcY) * 0.5 * resolution.y);
+  return true;
+}
+
 // Thin-lens ray: parameters `lensU` in [0,1)^2 give a point on the aperture.
 // Pixels at focusDistance stay sharp; nearer/farther points defocus with
 // a bokeh disk whose size is set by focal length and f-number.

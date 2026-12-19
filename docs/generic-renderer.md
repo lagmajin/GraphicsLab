@@ -112,6 +112,10 @@ JSON の例。実装ではメッシュは外部アセット（glTF/OBJ/自前バ
     "exposureComp": 0.0,
     "shutterAngle": 180.0
   },
+  "previousCamera": {
+    "position": [-0.2, 1.15, -6.5],
+    "target": [-0.2, 1.55, 1.0]
+  },
   "environment": {
     "type": "atmosphere",
     "rayleighScattering": [5.8e-6, 13.5e-6, 33.1e-6],
@@ -208,8 +212,10 @@ JSON の例。実装ではメッシュは外部アセット（glTF/OBJ/自前バ
   8 = Direct Diffuse、9 = Indirect Diffuse、10 = Direct Specular、
   11 = Indirect Specular、12 = Roughness、13 = Shadow Visibility、
   14 = Fresnel、15 = Transmission、16 = Absorption（0 = 吸収なし）、
-  17 = Volume Scattering、18 = Motion Vector（前フレームの履歴が必要なため
-  オフライン静止画では未対応で 0.5 を返す）、19 = 相対標準誤差
+  17 = Volume Scattering、18 = Motion Vector（`previousCamera` への再投影
+  オフセット。R/G = prev - current のピクセル差を 0.5 + 0.5*offset/解像度で
+  エンコードし、0.5 = 静止。y は下向き。B = 1 は前カメラの背後。フィールドは
+  camera から個別に上書きでき、省略時は camera と同じ = 静止）、19 = 相対標準誤差
   sqrt(var/N)/mean（赤 = サンプリング不足、緑 = 収束）、20 = NaN/Inf マスク、
   21 = Energy Error
   （赤 = throughput > 1 のサンプル、緑 = 1 以下のスケール）。

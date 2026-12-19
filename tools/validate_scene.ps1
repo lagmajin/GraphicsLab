@@ -45,6 +45,13 @@ if ($null -eq $cam) { Add-Error "missing camera" } else {
   if ($null -ne $cam.fNumber -and [double]$cam.fNumber -le 0) { Add-Error "camera.fNumber must be > 0" }
 }
 
+# Optional previous-frame camera for motion vectors; fields fall back to camera.
+$pcam = $scene.previousCamera
+if ($null -ne $pcam) {
+  foreach ($f in @("position","target","up")) { if ($null -ne $pcam.$f) { if (-not (Assert-Vec3 $pcam.$f "previousCamera.$f")) { } } }
+  if ($null -ne $pcam.fNumber -and [double]$pcam.fNumber -le 0) { Add-Error "previousCamera.fNumber must be > 0" }
+}
+
 $env = $scene.environment
 if ($null -eq $env) { Add-Error "missing environment" } else {
   if ($env.type -ne "atmosphere") { Add-Warning "environment.type is '$($env.type)'; the first renderer supports atmosphere" }
