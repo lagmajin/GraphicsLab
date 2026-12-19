@@ -1,4 +1,4 @@
-{
+﻿{
   "version": 1,
   "units": "meter",
   "up": [0, 1, 0],
@@ -26,11 +26,14 @@
   },
   "materials": {
     "ball": { "albedo": [0.03, 0.05, 0.04], "metal": 0.0, "rough": 0.0, "emission": [0, 0, 0], "emissionStrength": 0.0, "transmission": 1.0, "ior": 1.52, "absorption": [0.2, 0.1, 0.15] },
-    "stone": { "albedo": [0.30, 0.28, 0.24], "metal": 0.0, "rough": 0.85, "emission": [0, 0, 0], "emissionStrength": 0.0, "pattern": "stone" }
+    "stone": { "albedo": [0.30, 0.28, 0.24], "metal": 0.0, "rough": 0.85, "emission": [0, 0, 0], "emissionStrength": 0.0, "pattern": "stone" },
+    "mask": { "albedo": [0.02, 0.02, 0.02], "metal": 0.0, "rough": 0.9, "emission": [0, 0, 0], "emissionStrength": 0.0 }
   },
   "objects": [
     { "name": "glass_ball", "type": "sphere", "center": [0.0, 0.46, 0.35], "radius": 0.06, "material": "ball" },
-    { "name": "floor", "type": "plane", "center": [0.0, 0.0, 0.0], "normal": [0, 1, 0], "size": [100.0, 100.0], "material": "stone" }
+    { "name": "floor", "type": "plane", "center": [0.0, 0.0, 0.0], "normal": [0, 1, 0], "size": [100.0, 100.0], "material": "stone" },
+    { "name": "mask_a", "type": "box", "center": [2.187, 1.5, 2.0], "size": [3.0, 0.03, 4.0], "material": "mask" },
+    { "name": "mask_b", "type": "box", "center": [-0.863, 1.5, 2.0], "size": [3.0, 0.03, 4.0], "material": "mask" }
   ],
   "lights": [
     { "type": "sun", "direction": [0.35, 0.55, 1.0], "color": [1.0, 0.95, 0.88], "intensity": 55.0, "angularRadius": 0.010 },
