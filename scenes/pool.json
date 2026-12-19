@@ -26,7 +26,7 @@
                    "sensorHeightMm":  24.0,
                    "fNumber":  5.6,
                    "focusDistance":  4.30,
-                   "exposureEV100":  5.2,
+                   "exposureEV100":  3.2,
                    "exposureComp":  0.0,
                    "shutterAngle":  180.0
                },
@@ -78,9 +78,9 @@
                                 },
                       "floor":  {
                                     "albedo":  [
-                                                   0.3,
-                                                   0.29,
-                                                   0.26
+                                                   0.5,
+                                                   0.48,
+                                                   0.42
                                                ],
                                     "metal":  0.0,
                                     "rough":  0.45,
@@ -119,7 +119,7 @@
                                    ],
                         "material":  "water",
                         "waveScale":  0.35,
-                        "choppiness":  0.5
+                        "choppiness":  0.18
                     },
                     {
                         "name":  "floor",
