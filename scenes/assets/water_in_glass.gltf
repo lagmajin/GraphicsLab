@@ -12,26 +12,26 @@
               ],
     "bufferViews":  [
                         {
-                            "byteLength":  13284,
+                            "byteLength":  39396,
                             "byteOffset":  0,
                             "target":  34962,
                             "buffer":  0
                         },
                         {
-                            "byteLength":  13284,
-                            "byteOffset":  13284,
+                            "byteLength":  39396,
+                            "byteOffset":  39396,
                             "target":  34962,
                             "buffer":  0
                         },
                         {
-                            "byteLength":  8856,
-                            "byteOffset":  26568,
+                            "byteLength":  26264,
+                            "byteOffset":  78792,
                             "target":  34962,
                             "buffer":  0
                         },
                         {
-                            "byteLength":  19968,
-                            "byteOffset":  35424,
+                            "byteLength":  59904,
+                            "byteOffset":  105056,
                             "target":  34963,
                             "buffer":  0
                         }
@@ -60,25 +60,25 @@
                       {
                           "type":  "VEC3",
                           "bufferView":  0,
-                          "count":  1107,
+                          "count":  3283,
                           "componentType":  5126
                       },
                       {
                           "type":  "VEC3",
                           "bufferView":  1,
-                          "count":  1107,
+                          "count":  3283,
                           "componentType":  5126
                       },
                       {
                           "type":  "VEC2",
                           "bufferView":  2,
-                          "count":  1107,
+                          "count":  3283,
                           "componentType":  5126
                       },
                       {
                           "type":  "SCALAR",
                           "bufferView":  3,
-                          "count":  4992,
+                          "count":  14976,
                           "componentType":  5125
                       }
                   ],
@@ -92,7 +92,7 @@
     "buffers":  [
                     {
                         "uri":  "water_in_glass.bin",
-                        "byteLength":  55392
+                        "byteLength":  164960
                     }
                 ],
     "scene":  0

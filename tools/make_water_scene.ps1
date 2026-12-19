@@ -290,7 +290,7 @@ function Add-Annulus($b, [int]$segs, [double]$y, [double]$inner, [double]$outer)
 }
 
 # Glass tumbler dimensions (meters, local y from base bottom).
-$segs = 64
+$segs = 192
 $rOutBot = 0.0375; $rOutTop = 0.0420
 $rInBot = 0.0360; $rInTop = 0.0405
 $height = 0.118; $baseThick = 0.013
@@ -440,7 +440,7 @@ $scene = [ordered]@{
     sea = [ordered]@{ albedo = @(0.02, 0.05, 0.06); metal = 0.0; rough = 0.09; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.333; absorption = @(0.42, 0.075, 0.035); scatter = @(0.06, 0.022, 0.010) }
     water_cup = [ordered]@{ albedo = @(0.02, 0.06, 0.07); metal = 0.0; rough = 0.008; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.333; absorption = @(10.0, 2.4, 1.2); scatter = @(3.0, 0.8, 0.45) }
     bubble = [ordered]@{ albedo = @(0.05, 0.06, 0.06); metal = 0.0; rough = 0.0; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.2; absorption = @(0.0, 0.0, 0.0) }
-    glass = [ordered]@{ albedo = @(0.04, 0.06, 0.05); metal = 0.0; rough = 0.004; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.52; absorption = @(0.35, 0.12, 0.22) }
+    glass = [ordered]@{ albedo = @(0.04, 0.06, 0.05); metal = 0.0; rough = 0.004; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.52; absorption = @(0.06, 0.025, 0.035) }
     wood = [ordered]@{ albedo = @(1.0, 1.0, 1.0); metal = 0.0; rough = 0.42; emission = @(0, 0, 0); emissionStrength = 0.0; textureScale = 1.2; textureMaps = "color,normal,rough" }
     sand = [ordered]@{ albedo = @(0.52, 0.45, 0.32); metal = 0.0; rough = 0.90; emission = @(0, 0, 0); emissionStrength = 0.0; pattern = "sand" }
   }
