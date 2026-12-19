@@ -1,14 +1,17 @@
 ﻿"""Mitsuba 3 reference render for the generic path tracer.
 
-Renders a simplified version of scenes/caustic_test.json (a glass sphere over a
-diffuse floor lit by a directional sun) so the caustic pattern can be compared
-against our HLSL renderer.
+Renders the same scene as scenes/caustic_ref.json (a glass sphere close to a
+diffuse floor lit by a vertical sun) so caustic position and spread can be
+compared against our HLSL renderer.
+
+The LLVM backend is unavailable on this machine, so the photon/projective
+integrators cannot be used and we fall back to plain path tracing (SDS caustics
+are found through diffuse-then-specular sampling, just noisily).
 
 Run with the bundled venv:
   .\\tools\\mitsuba-venv\\Scripts\\python.exe .\\tools\\mitsuba_ref.py
 """
 import os
-import sys
 
 import mitsuba as mi
 
@@ -17,36 +20,37 @@ mi.set_variant("scalar_rgb")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "captures", "mitsuba_ref.png")
 
-sun_dir = [0.35, 0.55, 1.0]  # toward the sun, same as the scene JSON
-norm = sum(c * c for c in sun_dir) ** 0.5
-light_dir = [-c / norm for c in sun_dir]  # propagation direction
+# Same 378x191 frame the swapchain clamps our 320x200 request to.
+WIDTH, HEIGHT = 378, 191
+SPP = 2048
 
 scene = mi.load_dict({
     "type": "scene",
-    "integrator": {"type": "sppm", "photon_count": 200000, "radius": 0.02},
+    "integrator": {"type": "path", "max_depth": 10},
     "sensor": {
         "type": "perspective",
-        "fov": 40.0,
+        "fov": 27.0,
+        "fov_axis": "y",  # our camera's 27 deg is the vertical FOV
         "to_world": mi.ScalarTransform4f.look_at(
-            origin=[0.0, 0.52, -0.95], target=[0.0, 0.34, 0.60], up=[0.0, 1.0, 0.0]
+            origin=[0.0, 0.30, -0.55], target=[0.0, 0.05, 0.10], up=[0.0, 1.0, 0.0]
         ),
         "film": {
             "type": "hdrfilm",
-            "width": 256,
-            "height": 160,
+            "width": WIDTH,
+            "height": HEIGHT,
             "rfilter": {"type": "box"},
         },
-        "sampler": {"type": "independent", "sample_count": 64},
+        "sampler": {"type": "independent", "sample_count": SPP},
     },
     "sun": {
         "type": "directional",
-        "direction": light_dir,
-        "irradiance": {"type": "rgb", "value": [55.0, 52.0, 47.0]},
+        "direction": [0.0, -1.0, 0.0],
+        "irradiance": {"type": "rgb", "value": [55.0, 55.0, 55.0]},
     },
-    "sky": {"type": "constant", "radiance": {"type": "rgb", "value": [0.3, 0.35, 0.45]}},
+    "sky": {"type": "constant", "radiance": {"type": "rgb", "value": [0.03, 0.045, 0.09]}},
     "glass_ball": {
         "type": "sphere",
-        "center": [0.0, 0.46, 0.35],
+        "center": [0.0, 0.16, 0.10],
         "radius": 0.06,
         "bsdf": {"type": "dielectric", "int_ior": 1.52, "ext_ior": 1.0},
     },
@@ -54,17 +58,17 @@ scene = mi.load_dict({
         "type": "rectangle",
         "bsdf": {
             "type": "diffuse",
-            "reflectance": {"type": "rgb", "value": [0.52, 0.49, 0.42]},
+            "reflectance": {"type": "rgb", "value": [0.5, 0.5, 0.5]},
         },
         "to_world": mi.ScalarTransform4f.rotate(axis=[1, 0, 0], angle=-90.0).scale([100.0, 100.0, 1.0]),
     },
 })
 
-print("rendering Mitsuba reference ...", flush=True)
-img = mi.render(scene, spp=64)
+print(f"rendering Mitsuba reference ({WIDTH}x{HEIGHT}, {SPP} spp) ...", flush=True)
+img = mi.render(scene, spp=SPP)
 arr = mi.TensorXf(img).numpy()
 # Reinhard tone map so the HDR result can be written as a PNG.
-x = arr / 20.0
+x = arr / 4.0
 tm = x / (1.0 + x)
 bitmap = mi.Bitmap(tm, mi.Bitmap.PixelFormat.RGB)
 mi.util.write_bitmap(OUT, bitmap)
