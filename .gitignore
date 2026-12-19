@@ -9,5 +9,9 @@ captures/
 .shader_errors.txt
 *.log
 
+# Local denoise prototype build output
+denoise.obj
+tools/denoise.exe
+
 # Python simulation tools
 __pycache__/

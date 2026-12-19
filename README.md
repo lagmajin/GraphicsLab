@@ -60,6 +60,8 @@ cd J:\dev\ShaderLab
 .\capture_headless.ps1 -Path -Shader "shaders\examples\28_cinematic.hlsl" -Frames 1 -Width 900 -Height 560 -SS 1 -Out captures\path.png
 ```
 
+低 spp のヘッドレス静止画を手早く均すための CPU バイラテラルフィルタの試作が `tools/denoise.cpp` と `tools/denoise.ps1` にあります。`tools/denoise.exe` は `cl /std:c++17 /EHsc tools\denoise.cpp /Fe:tools\denoise.exe` でビルドし、`.\tools\denoise.ps1 -In captures\path.png -Out captures\path-dn.png -Radius 3 -SigmaColor 0.10` のように使います（実行ファイルと `.obj` はリポジトリに含めません）。
+
 現状の限界: デノイザ/適応サンプリング/時間蓄積なし。ボリュームはカメラレイの in-scatter と光/バウンスの transmittance で、光経路の in-scatter・多重散乱・モーションブラー・DXR は未対応。フォグの濃さ/露出は `PATH_GAIN` と `MIST_*` で調整する。Arnold/Karma 相当にするには、次はデノイズ/時間蓄積、光経路のボリューム輸送、28 内のモード化が残ります。
 
 ## ユニフォーム (common.hlsl)
