@@ -793,6 +793,16 @@ RWStructuredBuffer<uint4> g_photonGrid : register(u7);
 #define CAUSTIC_MAX_FRACTION 0.5
 #define CAUSTIC_EXPOSURE 1.0
 
+// Whitecap mask from the resolved wave slope: steep crests break into foam.
+float oceanFoamMask(float3 n) {
+  float slope = length(n.xz);
+  // Two-scale crest mask: a broad ramp plus a sharper core so whitecaps have
+  // soft edges and bright centres instead of uniform speckle.
+  float broad = saturate((slope - 0.22) * 4.0);
+  float core = saturate((slope - 0.34) * 9.0);
+  return saturate(broad * 0.55 + core * 0.75);
+}
+
 float3 photonGridCenter() {
   SlCamera cam = makeSceneCamera();
   float3 fwd = normalize(cam.target - cam.position);
@@ -893,11 +903,12 @@ void photonDeposit(float3 p, float3 e) {
     InterlockedAdd(g_photonGrid[cell].z, vw.z);
   }
 }
-float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float time, inout uint seed, out float firstT, out float3 primaryN, out float3 primaryAlbedo) {
+float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float time, inout uint seed, out float firstT, out float3 primaryN, out float3 primaryAlbedo, out int primaryObject) {
   float3 throughput = 1;
   float3 radiance = 0;
   primaryN = float3(0, 1, 0);
   primaryAlbedo = 0;
+  primaryObject = -1;
   float3 mediumAbs = 0;
   float3 mediumScatter = 0;
   float envCone = 0; // angular radius for prefiltered environment lookups
@@ -932,7 +943,7 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
       break;
     }
     Mat m = getMaterial(h.material);
-    if (bounce == 0) { firstT = h.t; primaryN = h.n; primaryAlbedo = m.albedo; }
+    if (bounce == 0) { firstT = h.t; primaryN = h.n; primaryAlbedo = m.albedo; primaryObject = h.object; }
     radiance += throughput * m.emission * m.emissionStrength;
 
     if (m.transmission <= 0.01 && any(m.subsurface > 0.0)) {
@@ -1043,8 +1054,7 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
       }
       // Foam: steep wave slopes break into whitecaps, lit by sun + ambient.
       if (h.object >= 0 && h.object < GEN_OBJECT_COUNT && g_objects[h.object].type == 3) {
-        float slope = length(h.n.xz);
-        float foamMask = saturate((slope - 0.34) * 6.0);
+        float foamMask = oceanFoamMask(h.n);
         if (foamMask > 0.0) {
           float fn = valueNoise2(h.p.xz * 16.0 + time * 0.25);
           float foam = foamMask * (0.4 + 0.6 * fn);
@@ -1056,7 +1066,7 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
             foamLight += g_lights[sunIdx].color * g_lights[sunIdx].intensity *
                          slAtmosphereSunTransmittance(a, h.p, sd) * saturate(dot(h.n, sd));
           }
-          radiance += throughput * foam * 0.5 * foamLight;
+          radiance += throughput * foam * 0.9 * foamLight;
         }
       }
       allowDisk = true; // smooth reflection/refraction shows sharp sun glints
@@ -1201,6 +1211,7 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
 
   float3 hdr = 0;
   float3 primaryP = 0, primaryN = 0, primaryAlbedo = 0;
+  int primaryObject = -1;
   float primaryT = 1e9;
   [loop] for (int s = 0; s < SAMPLES; ++s) {
     uint seed = hash(asuint(pos.x) * 1973u + asuint(pos.y) * 9277u + uint(s) * 26699u + 0x9e3779b9u);
@@ -1212,7 +1223,7 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
 
     uint pathSeed = hash(seed ^ 0xa5a5a5a5u);
     float firstT;
-    float3 surface = pathTrace(ro, rd, atmo, envSunDir, time, pathSeed, firstT, primaryN, primaryAlbedo);
+    float3 surface = pathTrace(ro, rd, atmo, envSunDir, time, pathSeed, firstT, primaryN, primaryAlbedo, primaryObject);
     primaryP = ro + rd * firstT; primaryT = firstT;
 
     float fogT;
@@ -1247,6 +1258,11 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
     else if (aov == 2) dbg = primaryN * 0.5 + 0.5;
     else if (aov == 3) { float d = saturate(primaryT / 8.0); dbg = (1.0 - d).xxx; }
     else if (aov == 4) dbg = primaryAlbedo;
+    else if (aov == 6) {
+      // Foam mask on the ocean at the primary hit (white = full whitecap).
+      bool oceanPrimary = primaryObject >= 0 && primaryObject < GEN_OBJECT_COUNT && g_objects[primaryObject].type == 3;
+      dbg = (primaryT < 1e8 && oceanPrimary ? oceanFoamMask(primaryN) : 0.0).xxx;
+    }
     else if (aov == 5) {
       // Horizontal slice through the coarse underwater grid at the seafloor,
       // to inspect where underwater caustics actually land.
