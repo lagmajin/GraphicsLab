@@ -795,6 +795,12 @@ RWStructuredBuffer<uint4> g_photonGrid : register(u7);
 #define CAUSTIC_MAX_FRACTION 0.5
 #define CAUSTIC_EXPOSURE 1.0
 
+// Fine lace of the whitecap texture (three noise octaves).
+float oceanFoamDetail(float3 p, float time) {
+  return 0.62 * valueNoise2(p.xz * 14.0 + time * 0.22) +
+         0.38 * valueNoise2(p.xz * 43.0 - time * 0.31);
+}
+
 // Whitecap mask from the resolved wave slope: steep crests break into foam.
 float oceanFoamMask(float3 n) {
   float slope = length(n.xz);
@@ -1080,9 +1086,7 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
       if (h.object >= 0 && h.object < GEN_OBJECT_COUNT && g_objects[h.object].type == 3) {
         float foamMask = oceanFoamMask(h.n);
         if (foamMask > 0.0) {
-          // Two noise octaves give the fine lace of real whitecaps.
-          float fn = 0.62 * valueNoise2(h.p.xz * 14.0 + time * 0.22) +
-                     0.38 * valueNoise2(h.p.xz * 43.0 - time * 0.31);
+          float fn = oceanFoamDetail(h.p, time);
           float foam = foamMask * (0.35 + 0.65 * fn);
           int ambIdx = findAmbientLight();
           float3 foamLight = g_lights[ambIdx].color * g_lights[ambIdx].intensity;
@@ -1291,7 +1295,8 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
     else if (aov == 6) {
       // Foam mask on the ocean at the primary hit (white = full whitecap).
       bool oceanPrimary = primaryObject >= 0 && primaryObject < GEN_OBJECT_COUNT && g_objects[primaryObject].type == 3;
-      dbg = (primaryT < 1e8 && oceanPrimary ? oceanFoamMask(primaryN) : 0.0).xxx;
+      float fm = (primaryT < 1e8 && oceanPrimary) ? oceanFoamMask(primaryN) : 0.0;
+      dbg = (fm * (0.35 + 0.65 * oceanFoamDetail(primaryP, g_time))).xxx;
     }
     else if (aov == 5) {
       // Horizontal slice through the coarse underwater grid at the seafloor,
