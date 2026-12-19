@@ -204,6 +204,44 @@ function Add-BoxMesh($b, [double[]]$center, [double[]]$half) {
   }
 }
 
+# General axisymmetric profile surface: `$radiusAt` and `$heightAt` are script
+# blocks of (x, theta); normals come from finite differences of the surface.
+function Add-ProfileSurface($b, [int]$segs, [int]$rings, $radiusAt, $heightAt) {
+  $grid = @()
+  $eps = 1.0e-3
+  for ($k = 0; $k -le $rings; $k++) {
+    $x = $k / [double]$rings
+    $row = @()
+    for ($s = 0; $s -le $segs; $s++) {
+      $th = 2.0 * [Math]::PI * $s / $segs
+      $x2 = [Math]::Min($x + $eps, 1.0)
+      $th2 = $th + $eps
+      $r = & $radiusAt $x
+      $y = & $heightAt $x $th
+      $r2 = & $radiusAt $x2
+      $y2 = & $heightAt $x2 $th
+      $y3 = & $heightAt $x $th2
+      $px = $r * [Math]::Cos($th); $pz = $r * [Math]::Sin($th)
+      $ax = $r2 * [Math]::Cos($th) - $px; $ay = $y2 - $y; $az = $r2 * [Math]::Sin($th) - $pz
+      $bx = $r * ([Math]::Cos($th2) - [Math]::Cos($th)); $by = $y3 - $y; $bz = $r * ([Math]::Sin($th2) - [Math]::Sin($th))
+      $nx = $ay * $bz - $az * $by; $ny = $az * $bx - $ax * $bz; $nz = $ax * $by - $ay * $bx
+      $nl = [Math]::Sqrt($nx * $nx + $ny * $ny + $nz * $nz)
+      if ($nl -lt 1e-12) { $nx = 0; $ny = 1; $nz = 0; $nl = 1 }
+      if ($ny -lt 0) { $nx = -$nx; $ny = -$ny; $nz = -$nz }
+      $row += Add-Vertex $b $px $y $pz ($nx / $nl) ($ny / $nl) ($nz / $nl)
+    }
+    $grid += ,$row
+  }
+  for ($k = 0; $k -lt $rings; $k++) {
+    for ($s = 0; $s -lt $segs; $s++) {
+      $a0 = [uint32]$grid[$k][$s]; $a1 = [uint32]$grid[$k][$s + 1]
+      $b0 = [uint32]$grid[$k + 1][$s]; $b1 = [uint32]$grid[$k + 1][$s + 1]
+      Add-Tri $b $a0 $b0 $a1
+      Add-Tri $b $a1 $b0 $b1
+    }
+  }
+}
+
 # Domed disc (punt) around the Y axis. ny = -1 faces down (outer bottom),
 # ny = +1 faces up. The centre is lifted by `sag`, which turns the base into
 # a lens and focuses transmitted light into a ring.
@@ -265,17 +303,28 @@ $glassSizes = Write-MeshBin "glass_cup" $glass.Pos $glass.Nrm $glass.Uv $glass.I
 # Inner bottom: a ring-shaped thickness profile (thickest at mid radius) so
 # the base behaves like a lens instead of a flat plate. The outer bottom is the
 # punt dome, the inner surface follows it plus a thickness term.
-$innerProfile = @()
-$innerRings = 12
-$ringSag = 0.004
+# Off-centre ring lens with a wedge tilt and a chamfered rim: the thickness
+# peaks on a ring that is pushed toward one side and beveled at the wall.
+$innerRings = 16
+$ringSag = 0.0055
+$wedgeAmp = 0.0035
+$radiusAt = { param($x) $rInBot * $x }
+$heightAt = {
+  param($x, $th)
+  $ring = $ringSag * [Math]::Sin([Math]::PI * [Math]::Min(1.0, $x * 1.18))
+  $wedge = $wedgeAmp * $x * [Math]::Cos($th)
+  $chamfer = -0.0025 * [Math]::Max(0.0, ($x - 0.86) / 0.14)
+  return 0.0035 * (1.0 - $x * $x) + $baseThick + $ring + $wedge + $chamfer
+}
+$innerMaxY = 0.0
 for ($k = 0; $k -le $innerRings; $k++) {
   $x = $k / [double]$innerRings
-  $rr = $rInBot * $x
-  $yy = 0.0035 * (1.0 - $x * $x) + $baseThick + $ringSag * [Math]::Sin([Math]::PI * $x)
-  $innerProfile += ,@($rr, $yy)
+  for ($s = 0; $s -lt 16; $s++) {
+    $yy = & $heightAt $x (2.0 * [Math]::PI * $s / 16.0)
+    if ($yy -gt $innerMaxY) { $innerMaxY = $yy }
+  }
 }
-$innerMaxY = ($innerProfile | ForEach-Object { $_[1] } | Measure-Object -Maximum).Maximum
-Add-Meniscus $glass $segs $innerProfile
+Add-ProfileSurface $glass $segs $innerRings $radiusAt $heightAt
 
 # Water volume inside the glass: closed cylinder with a small air gap from the
 # glass walls so rays cross glass -> air -> water in a well-defined order.
