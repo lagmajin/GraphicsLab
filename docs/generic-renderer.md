@@ -203,8 +203,14 @@ JSON の例。実装ではメッシュは外部アセット（glTF/OBJ/自前バ
   カメラのフォーカス点を中心に 2 x 1 x 2 m、192 x 96 x 192 セル。DX12/Vulkan 両方で
   同じシェーダーが動く（u7 は Vulkan では descriptor binding 7）。
   デバッグ用の AOV 出力は `--aov=N`（`capture_headless.ps1 -Aov N`）で切り替え、
-  `iMouse.z` に載せて 1 = コースティクスのみ、2 = ワールド法線、3 = 深度、
-  4 = 主ヒットのアルベド、5 = 水中グリッドの断面を出す。
+  `iMouse.z` に載せる: 1 = コースティクス、2 = ワールド法線、3 = 深度、
+  4 = 主ヒットのアルベド、5 = 水中グリッドの断面、6 = 泡、7 = リム、
+  8 = Direct Diffuse、9 = Indirect Diffuse、10 = Direct Specular、
+  11 = Indirect Specular、12 = Roughness、13 = Shadow Visibility、
+  14 = Fresnel、15 = Transmission、16 = Absorption（0 = 吸収なし）、
+  17 = Volume Scattering、18 = Motion Vector（履歴が無いので未対応 = 0.5）、
+  19 = 平均パス長 / MAX_BOUNCES、20 = NaN/Inf マスク、21 = Energy Error
+  （赤 = throughput > 1 のサンプル、緑 = 1 以下のスケール）。
   デノイズは `tools/denoise.ps1` が法線/深度 AOV をガイドにした
   ジョイントバイラテラルの à-trous ピラミッド（5 反復、タップ間隔を 2 倍ずつ、
   既定 sigma 0.2 / 0.18 / 0.06。`-Method bilateral` で単発版も選べる）で行う:

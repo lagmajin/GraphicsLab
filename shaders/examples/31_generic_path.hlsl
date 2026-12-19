@@ -932,7 +932,25 @@ void photonDeposit(float3 p, float3 e) {
     InterlockedAdd(g_photonGrid[cell].z, vw.z);
   }
 }
-float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float time, inout uint seed, out float firstT, out float3 primaryN, out float3 primaryAlbedo, out int primaryObject, out float3 primaryRim, out float3 firstOpaqueCaustic) {
+struct DebugInfo {
+  float3 directDiffuse;
+  float3 directSpecular;
+  float3 indirectDiffuse;
+  float3 indirectSpecular;
+  float3 absorption;   // accumulated medium transmittance (1 = none)
+  float roughness;
+  float shadowVis;
+  float fresnel;
+  float transmission;
+  float bounces;
+  float maxThroughput;
+  bool nonFinite;
+};
+
+float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float time, inout uint seed, out float firstT, out float3 primaryN, out float3 primaryAlbedo, out int primaryObject, out float3 primaryRim, out float3 firstOpaqueCaustic, out DebugInfo dbgInfo) {
+  dbgInfo = (DebugInfo)0;
+  dbgInfo.absorption = 1;
+  bool lastLobeSpec = false;
   float3 throughput = 1;
   float3 radiance = 0;
   primaryN = float3(0, 1, 0);
@@ -967,15 +985,38 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
         }
         radiance += throughput * mediumScatter * (1.0 - Tr) / max(ext, 1e-4) * Lenv;
         throughput *= Tr;
+        dbgInfo.absorption *= Tr;
       }
     }
     if (h.object < 0) {
-      radiance += throughput * envRadiancePrefiltered(ro, rd, a, envSunDir, sunIdx, envCone);
+      float3 envC = throughput * envRadiancePrefiltered(ro, rd, a, envSunDir, sunIdx, envCone);
+      radiance += envC;
+      if (bounce > 0) {
+        if (lastLobeSpec) dbgInfo.indirectSpecular += envC;
+        else dbgInfo.indirectDiffuse += envC;
+      }
       break;
     }
     Mat m = getMaterial(h.material);
-    if (bounce == 0) { firstT = h.t; primaryN = h.n; primaryAlbedo = m.albedo; primaryObject = h.object; }
-    radiance += throughput * m.emission * m.emissionStrength;
+    if (bounce == 0) {
+      firstT = h.t; primaryN = h.n; primaryAlbedo = m.albedo; primaryObject = h.object;
+      dbgInfo.roughness = m.rough;
+      dbgInfo.transmission = m.transmission;
+      if (m.transmission > 0.01) {
+        bool ent = dot(rd, h.n) < 0.0;
+        float3 nfp = ent ? h.n : -h.n;
+        dbgInfo.fresnel = fresnelDielectric(saturate(-dot(rd, nfp)), ent ? 1.0 / m.ior : m.ior);
+      }
+      if (sunIdx >= 0) {
+        Hit occD = traceScene(h.p + h.n * 0.002, normalize(g_lights[sunIdx].direction), time, true);
+        dbgInfo.shadowVis = occD.object < 0 ? 1.0 : 0.0;
+      }
+    }
+    float3 emC = throughput * m.emission * m.emissionStrength;
+    radiance += emC;
+    if (bounce > 0) {
+      if (lastLobeSpec) dbgInfo.indirectSpecular += emC; else dbgInfo.indirectDiffuse += emC;
+    }
 
     if (m.transmission <= 0.01 && any(m.subsurface > 0.0)) {
       // Subsurface random walk: enter without refraction, scatter a few times
@@ -983,7 +1024,9 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
       // A soft diffuse surface response anchors the shape; the walk below
       // adds the light that travels through the object.
       float sssVis;
-    radiance += throughput * directLighting(h, m, -rd, a, time, seed, 1.0, sssVis) * 0.55;
+    float3 sssDirect = throughput * directLighting(h, m, -rd, a, time, seed, 1.0, sssVis) * 0.55;
+    radiance += sssDirect;
+    dbgInfo.directDiffuse += sssDirect;
       float3 sssDir = rd;
       float3 sssPos = h.p + rd * 0.001;
       float3 att = 1;
@@ -1122,6 +1165,7 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
         }
       }
       allowDisk = true; // smooth reflection/refraction shows sharp sun glints
+      lastLobeSpec = true;
       ro = h.p + wi * 0.0015;
       rd = normalize(wi);
       continue;
@@ -1180,7 +1224,10 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
     if (throughDielectric && sunIdx >= 0 && length(h.p - g_camera.position) < 6.0) {
       sunCaustic = causticPattern(h.p, normalize(g_lights[sunIdx].direction));
     }
-    radiance += throughput * directLighting(h, m, -rd, a, time, seed, sunCaustic, transmittedVis);
+    float3 directC = throughput * directLighting(h, m, -rd, a, time, seed, sunCaustic, transmittedVis);
+    radiance += directC;
+    bool specHit = m.metal > 0.5 || m.transmission > 0.01 || m.rough < 0.2;
+    if (specHit) dbgInfo.directSpecular += directC; else dbgInfo.directDiffuse += directC;
 
     float3 wi; float pdfDir; float3 f;
     float specProb = saturate(0.35 + 0.65 * m.metal);
@@ -1188,10 +1235,12 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
       if (!sampleGGX(h.n, rd, m.rough, seed, wi, pdfDir)) break;
       f = evalSpec(h.n, rd, wi, m);
       pdfDir *= specProb;
+      lastLobeSpec = true;
     } else {
       wi = sampleCosine(h.n, seed);
       f = evalDiffuse(m, rd, wi);
       pdfDir = saturate(dot(h.n, wi)) / PI_F * (1.0 - specProb);
+      lastLobeSpec = false;
     }
     float cosO = dot(h.n, wi);
     if (cosO <= 0.0 || pdfDir <= 0.0) break;
@@ -1202,9 +1251,13 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
       if (uniform01(seed) >= q) break;
       throughput /= q;
     }
+    dbgInfo.maxThroughput = max(dbgInfo.maxThroughput, dot(throughput, float3(0.2126, 0.7152, 0.0722)));
     ro = h.p + h.n * 0.002;
     rd = wi;
+    dbgInfo.bounces += 1.0;
   }
+  dbgInfo.nonFinite = any(!(radiance == radiance)) || any(isinf(radiance));
+  dbgInfo.maxThroughput = max(dbgInfo.maxThroughput, dot(throughput, float3(0.2126, 0.7152, 0.0722)));
   return radiance;
 }
 
@@ -1270,6 +1323,9 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
   int primaryObject = -1;
   float3 primaryRim = 0;
   float3 primaryCaustic = 0;
+  DebugInfo dbgAcc = (DebugInfo)0;
+  dbgAcc.absorption = 1;
+  float3 fogAcc = 0;
   float primaryT = 1e9;
   // Runtime sample count from iMouse.w (CLI --samples=N), capped by SAMPLES.
   int samplesRuntime = int(iMouse.w + 0.5);
@@ -1284,7 +1340,20 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
 
     uint pathSeed = hash(seed ^ 0xa5a5a5a5u);
     float firstT;
-    float3 surface = pathTrace(ro, rd, atmo, envSunDir, time, pathSeed, firstT, primaryN, primaryAlbedo, primaryObject, primaryRim, primaryCaustic);
+    DebugInfo di;
+    float3 surface = pathTrace(ro, rd, atmo, envSunDir, time, pathSeed, firstT, primaryN, primaryAlbedo, primaryObject, primaryRim, primaryCaustic, di);
+    dbgAcc.directDiffuse += di.directDiffuse;
+    dbgAcc.directSpecular += di.directSpecular;
+    dbgAcc.indirectDiffuse += di.indirectDiffuse;
+    dbgAcc.indirectSpecular += di.indirectSpecular;
+    dbgAcc.nonFinite = dbgAcc.nonFinite || di.nonFinite;
+    dbgAcc.roughness = di.roughness;
+    dbgAcc.shadowVis = di.shadowVis;
+    dbgAcc.fresnel = di.fresnel;
+    dbgAcc.transmission = di.transmission;
+    dbgAcc.bounces = di.bounces;
+    dbgAcc.absorption = di.absorption;
+    dbgAcc.maxThroughput = max(dbgAcc.maxThroughput, di.maxThroughput);
     primaryP = ro + rd * firstT; primaryT = firstT;
 
     float fogT;
@@ -1301,9 +1370,14 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
     // Firefly clamp: a single sample that hits the tiny sun disk in a
     // reflection can be orders of magnitude brighter than the average.
     hdr += min(surface + fogSum, 6.0);
+    fogAcc += fogSum;
   }
   hdr /= float(sampleCount);
   hdr *= PATH_GAIN;
+  dbgAcc.directDiffuse /= float(sampleCount);
+  dbgAcc.directSpecular /= float(sampleCount);
+  dbgAcc.indirectDiffuse /= float(sampleCount);
+  dbgAcc.indirectSpecular /= float(sampleCount);
 
   float exposure = slExposureScale(cam.exposureEV100, cam.exposureComp);
   // Debug AOVs (--aov=N, N in iMouse.z): 1 caustics, 2 world normal,
@@ -1318,6 +1392,24 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
     else if (aov == 2) dbg = primaryN * 0.5 + 0.5;
     else if (aov == 3) { float d = saturate(primaryT / 8.0); dbg = (1.0 - d).xxx; }
     else if (aov == 4) dbg = primaryAlbedo;
+    else if (aov == 8) dbg = slExposeAndToneMap(dbgAcc.directDiffuse, exposure);
+    else if (aov == 9) dbg = slExposeAndToneMap(dbgAcc.indirectDiffuse, exposure);
+    else if (aov == 10) dbg = slExposeAndToneMap(dbgAcc.directSpecular, exposure);
+    else if (aov == 11) dbg = slExposeAndToneMap(dbgAcc.indirectSpecular, exposure);
+    else if (aov == 12) dbg = dbgAcc.roughness.xxx;
+    else if (aov == 13) dbg = dbgAcc.shadowVis.xxx;
+    else if (aov == 14) dbg = dbgAcc.fresnel.xxx;
+    else if (aov == 15) dbg = dbgAcc.transmission.xxx;
+    else if (aov == 16) dbg = 1.0 - dbgAcc.absorption; // 0 none, 1 fully absorbed
+    else if (aov == 17) dbg = slExposeAndToneMap(fogAcc / float(sampleCount), exposure);
+    else if (aov == 18) dbg = 0.5.xxx; // motion vectors need temporal history (not available)
+    else if (aov == 19) dbg = saturate(dbgAcc.bounces / float(MAX_BOUNCES)).xxx;
+    else if (aov == 20) dbg = dbgAcc.nonFinite ? float3(1, 0, 1) : float3(0, 0, 0);
+    else if (aov == 21) {
+      // Energy error: throughput must never exceed 1 (red = gain, green = scale)
+      dbg = dbgAcc.maxThroughput > 1.001 ? float3(1, 0, 0)
+          : float3(0, saturate(dbgAcc.maxThroughput), 0);
+    }
     else if (aov == 7) {
       dbg = slExposeAndToneMap(primaryRim * 8.0, exposure);
     }
