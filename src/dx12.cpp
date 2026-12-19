@@ -480,6 +480,51 @@ void Dx12Renderer::draw(const Uniforms& u) {
   frameIdx_++;
 }
 
+bool Dx12Renderer::dumpPhotonGrid(const std::string& path) {
+  if (!dev_ || !photonBuf_ || !queue_ || !cmd_[0]) return false;
+  waitGpuIdle();
+  const UINT64 bytes = (UINT64)kPhotonCells * 16;
+  D3D12_HEAP_PROPERTIES hp{}; hp.Type = D3D12_HEAP_TYPE_READBACK;
+  D3D12_RESOURCE_DESC bd{};
+  bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = bytes;
+  bd.Height = 1; bd.DepthOrArraySize = 1; bd.MipLevels = 1;
+  bd.Format = DXGI_FORMAT_UNKNOWN; bd.SampleDesc.Count = 1;
+  bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  ComPtr<ID3D12Resource> staging;
+  if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd,
+      D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&staging)))) return false;
+  alloc_[0]->Reset();
+  cmd_[0]->Reset(alloc_[0].Get(), nullptr);
+  ID3D12GraphicsCommandList* cmd = cmd_[0].Get();
+  D3D12_RESOURCE_BARRIER b{};
+  b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+  b.Transition.pResource = photonBuf_.Get();
+  b.Transition.StateBefore = photonState_;
+  b.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+  b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+  cmd->ResourceBarrier(1, &b);
+  cmd->CopyBufferRegion(staging.Get(), 0, photonBuf_.Get(), 0, bytes);
+  b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+  b.Transition.StateAfter = photonState_;
+  cmd->ResourceBarrier(1, &b);
+  cmd->Close();
+  ID3D12CommandList* lists[] = {cmd};
+  queue_->ExecuteCommandLists(1, lists);
+  queue_->Signal(fence_.Get(), ++fenceVal_);
+  fence_->SetEventOnCompletion(fenceVal_, fenceEvent_);
+  WaitForSingleObject(fenceEvent_, INFINITE);
+  void* mapped = nullptr;
+  D3D12_RANGE range{0, (SIZE_T)bytes};
+  if (FAILED(staging->Map(0, &range, &mapped))) return false;
+  {
+    std::ofstream out(path, std::ios::binary);
+    out.write((const char*)mapped, (std::streamsize)bytes);
+  }
+  D3D12_RANGE written{0, 0};
+  staging->Unmap(0, &written);
+  return true;
+}
+
 bool Dx12Renderer::capturePNG(const std::string& path) {
   if (!dev_ || !swap_ || !rts_[0]) return false;
   waitGpuIdle();

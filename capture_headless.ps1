@@ -11,7 +11,8 @@
   [double]$SS = 0,
   [string]$Shader = "shaders\examples\04_underwater.hlsl",
   [string[]]$Atlas = @(),
-  [int]$Aov = 0
+  [int]$Aov = 0,
+  [string]$DumpPhotons = ""
 )
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
@@ -27,6 +28,7 @@ if ($Width -gt 0 -and $Height -gt 0) {
 }
 if ($SS -gt 0) { $argsList += "--ss=$SS" }
 if ($Aov -gt 0) { $argsList += "--aov=$Aov" }
+if ($DumpPhotons) { $argsList += "--dumpphotons=$DumpPhotons" }
 if ($Atlas.Count -gt 0) {
   $raw = Join-Path $PSScriptRoot 'captures\atlas.rgba'
   & (Join-Path $PSScriptRoot 'tools\pack_texture.ps1') -In $Atlas -Out $raw | Out-Null

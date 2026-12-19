@@ -13,6 +13,7 @@ public:
   void setSandData(const uint32_t* data, int w, int h) override;
   bool setSplatShaders(const std::vector<uint8_t>& vs, const std::vector<uint8_t>& ps, int cellCount) override;
   bool setPhotonShaders(const std::vector<uint8_t>& vs, const std::vector<uint8_t>& ps) override;
+  bool dumpPhotonGrid(const std::string& path) override;
   bool capturePNG(const std::string& path) override;
   void setSplatInstances(const uint32_t* data, int count) override;
   bool setAtlasTexture(const uint8_t* data, int w, int h, int mips,

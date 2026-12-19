@@ -57,6 +57,8 @@ struct IRenderer {
   // Optional caustic photon pass: a vertex shader that traces photons and
   // accumulates them into the photon grid. Default: no-op.
   virtual bool setPhotonShaders(const std::vector<uint8_t>& /*vs*/, const std::vector<uint8_t>& /*ps*/) { return false; }
+  // Optional debug readback of the photon grid (uint4 per cell) to a file.
+  virtual bool dumpPhotonGrid(const std::string& /*path*/) { return false; }
   // Optional scene geometry upload (triangles in BVH leaf order + BVH nodes). Default: no-op.
   virtual bool setSceneGeometry(const uint8_t* /*triangles*/, uint32_t /*triangleCount*/,
                                 const uint8_t* /*bvh*/, uint32_t /*bvhNodeCount*/) { return false; }

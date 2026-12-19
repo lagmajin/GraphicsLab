@@ -184,7 +184,7 @@ bool VulkanRenderer::init(HWND hwnd, uint32_t w, uint32_t h) {
   {
     VkBufferCreateInfo pb{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     pb.size = (VkDeviceSize)kPhotonCells * 16;
-    pb.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    pb.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     pb.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     VK_CHECK(vkCreateBuffer(dev_, &pb, nullptr, &photonBuf_));
     VkMemoryRequirements pmr{};
@@ -568,6 +568,48 @@ void VulkanRenderer::draw(const Uniforms& u) {
   pi.waitSemaphoreCount = 1; pi.pWaitSemaphores = &renderDone_[imgIdx];
   pi.swapchainCount = 1; pi.pSwapchains = &swap_; pi.pImageIndices = &imgIdx;
   vkQueuePresentKHR(queue_, &pi);
+}
+
+bool VulkanRenderer::dumpPhotonGrid(const std::string& path) {
+  if (!dev_ || !photonBuf_ || !cmd_[0]) return false;
+  if (fences_[0] != VK_NULL_HANDLE) vkWaitForFences(dev_, 1, &fences_[0], VK_TRUE, UINT64_MAX);
+  const VkDeviceSize bytes = (VkDeviceSize)kPhotonCells * 16;
+  VkBuffer staging = VK_NULL_HANDLE;
+  VkDeviceMemory mem = VK_NULL_HANDLE;
+  VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+  bci.size = bytes; bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT; bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+  if (vkCreateBuffer(dev_, &bci, nullptr, &staging) != VK_SUCCESS) return false;
+  VkMemoryRequirements mr{}; vkGetBufferMemoryRequirements(dev_, staging, &mr);
+  VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  mai.allocationSize = mr.size;
+  mai.memoryTypeIndex = findMemory(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+  if (vkAllocateMemory(dev_, &mai, nullptr, &mem) != VK_SUCCESS) { vkDestroyBuffer(dev_, staging, nullptr); return false; }
+  vkBindBufferMemory(dev_, staging, mem, 0);
+  VkCommandBuffer cb = cmd_[0];
+  vkResetCommandBuffer(cb, 0);
+  VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  vkBeginCommandBuffer(cb, &bi);
+  VkBufferCopy region{0, 0, bytes};
+  vkCmdCopyBuffer(cb, photonBuf_, staging, 1, &region);
+  vkEndCommandBuffer(cb);
+  VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  si.commandBufferCount = 1; si.pCommandBuffers = &cb;
+  if (vkQueueSubmit(queue_, 1, &si, VK_NULL_HANDLE) != VK_SUCCESS) {
+    vkDestroyBuffer(dev_, staging, nullptr); vkFreeMemory(dev_, mem, nullptr); return false;
+  }
+  vkQueueWaitIdle(queue_);
+  void* mapped = nullptr;
+  if (vkMapMemory(dev_, mem, 0, bytes, 0, &mapped) != VK_SUCCESS) {
+    vkDestroyBuffer(dev_, staging, nullptr); vkFreeMemory(dev_, mem, nullptr); return false;
+  }
+  {
+    std::ofstream out(path, std::ios::binary);
+    out.write((const char*)mapped, (std::streamsize)bytes);
+  }
+  vkUnmapMemory(dev_, mem);
+  vkDestroyBuffer(dev_, staging, nullptr);
+  vkFreeMemory(dev_, mem, nullptr);
+  return true;
 }
 
 bool VulkanRenderer::capturePNG(const std::string& path) {

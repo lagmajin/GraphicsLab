@@ -224,7 +224,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
   int headlessFrames = 3;
   std::string headlessOut = "captures\\headless.png";
   std::string shaderPath, coastFile;
-  std::string widthArg, heightArg, ssArg, atlasArg, atlasWArg, atlasHArg, aovArg;
+  std::string widthArg, heightArg, ssArg, atlasArg, atlasWArg, atlasHArg, aovArg, dumpPhotonsArg;
   int aov = 0;
   {
     std::string cmd = lpCmdLine ? lpCmdLine : "";
@@ -268,6 +268,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
       atlasHArg = getArg("--atlash=");
       aovArg = getArg("--aov=");
       if (!aovArg.empty()) aov = atoi(aovArg.c_str());
+      dumpPhotonsArg = getArg("--dumpphotons=");
     }
     // shader path: first token not starting with --
     std::stringstream ss(lpCmdLine ? lpCmdLine : "");
@@ -706,6 +707,10 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     if (aov > 0) u.viewX = (float)aov;
     renderer->draw(u);
     if (headless && --headlessFrames <= 0) break;
+  }
+  if (!dumpPhotonsArg.empty()) {
+    bool okp = renderer->dumpPhotonGrid(dumpPhotonsArg);
+    traceLog(okp ? "photon grid dump ok" : "photon grid dump FAILED");
   }
   if (headless) {
     bool okc = renderer->capturePNG(headlessOut);
