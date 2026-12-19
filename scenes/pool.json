@@ -26,7 +26,7 @@
                    "sensorHeightMm":  24.0,
                    "fNumber":  5.6,
                    "focusDistance":  4.30,
-                   "exposureEV100":  4.8,
+                   "exposureEV100":  5.2,
                    "exposureComp":  0.0,
                    "shutterAngle":  180.0
                },
@@ -78,9 +78,9 @@
                                 },
                       "floor":  {
                                     "albedo":  [
-                                                   0.55,
-                                                   0.53,
-                                                   0.48
+                                                   0.3,
+                                                   0.29,
+                                                   0.26
                                                ],
                                     "metal":  0.0,
                                     "rough":  0.45,

@@ -1118,7 +1118,9 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
         float NoV = saturate(dot(h.n, V));
         float NoL = saturate(dot(h.n, sd));
         if (NoH > 0.0 && NoV > 0.0 && NoL > 0.0) {
-          float aRough = max(sqrt(roughEff), 0.03);
+          // GGX alpha is a slope (roughEff is already an RMS slope), so do
+          // not take another square root here.
+          float aRough = max(roughEff, 0.03);
           float D = D_GGX(h.n, H, aRough);
           float G = G_Schlick(NoV, aRough) * G_Schlick(NoL, aRough);
           float F = fresnelDielectric(NoV, 1.0 / max(m.ior, 1.0001));
