@@ -14,7 +14,7 @@ inline constexpr uint32_t kSceneBvhNodeStride = 48;   // GenBvhNodeData
 // Caustic photon grid (RWStructuredBuffer<uint4> u7, written by the
 // photon pixel shader and read by the main pass). Dims must match the
 // PHOTON_GRID_* defines in the shader.
-inline constexpr uint32_t kPhotonGridX = 192, kPhotonGridY = 96, kPhotonGridZ = 192;
+inline constexpr uint32_t kPhotonGridX = 256, kPhotonGridY = 96, kPhotonGridZ = 256;
 // Fine focus grid plus a coarse underwater grid in the same buffer.
 inline constexpr uint32_t kPhotonFineCells = kPhotonGridX * kPhotonGridY * kPhotonGridZ;
 inline constexpr uint32_t kUnderwaterGridDim = 96;

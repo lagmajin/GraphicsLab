@@ -765,9 +765,9 @@ float3 fogInscatter(float3 ro, float3 rd, SlAtmosphere a, float tMax, float jitt
 // Dims must match kPhotonGrid* in src/renderer.h.
 RWStructuredBuffer<uint4> g_photonGrid : register(u7);
 
-#define PHOTON_GRID_X 192
+#define PHOTON_GRID_X 256
 #define PHOTON_GRID_Y 96
-#define PHOTON_GRID_Z 192
+#define PHOTON_GRID_Z 256
 #define PHOTON_HALF float3(1.0, 0.5, 1.0)
 #define PHOTON_FINE_CELLS (PHOTON_GRID_X * PHOTON_GRID_Y * PHOTON_GRID_Z)
 // Coarse underwater grid stored after the fine grid in the same buffer: it
