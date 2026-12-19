@@ -23,6 +23,8 @@ SUN_R = 0.01
 EDGES = np.array([0.0, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.10])
 rng = np.random.default_rng(7)
 NO_FRESNEL = len(sys.argv) > 1 and sys.argv[1] == "nof"
+CAP = int(sys.argv[2]) if len(sys.argv) > 2 else 10  # dielectric loop cap (shader default 10)
+NO_TIR = len(sys.argv) > 3 and sys.argv[3] == "notir"
 
 
 def fresnel(cos_i, eta):
@@ -57,7 +59,7 @@ d = -ls
 
 alive = np.ones(N, bool)
 lands = []
-for bounce in range(10):
+for bounce in range(CAP):
     oc = o - C
     bb = np.sum(oc * d, axis=1)
     cc = np.sum(oc * oc, axis=1) - R * R
@@ -88,6 +90,8 @@ for bounce in range(10):
     cos_i = -np.sum(d[idx] * nf, axis=1)
     f = np.zeros(len(idx)) if NO_FRESNEL else fresnel(np.maximum(cos_i, 0), eta)
     wi, ok = refract(d[idx], nf, eta)
+    if NO_TIR:
+        ok = np.ones_like(ok)
     do_reflect = (rng.random(len(idx)) < f) | ~ok
     wi[do_reflect] = d[idx][do_reflect] - 2 * np.sum(d[idx][do_reflect] * nf[do_reflect], axis=1)[:, None] * nf[do_reflect]
     wi /= np.linalg.norm(wi, axis=1, keepdims=True)
