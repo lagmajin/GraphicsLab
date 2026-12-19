@@ -1137,15 +1137,11 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
         float r = SandAtlas.SampleLevel(SandSamp, float2(tuv.x, (tuv.y + 2.0) / ATLAS_LAYERS), 0).g;
         m.rough = clamp(r, 0.02, 1.0);
       }
-    }    // Only where the sun is blocked: outside the shadow the direct term
-    // already carries the light, so adding the photon estimate would double
-    // count it (and bleach the surface).
-    float sunVis = 1.0;
-    if (sunIdx >= 0) {
-      Hit occ = traceScene(h.p + h.n * 0.002, normalize(g_lights[sunIdx].direction), time, true);
-      sunVis = occ.object < 0 ? 1.0 : 0.0;
-    }
-    float3 causticE = photonGatherTaps(h.p) * (1.0 - sunVis);
+    }    // Note: no shadow gate here. The plain shadow ray treats dielectrics as
+    // transparent, so a cup never registers as a shadow caster and gating on
+    // it removed the caustics entirely. The concentration cap below bounds the
+    // double counting with the direct term instead.
+    float3 causticE = photonGatherTaps(h.p);
     // Preserve the transmitted hue (water tint) while bounding the luminance,
     // so the concentration cap does not turn every caustic white.
     float causticLum = dot(causticE, float3(0.2126, 0.7152, 0.0722));
