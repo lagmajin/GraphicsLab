@@ -724,10 +724,11 @@ RWStructuredBuffer<uint4> g_photonGrid : register(u7);
 #define PHOTON_SCALE 600.0
 #define PHOTON_ORIGIN_SIZE 1.2
 #define PHOTONS_PER_PIXEL 32
-// Artistic scaling of the physically normalized caustic irradiance. The exact
-// normalization puts the focus far above the tone-mapped range (real caustics
-// clip), so it is scaled down to keep the highlight readable.
-#define CAUSTIC_EXPOSURE 0.0004
+// The caustic is physically normalized irradiance (same units as the sun's
+// intensity). Real glass focuses can exceed the sun by orders of magnitude and
+// clip in camera; bound the concentration so the highlight stays readable.
+#define CAUSTIC_MAX_CONCENTRATION 0.02
+#define CAUSTIC_EXPOSURE 1.0
 
 float3 photonGridCenter() {
   SlCamera cam = makeSceneCamera();
@@ -783,7 +784,7 @@ float3 photonGather(float3 p) {
   float nPhotons = PHOTONS_PER_PIXEL * iResolution.x * iResolution.y;
   float sunE = g_lights[findSunLight()].intensity;
   float power = sunE * PHOTON_ORIGIN_SIZE * PHOTON_ORIGIN_SIZE / max(nPhotons, 1.0);
-  return acc / PHOTON_SCALE * power / cellVol * CAUSTIC_EXPOSURE;
+  return acc / PHOTON_SCALE * power / cellVol;
 }
 
 float3 photonTapOffset(float3 p) {
@@ -959,7 +960,7 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
 
     allowDisk = false; // rough opaque bounces: exclude the tiny bright sun disk (fireflies)
     m.albedo = patternAlbedo(m.pattern, m.albedo, h.p);
-    radiance += throughput * m.albedo * photonGatherTaps(h.p);
+
     if (m.texScale > 0.0 && m.textureMaps != 0) {
       // Atlas layers are stacked vertically: wrap the tiled UV inside its
       // layer first so tiling never bleeds into the neighbouring map.
@@ -983,7 +984,9 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
         float r = SandAtlas.SampleLevel(SandSamp, float2(tuv.x, (tuv.y + 2.0) / ATLAS_LAYERS), 0).g;
         m.rough = clamp(r, 0.02, 1.0);
       }
-    }
+    }    float3 causticE = photonGatherTaps(h.p);
+    if (sunIdx >= 0) causticE = min(causticE, g_lights[sunIdx].intensity * CAUSTIC_MAX_CONCENTRATION);
+    radiance += throughput * m.albedo / PI_F * causticE;
     float sunCaustic = 1.0;
     if (throughDielectric && sunIdx >= 0 && length(h.p - g_camera.position) < 6.0) {
       sunCaustic = causticPattern(h.p, normalize(g_lights[sunIdx].direction));
@@ -1113,7 +1116,10 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
   int aov = int(iMouse.z + 0.5);
   if (aov != 0) {
     float3 dbg = 0;
-    if (aov == 1) dbg = slExposeAndToneMap(photonGatherTaps(primaryP) * 3.0, exposure);
+    if (aov == 1) { // caustic irradiance relative to the analytic direct sun
+      float3 e = photonGatherTaps(primaryP) / max(g_lights[findSunLight()].intensity, 1e-3);
+      dbg = saturate(e);
+    }
     else if (aov == 2) dbg = primaryN * 0.5 + 0.5;
     else if (aov == 3) { float d = saturate(primaryT / 8.0); dbg = (1.0 - d).xxx; }
     else if (aov == 4) dbg = primaryAlbedo;
