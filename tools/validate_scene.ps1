@@ -75,7 +75,7 @@ function Resolve-ValidatedMaterial($m, [string]$label) {
       }
     }
   }
-  foreach ($f in @("albedo","metal","rough","emission","emissionStrength","transmission","ior","absorption")) {
+  foreach ($f in @("albedo","metal","rough","emission","emissionStrength","transmission","ior","absorption","pattern")) {
     $prop = $m.PSObject.Properties[$f]
     if ($null -ne $prop -and $null -ne $prop.Value) { $fields[$f] = $prop.Value }
   }
@@ -99,6 +99,10 @@ if ($null -eq $scene.materials) { Add-Error "missing materials" } else {
     if ($null -ne $fields.absorption) {
       $a = @($fields.absorption)
       if ($a.Count -ne 3) { Add-Error "$label.absorption: expected 3" } else { foreach ($v in $a) { if ([double]$v -lt 0) { Add-Error "$label.absorption values must be >= 0" } } }
+    }
+    if ($null -ne $fields.pattern) {
+      $known = @("none","wood","sand","stone")
+      if ($known -notcontains [string]$fields.pattern) { Add-Error "$label.pattern: expected one of none, wood, sand, stone" }
     }
   }
 }

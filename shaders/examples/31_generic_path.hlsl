@@ -33,6 +33,7 @@ struct Mat {
   float transmission; // 0 = opaque, 1 = full dielectric (glass/water)
   float ior;
   float3 absorption;  // Beer-Lambert sigma_a in 1/m inside the medium
+  int pattern;        // 0 none, 1 wood, 2 sand, 3 stone (procedural albedo detail)
 };
 
 static float hash(uint x) {
@@ -98,7 +99,60 @@ Mat getMaterial(int materialIndex) {
   mat.transmission = m.transmission;
   mat.ior = max(m.ior, 1.0001);
   mat.absorption = m.absorption;
+  mat.pattern = m.pattern;
   return mat;
+}
+
+// ---- Procedural surface patterns -------------------------------------------
+float hash31(float3 p) {
+  p = frac(p * 0.1031);
+  p += dot(p, p.yzx + 33.33);
+  return frac((p.x + p.y) * p.z);
+}
+float valueNoise3(float3 p) {
+  float3 i = floor(p);
+  float3 f = frac(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float n000 = hash31(i);
+  float n100 = hash31(i + float3(1, 0, 0));
+  float n010 = hash31(i + float3(0, 1, 0));
+  float n110 = hash31(i + float3(1, 1, 0));
+  float n001 = hash31(i + float3(0, 0, 1));
+  float n101 = hash31(i + float3(1, 0, 1));
+  float n011 = hash31(i + float3(0, 1, 1));
+  float n111 = hash31(i + float3(1, 1, 1));
+  return lerp(lerp(lerp(n000, n100, f.x), lerp(n010, n110, f.x), f.y),
+              lerp(lerp(n001, n101, f.x), lerp(n011, n111, f.x), f.y), f.z);
+}
+float fbm3(float3 p) {
+  float s = 0.0;
+  float amp = 0.5;
+  [loop] for (int i = 0; i < 3; ++i) {
+    s += amp * valueNoise3(p);
+    p = p * 2.07 + float3(11.3, 5.1, 7.7);
+    amp *= 0.5;
+  }
+  return s;
+}
+// Low-frequency albedo modulation so untextured primitives read as a
+// material (wood grain, sand grain, stone mottling) instead of flat paint.
+float3 patternAlbedo(int pattern, float3 albedo, float3 p) {
+  if (pattern == 1) {
+    float warp = fbm3(p * float3(4.0, 18.0, 4.0));
+    float rings = 0.5 + 0.5 * sin((p.x * 0.9 + p.z * 0.35) * 42.0 + warp * 9.0);
+    float fine = 0.5 + 0.5 * sin((p.x * 0.7 - p.z * 0.6) * 340.0 + warp * 46.0);
+    return albedo * (0.52 + 0.58 * rings + 0.16 * fine);
+  }
+  if (pattern == 2) {
+    float grain = fbm3(p * 160.0);
+    float ripple = 0.5 + 0.5 * sin(p.x * 16.0 + fbm3(p * 2.5) * 7.0);
+    return albedo * (0.80 + 0.32 * grain + 0.10 * ripple);
+  }
+  if (pattern == 3) {
+    float mottle = fbm3(p * 8.0);
+    return albedo * (0.72 + 0.5 * mottle);
+  }
+  return albedo;
 }
 
 // Analytic ocean surface: sum of directional sine waves. Returns the
@@ -365,8 +419,72 @@ float3 sampleCosine(float3 n, inout uint seed) {
   return normalize(t * (r * cos(phi)) + b * (r * sin(phi)) + n * sqrt(saturate(1.0 - u.x)));
 }
 
-float3 skyRadiance(float3 ro, float3 rd, SlAtmosphere a, float3 sunDir) {
-  return slAtmosphereSky(a, ro, rd, sunDir);
+// ---- Procedural cloud layer -------------------------------------------------
+float hash21(float2 p) {
+  p = frac(p * float2(127.1, 311.7));
+  p += dot(p, p + 34.12);
+  return frac(p.x * p.y);
+}
+float valueNoise2(float2 p) {
+  float2 i = floor(p);
+  float2 f = frac(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = hash21(i);
+  float b = hash21(i + float2(1.0, 0.0));
+  float c = hash21(i + float2(0.0, 1.0));
+  float d = hash21(i + float2(1.0, 1.0));
+  return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+float fbm4(float2 p) {
+  float s = 0.0;
+  float amp = 0.5;
+  [loop] for (int i = 0; i < 4; ++i) {
+    s += amp * valueNoise2(p);
+    p = p * 2.03 + float2(13.7, 7.3);
+    amp *= 0.5;
+  }
+  return s;
+}
+// Cloud density on the layer plane at world xz uv (meters).
+float cloudDensity(float2 uv, float time) {
+  float2 q = uv / 2600.0 + float2(3.7, -1.9) + float2(time * 0.004, time * 0.0015);
+  float warp = valueNoise2(q * 0.55 + float2(11.0, 4.0));
+  q += float2(warp, valueNoise2(q * 0.9 + float2(5.2, 17.1))) * 0.9;
+  float d = fbm4(q) + 0.30 * fbm4(q * 3.1 + float2(2.4, 8.8)) - 0.15;
+  float dens = saturate((d - 0.50) / 0.26);
+  return dens * dens;
+}
+float3 cloudLayer(float3 ro, float3 rd, SlAtmosphere a, float3 sunDir, GenLight sun, float time, out float cover) {
+  cover = 0.0;
+  if (rd.y < 0.005) return 0;
+  const float layerH = 1500.0;
+  float t = (layerH - max(ro.y, 0.0)) / rd.y;
+  float2 uv = ro.xz + rd.xz * t;
+  float dens = cloudDensity(uv, time);
+  if (dens <= 0.001) return 0;
+  // Self-shadowing: march a few samples on the layer toward the sun.
+  float2 sunStep = sunDir.xz / max(sunDir.y, 0.08);
+  float d1 = cloudDensity(uv + sunStep * 450.0, time);
+  float d2 = cloudDensity(uv + sunStep * 1100.0, time);
+  float d3 = cloudDensity(uv + sunStep * 2100.0, time);
+  float shadow = exp(-(d1 * 1.2 + d2 * 1.8 + d3 * 2.4));
+  float3 Tsun = slAtmosphereSunTransmittance(a, float3(0.0, layerH, 0.0), sunDir);
+  float3 sunCol = sun.color * sun.intensity * Tsun;
+  float fwd = pow(saturate(dot(rd, sunDir)), 6.0);
+  float edge = 1.0 - saturate(shadow);
+  float3 lit = sunCol * (0.035 + 0.06 * fwd) * lerp(0.25, 1.0, shadow) * (0.65 + 0.7 * edge);
+  float3 ambient = float3(0.38, 0.48, 0.78) * 0.012 * a.sunIntensity;
+  float3 col = lerp(ambient, lit, saturate(0.25 + 0.75 * shadow));
+  cover = dens * exp(-t / 42000.0) * 0.85;
+  return col;
+}
+float3 skyWithClouds(float3 ro, float3 rd, SlAtmosphere a, float3 sunDir, float time,
+                     int sunIdx, out float cover) {
+  float3 sky = slAtmosphereSky(a, ro, rd, sunDir);
+  cover = 0.0;
+  if (sunIdx < 0) return sky;
+  float3 cloud = cloudLayer(ro, rd, a, sunDir, g_lights[sunIdx], time, cover);
+  return lerp(sky, cloud, cover);
 }
 float3 sunDiskRadiance(float3 ro, float3 rd, GenLight sun, SlAtmosphere a) {
   float omega = 2.0 * PI_F * (1.0 - cos(max(sun.angularRadius, 1e-5)));
@@ -376,8 +494,17 @@ float3 sunDiskRadiance(float3 ro, float3 rd, GenLight sun, SlAtmosphere a) {
   return T * sun.color * sun.intensity / max(omega, 1e-8) * disc;
 }
 float3 envRadiance(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, bool includeDisk, int sunIdx) {
-  float3 e = skyRadiance(ro, rd, a, envSunDir);
-  if (includeDisk && sunIdx >= 0) e += sunDiskRadiance(ro, rd, g_lights[sunIdx], a);
+  if (sunIdx < 0) return slAtmosphereSky(a, ro, rd, envSunDir);
+  GenLight sun = g_lights[sunIdx];
+  float cover;
+  float3 e = skyWithClouds(ro, rd, a, envSunDir, g_time, sunIdx, cover);
+  // Analytic solar aureole: a tight Mie forward-scatter core plus a wide
+  // glow that stands in for lens glare/bloom in this single-pass shader.
+  float theta = acos(clamp(dot(rd, envSunDir), -1.0, 1.0));
+  float glow = exp(-theta / 0.028) * 0.12 + exp(-theta / 0.11) * 0.020 + exp(-theta / 0.40) * 0.0022;
+  float3 T = slAtmosphereSunTransmittance(a, ro, envSunDir);
+  e += sun.color * sun.intensity * T * glow * (1.0 - 0.55 * cover);
+  if (includeDisk) e += sunDiskRadiance(ro, rd, sun, a) * (1.0 - cover);
   return e;
 }
 
@@ -516,6 +643,17 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
       // mediumAbs state along each segment inside the material.
       bool entering = dot(rd, h.n) < 0.0;
       float3 nf = entering ? h.n : -h.n;
+      // Rough dielectric: jitter the interface normal inside a small cone so
+      // reflections/refractions blur like a real surface. This also softens
+      // the sun glint on the ocean and removes the white firefly speckles.
+      if (m.rough > 0.001) {
+        float2 u = random2(seed);
+        float3 t = normalize(abs(nf.z) < 0.999 ? cross(nf, float3(0, 0, 1)) : cross(nf, float3(1, 0, 0)));
+        float3 b = cross(nf, t);
+        float phi = 2.0 * PI_F * u.x;
+        float rad = m.rough * 0.85 * sqrt(u.y);
+        nf = normalize(nf + t * (cos(phi) * rad) + b * (sin(phi) * rad));
+      }
       float cosI = saturate(-dot(rd, nf));
       float eta = entering ? 1.0 / m.ior : m.ior;
       float F = fresnelDielectric(cosI, eta);
@@ -537,6 +675,7 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
     }
 
     allowDisk = false; // rough opaque bounces: exclude the tiny bright sun disk (fireflies)
+    m.albedo = patternAlbedo(m.pattern, m.albedo, h.p);
     radiance += throughput * directLighting(h, m, -rd, a, time, seed);
 
     float3 wi; float pdfDir; float3 f;
@@ -585,14 +724,32 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
     float3 surface = pathTrace(ro, rd, atmo, envSunDir, time, pathSeed, firstT);
     float fogT;
     float3 fogSum = fogInscatter(ro, rd, atmo, min(firstT, VOLUME_FAR), uniform01(seed), fogT);
-    hdr += surface + fogSum;
+    if (firstT < 1e8) {
+      // Aerial perspective for primary hits: distant ocean fades into the
+      // horizon sky instead of meeting it with a hard seam.
+      SlAtmosphere aAer = atmo;
+      aAer.steps = 12;
+      float3 Taer;
+      float3 Laer = slAtmosphereAerial(aAer, ro, rd, envSunDir, firstT, Taer);
+      surface = surface * Taer + Laer;
+    }
+    // Firefly clamp: a single sample that hits the tiny sun disk in a
+    // reflection can be orders of magnitude brighter than the average.
+    hdr += min(surface + fogSum, 6.0);
   }
   hdr /= float(SAMPLES);
   hdr *= PATH_GAIN;
 
   float exposure = slExposureScale(cam.exposureEV100, cam.exposureComp);
   float3 ldr = slExposeAndToneMap(hdr, exposure);
-  float3 srgb = slLinearToSRGB(ldr);
+  // Gentle cinematic split-tone: cool shadows, warm highlights, plus a small
+  // saturation lift so the sunset keeps its color after the ACES shoulder.
+  float luma = dot(ldr, float3(0.2126, 0.7152, 0.0722));
+  float3 cool = ldr * float3(0.93, 0.99, 1.09);
+  float3 warm = ldr * float3(1.06, 1.00, 0.91);
+  ldr = lerp(cool, warm, smoothstep(0.15, 0.85, luma));
+  ldr = lerp(float3(luma, luma, luma), ldr, 1.08);
+  float3 srgb = slLinearToSRGB(saturate(ldr));
   float2 ndc = (pos.xy / iResolution.xy) * 2.0 - 1.0;
   srgb *= slVignette(ndc, 0.16);
   srgb = slDitherOutput(srgb, pos.xy);

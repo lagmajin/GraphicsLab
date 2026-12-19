@@ -1,4 +1,4 @@
-// Local plane-parallel single-scattering atmosphere (Rayleigh + Mie).
+﻿// Local plane-parallel single-scattering atmosphere (Rayleigh + Mie).
 // Reusable in any HLSL renderer. All distances in meters and scattering
 // coefficients in 1/m so the model matches scene units directly.
 // Approximation: height is measured from the ground plane y=0; Earth
@@ -20,6 +20,14 @@ struct SlAtmosphere {
   float sunIntensity;        // solar irradiance scale used for sky and direct light
   float sunMinElevation;     // clamp for optical depth near the horizon
   int steps;                 // sky integration steps (e.g. 12..24)
+  // Ozone Chappuis-band absorption, modelled as a triangular layer centred at
+  // ozoneCenter with half width ozoneHalfWidth. Set to 0 to disable.
+  float3 ozoneAbsorption;    // 1/m at the tent peak
+  float ozoneCenter;         // m, Earth ~25000
+  float ozoneHalfWidth;      // m, Earth ~15000
+  // Cheap isotropic multiple-scattering weight: adds an angle-averaged
+  // scattering term so the horizon and twilight do not go dark. 0 disables.
+  float multiScatter;
 };
 
 SlAtmosphere slDefaultAtmosphere() {
@@ -33,6 +41,10 @@ SlAtmosphere slDefaultAtmosphere() {
   a.sunIntensity = 1.0;
   a.sunMinElevation = 0.015; // about 0.86 deg, stands in for curvature near the horizon
   a.steps = 16;
+  a.ozoneAbsorption = float3(0.9e-6, 2.6e-6, 0.12e-6);
+  a.ozoneCenter = 25000.0;
+  a.ozoneHalfWidth = 15000.0;
+  a.multiScatter = 0.35;
   return a;
 }
 
@@ -50,12 +62,29 @@ float slPhaseHG(float cosTheta, float g) {
 // Analytic optical depth from height `height` to the top of a plane-parallel
 // exponential atmosphere along direction `dir`. Sun rays use the same helper;
 // clamping dir.y keeps sunset optical depth finite.
+// Triangular ozone density profile (0 outside the layer, 1 at ozoneCenter).
+float slAtmosphereOzoneDensity(SlAtmosphere a, float height) {
+  float hw = max(a.ozoneHalfWidth, 1.0);
+  return max(0.0, 1.0 - abs(height - a.ozoneCenter) / hw);
+}
+
+// Vertical column of the ozone tent above `height` (m).
+float slAtmosphereOzoneColumn(SlAtmosphere a, float height) {
+  float hw = max(a.ozoneHalfWidth, 1.0);
+  float top = a.ozoneCenter + hw;
+  if (height <= a.ozoneCenter - hw) return hw;
+  if (height >= top) return 0.0;
+  float d = top - height;
+  return d * d / (2.0 * hw);
+}
+
 float3 slAtmosphereOpticalDepthToTop(SlAtmosphere a, float height, float3 dir) {
   height = max(height, 0.0);
   float s = max(dir.y, a.sunMinElevation);
   float dR = exp(-height / max(a.rayleighScaleHeight, 1.0)) * a.rayleighScaleHeight / s;
   float dM = exp(-height / max(a.mieScaleHeight, 1.0)) * a.mieScaleHeight / s;
-  return a.rayleighScattering * dR + (a.mieExtinction * dM).xxx;
+  float dO = slAtmosphereOzoneColumn(a, height) / s;
+  return a.rayleighScattering * dR + (a.mieExtinction * dM).xxx + a.ozoneAbsorption * dO;
 }
 
 float3 slAtmosphereSunTransmittance(SlAtmosphere a, float3 p, float3 sunDir) {
@@ -84,10 +113,17 @@ float3 slAtmosphereSky(SlAtmosphere a, float3 ro, float3 rd, float3 sunDir) {
     float h = max(p.y, 0.0);
     float dR = exp(-h / max(a.rayleighScaleHeight, 1.0));
     float dM = exp(-h / max(a.mieScaleHeight, 1.0));
-    float3 ext = a.rayleighScattering * dR + (a.mieExtinction * dM).xxx;
+    float dO = slAtmosphereOzoneDensity(a, h);
+    float3 ext = a.rayleighScattering * dR + (a.mieExtinction * dM).xxx + a.ozoneAbsorption * dO;
     float3 Tview = exp(-tauView - ext * (ds * 0.5));
     float3 Tsun = slAtmosphereSunTransmittance(a, p, sunDir);
     float3 scat = (pR * a.rayleighScattering * dR + pM * a.mieScattering * dM) * Tsun;
+    // Isotropic multiple-scattering approximation: broad, angle-averaged
+    // re-scattering of sunlight that lifts the horizon and twilight.
+    if (a.multiScatter > 0.0) {
+      float3 sigS = a.rayleighScattering * dR + (a.mieScattering * dM).xxx;
+      scat += sigS * (a.multiScatter / (4.0 * SL_PI)) * Tsun;
+    }
     sum += scat * Tview * ds;
     tauView += ext * ds;
   }
@@ -112,10 +148,15 @@ float3 slAtmosphereAerial(SlAtmosphere a, float3 ro, float3 rd, float3 sunDir, f
     float h = max(p.y, 0.0);
     float dR = exp(-h / max(a.rayleighScaleHeight, 1.0));
     float dM = exp(-h / max(a.mieScaleHeight, 1.0));
-    float3 ext = a.rayleighScattering * dR + (a.mieExtinction * dM).xxx;
+    float dO = slAtmosphereOzoneDensity(a, h);
+    float3 ext = a.rayleighScattering * dR + (a.mieExtinction * dM).xxx + a.ozoneAbsorption * dO;
     float3 Tview = exp(-tauView - ext * (ds * 0.5));
     float3 Tsun = slAtmosphereSunTransmittance(a, p, sunDir);
     float3 scat = (pR * a.rayleighScattering * dR + pM * a.mieScattering * dM) * Tsun;
+    if (a.multiScatter > 0.0) {
+      float3 sigS = a.rayleighScattering * dR + (a.mieScattering * dM).xxx;
+      scat += sigS * (a.multiScatter / (4.0 * SL_PI)) * Tsun;
+    }
     sum += scat * Tview * ds;
     tauView += ext * ds;
   }

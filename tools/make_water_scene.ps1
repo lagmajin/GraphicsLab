@@ -112,6 +112,34 @@ function Add-Disc($b, [int]$segs, [double]$y, [double]$radius, [double]$ny) {
   }
 }
 
+# Meniscus: lathe a profile ring from (r0, y0) to (r1, y1) facing up/inward.
+# `profile` is a list of @(radius, height) pairs from the flat surface to the wall.
+function Add-Meniscus($b, [int]$segs, $profile) {
+  $rings = @()
+  for ($k = 0; $k -lt $profile.Count; $k++) {
+    $r = $profile[$k][0]; $y = $profile[$k][1]
+    $dr = if ($k -lt $profile.Count - 1) { $profile[$k + 1][0] - $r } else { $r - $profile[$k - 1][0] }
+    $dy = if ($k -lt $profile.Count - 1) { $profile[$k + 1][1] - $y } else { $y - $profile[$k - 1][1] }
+    $len = [Math]::Sqrt($dr * $dr + $dy * $dy)
+    $nr = -$dy / $len; $ny = $dr / $len
+    $ring = @()
+    for ($s = 0; $s -le $segs; $s++) {
+      $a = 2.0 * [Math]::PI * $s / $segs
+      $cx = [Math]::Cos($a); $sz = [Math]::Sin($a)
+      $ring += Add-Vertex $b ($r * $cx) $y ($r * $sz) ($nr * $cx) $ny ($nr * $sz)
+    }
+    $rings += ,$ring
+  }
+  for ($k = 0; $k -lt $rings.Count - 1; $k++) {
+    for ($s = 0; $s -lt $segs; $s++) {
+      $a0 = [uint32]$rings[$k][$s]; $a1 = [uint32]$rings[$k][$s + 1]
+      $b0 = [uint32]$rings[$k + 1][$s]; $b1 = [uint32]$rings[$k + 1][$s + 1]
+      Add-Tri $b $a0 $b0 $a1
+      Add-Tri $b $a1 $b0 $b1
+    }
+  }
+}
+
 # Flat annulus between inner and outer radius, facing +Y.
 function Add-Annulus($b, [int]$segs, [double]$y, [double]$inner, [double]$outer) {
   $inRing = @(); $outRing = @()
@@ -152,15 +180,30 @@ $rInAt = { param([double]$y) return $rInBot + ($rInTop - $rInBot) * ($y - $baseT
 $rWaterBot = (& $rInAt $waterBottom) - $gap
 $rWaterTop = (& $rInAt $waterTop) - $gap
 
+# Meniscus where the water surface climbs the glass wall (a few mm).
+$meniscusH = 0.0026
+$rMeniscus = $rWaterTop - 0.010
+$rWallTop = (& $rInAt ($waterTop + $meniscusH)) - $gap
+$profile = @()
+$steps = 10
+for ($k = 0; $k -le $steps; $k++) {
+  $u = $k / [double]$steps
+  $r = $rMeniscus + ($rWallTop - $rMeniscus) * $u
+  $y = $waterTop + $meniscusH * $u * $u
+  $profile += ,@($r, $y)
+}
+
 $water = New-Builder
 Add-Wall $water $segs $waterBottom $waterTop $rWaterBot $rWaterTop $false
+Add-Wall $water $segs $waterTop ($waterTop + $meniscusH) $rWaterTop $rWallTop $false
 Add-Disc $water $segs $waterBottom $rWaterBot -1.0
-Add-Disc $water $segs $waterTop $rWaterTop 1.0
+Add-Disc $water $segs $waterTop $rMeniscus 1.0
+Add-Meniscus $water $segs $profile
 $waterSizes = Write-MeshBin "water_in_glass" $water.Pos $water.Nrm $water.Idx
 
 # World placement: glass sits near the back edge of the pier.
 $tableTop = 0.55
-$glassPos = @(-0.12, $tableTop, -0.02)
+$glassPos = @(-0.02, $tableTop, -0.02)
 Write-MeshGltf "glass_cup" "glass_cup" $glassSizes $glassPos
 Write-MeshGltf "water_in_glass" "water_in_glass" $waterSizes $glassPos
 
@@ -170,14 +213,14 @@ $scene = [ordered]@{
   units = "meter"
   up = @(0, 1, 0)
   camera = [ordered]@{
-    position = @(0.0, 0.72, -0.58)
-    target = @(0.0, 0.51, 1.42)
+    position = @(0.0, 0.62, -0.42)
+    target = @(0.0, 0.555, 1.20)
     up = @(0, 1, 0)
-    focalLengthMm = 32.0
+    focalLengthMm = 35.0
     sensorHeightMm = 24.0
-    fNumber = 2.4
-    focusDistance = 0.60
-    exposureEV100 = 2.6
+    fNumber = 4.0
+    focusDistance = 0.44
+    exposureEV100 = 2.3
     exposureComp = 0.0
     shutterAngle = 180.0
   }
@@ -192,17 +235,17 @@ $scene = [ordered]@{
     steps = 32
   }
   materials = [ordered]@{
-    sea = [ordered]@{ albedo = @(0.02, 0.05, 0.06); metal = 0.0; rough = 0.05; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.333; absorption = @(0.42, 0.075, 0.035) }
-    water_cup = [ordered]@{ albedo = @(0.02, 0.06, 0.07); metal = 0.0; rough = 0.02; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.333; absorption = @(3.0, 0.60, 0.28) }
+    sea = [ordered]@{ albedo = @(0.02, 0.05, 0.06); metal = 0.0; rough = 0.09; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.333; absorption = @(0.42, 0.075, 0.035) }
+    water_cup = [ordered]@{ albedo = @(0.02, 0.06, 0.07); metal = 0.0; rough = 0.02; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.333; absorption = @(18.0, 4.2, 2.0) }
     glass = [ordered]@{ albedo = @(0.04, 0.06, 0.05); metal = 0.0; rough = 0.02; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.52; absorption = @(0.35, 0.12, 0.22) }
-    wood = [ordered]@{ albedo = @(0.16, 0.095, 0.05); metal = 0.0; rough = 0.42; emission = @(0, 0, 0); emissionStrength = 0.0 }
-    sand = [ordered]@{ albedo = @(0.52, 0.45, 0.32); metal = 0.0; rough = 0.90; emission = @(0, 0, 0); emissionStrength = 0.0 }
+    wood = [ordered]@{ albedo = @(0.13, 0.080, 0.045); metal = 0.0; rough = 0.38; emission = @(0, 0, 0); emissionStrength = 0.0; pattern = "wood" }
+    sand = [ordered]@{ albedo = @(0.52, 0.45, 0.32); metal = 0.0; rough = 0.90; emission = @(0, 0, 0); emissionStrength = 0.0; pattern = "sand" }
   }
   objects = @(
     [ordered]@{ name = "ocean"; type = "ocean"; center = @(0, 0, 0); material = "sea" }
     [ordered]@{ name = "seafloor"; type = "plane"; center = @(0, -4.0, 0); normal = @(0, 1, 0); size = @(400.0, 400.0); material = "sand" }
-    [ordered]@{ name = "plinth"; type = "box"; center = @(-0.12, 0.45, -0.02); size = @(0.46, 0.20, 0.46); material = "wood" }
-    [ordered]@{ name = "step"; type = "box"; center = @(-0.48, 0.30, -0.06); size = @(0.42, 0.60, 0.54); material = "wood" }
+    [ordered]@{ name = "plinth"; type = "box"; center = @(-0.02, 0.50, -0.02); size = @(0.30, 0.10, 0.30); material = "wood" }
+    [ordered]@{ name = "ledge"; type = "box"; center = @(-0.05, 0.435, -0.05); size = @(0.52, 0.03, 0.48); material = "wood" }
     [ordered]@{ name = "glass_cup"; type = "mesh"; asset = "assets/glass_cup.gltf"; material = "glass" }
     [ordered]@{ name = "water_in_glass"; type = "mesh"; asset = "assets/water_in_glass.gltf"; material = "water_cup" }
   )

@@ -189,7 +189,8 @@ JSON の例。実装ではメッシュは外部アセット（glTF/OBJ/自前バ
   480x300・128 spp が 10 秒前後で完走し、画像も一致する。
 - 水の検証シーンは `scenes/water_showcase.json`。`tools/make_water_scene.ps1` が
   ガラスコップ（外壁/底面/縁/内壁/内底の閉じたメッシュ）と水（ガラス内壁から
-  1.8 mm の空気層を挟んだ閉じた円柱）を glTF で生成する。`ocean` 型は y=0 の
+  1.8 mm の空気層を挟んだ閉じた円柱、上面は壁に向かって立ち上がるメニスカス）を
+  glTF で生成する。`ocean` 型は y=0 の
   平面交差に複数の方向波（Gerstner 近似の法線摂動、距離で高周波をフェード）を
   加え、誘電体として空の映り込み・太陽グリット・海底への屈折と吸収を描く。
 - 未対応: `.glb`、スパースアクセサ、スキニング、アニメーション、UV/テクスチャ、
@@ -206,6 +207,9 @@ JSON の例。実装ではメッシュは外部アセット（glTF/OBJ/自前バ
   無視してバリデータが WARN を出す。JSON 側の値は MaterialX の値を上書きできる。
   JSON の材質は任意で `transmission`/`ior`/`absorption` を持て、31 は滑らかな
   誘電体（Fresnel 反射/屈折の確率的選択 + 経路長の Beer-Lambert 吸収）として扱う。
+  `rough` が 0 より大きい誘電体は界面法線を円錐内で揺らして反射/屈折をぼかす。
+  任意の `pattern`（`wood`/`sand`/`stone`）はワールド座標の手続き型ノイズで
+  アルベドを変調し、テクスチャなしプリミティブの「塗り壁感」を減らす。
 - 例: `scenes/mtlx_still_life.json` と `scenes/materials/*.mtlx`。
   検証は `tools/validate_scene.ps1`、生成は `tools/gen_scene.ps1`。
 - `mesh` オブジェクトは `"asset": "assets/cube.gltf"` で glTF 2.0 の三角形メッシュを

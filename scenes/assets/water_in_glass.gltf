@@ -2,7 +2,7 @@
     "nodes":  [
                   {
                       "translation":  [
-                                          -0.12,
+                                          -0.02,
                                           0.55,
                                           -0.02
                                       ],
@@ -12,20 +12,20 @@
               ],
     "bufferViews":  [
                         {
-                            "byteLength":  3144,
+                            "byteLength":  13284,
                             "byteOffset":  0,
                             "target":  34962,
                             "buffer":  0
                         },
                         {
-                            "byteLength":  3144,
-                            "byteOffset":  3144,
+                            "byteLength":  13284,
+                            "byteOffset":  13284,
                             "target":  34962,
                             "buffer":  0
                         },
                         {
-                            "byteLength":  3072,
-                            "byteOffset":  6288,
+                            "byteLength":  19968,
+                            "byteOffset":  26568,
                             "target":  34963,
                             "buffer":  0
                         }
@@ -53,19 +53,19 @@
                       {
                           "type":  "VEC3",
                           "bufferView":  0,
-                          "count":  262,
+                          "count":  1107,
                           "componentType":  5126
                       },
                       {
                           "type":  "VEC3",
                           "bufferView":  1,
-                          "count":  262,
+                          "count":  1107,
                           "componentType":  5126
                       },
                       {
                           "type":  "SCALAR",
                           "bufferView":  2,
-                          "count":  768,
+                          "count":  4992,
                           "componentType":  5125
                       }
                   ],
@@ -79,7 +79,7 @@
     "buffers":  [
                     {
                         "uri":  "water_in_glass.bin",
-                        "byteLength":  9360
+                        "byteLength":  46536
                     }
                 ],
     "scene":  0
