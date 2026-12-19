@@ -283,8 +283,8 @@ $scene = [ordered]@{
     steps = 32
   }
   materials = [ordered]@{
-    sea = [ordered]@{ albedo = @(0.02, 0.05, 0.06); metal = 0.0; rough = 0.09; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.333; absorption = @(0.42, 0.075, 0.035) }
-    water_cup = [ordered]@{ albedo = @(0.02, 0.06, 0.07); metal = 0.0; rough = 0.02; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.333; absorption = @(18.0, 4.2, 2.0) }
+    sea = [ordered]@{ albedo = @(0.02, 0.05, 0.06); metal = 0.0; rough = 0.09; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.333; absorption = @(0.42, 0.075, 0.035); scatter = @(0.06, 0.022, 0.010) }
+    water_cup = [ordered]@{ albedo = @(0.02, 0.06, 0.07); metal = 0.0; rough = 0.02; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.333; absorption = @(18.0, 4.2, 2.0); scatter = @(3.0, 0.8, 0.45) }
     bubble = [ordered]@{ albedo = @(0.05, 0.06, 0.06); metal = 0.0; rough = 0.0; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.2; absorption = @(0.0, 0.0, 0.0) }
     glass = [ordered]@{ albedo = @(0.04, 0.06, 0.05); metal = 0.0; rough = 0.02; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.52; absorption = @(0.35, 0.12, 0.22) }
     wood = [ordered]@{ albedo = @(0.13, 0.080, 0.045); metal = 0.0; rough = 0.38; emission = @(0, 0, 0); emissionStrength = 0.0; pattern = "wood" }

@@ -45,7 +45,7 @@ function Resolve-SceneMaterial($m, [string]$name) {
       $resolved[$f] = $mx.$f
     }
   }
-  foreach ($f in @("albedo", "metal", "rough", "emission", "emissionStrength", "transmission", "ior", "absorption", "pattern")) {
+  foreach ($f in @("albedo", "metal", "rough", "emission", "emissionStrength", "transmission", "ior", "absorption", "scatter", "pattern")) {
     $v = Get-MaterialValue $m $f
     if ($null -ne $v) { $resolved[$f] = $v }
   }
@@ -57,6 +57,7 @@ function Resolve-SceneMaterial($m, [string]$name) {
   if (-not $resolved.ContainsKey("transmission") -or $null -eq $resolved["transmission"]) { $resolved["transmission"] = 0.0 }
   if (-not $resolved.ContainsKey("ior") -or $null -eq $resolved["ior"]) { $resolved["ior"] = 1.5 }
   if (-not $resolved.ContainsKey("absorption") -or $null -eq $resolved["absorption"]) { $resolved["absorption"] = @(0.0, 0.0, 0.0) }
+  if (-not $resolved.ContainsKey("scatter") -or $null -eq $resolved["scatter"]) { $resolved["scatter"] = @(0.0, 0.0, 0.0) }
   $patternTypeMap = @{ "none" = 0; "wood" = 1; "sand" = 2; "stone" = 3 }
   $pat = if ($resolved.ContainsKey("pattern") -and $null -ne $resolved["pattern"]) { [string]$resolved["pattern"] } else { "none" }
   if (-not $patternTypeMap.ContainsKey($pat)) { throw "material '$name': unknown pattern '$pat'" }
@@ -211,7 +212,7 @@ try {
 $materialLines = New-Object System.Collections.Generic.List[string]
 foreach ($p in $root.materials.PSObject.Properties) {
   $m = Resolve-SceneMaterial $p.Value $p.Name
-  $materialLines.Add("  { $(F3 $m.albedo), $(Num $m.metal), $(Num $m.rough), $(F3 $m.emission), $(Num $m.emissionStrength), $(Num $m.transmission), $(Num $m.ior), $(F3 $m.absorption), $($m.pattern) }")
+  $materialLines.Add("  { $(F3 $m.albedo), $(Num $m.metal), $(Num $m.rough), $(F3 $m.emission), $(Num $m.emissionStrength), $(Num $m.transmission), $(Num $m.ior), $(F3 $m.absorption), $(F3 $m.scatter), $($m.pattern) }")
 }
 
 $lightLines = New-Object System.Collections.Generic.List[string]
@@ -293,7 +294,7 @@ if ($objectLines.Count -gt 0) {
 [void]$sb.AppendLine("}")
 [void]$sb.AppendLine("")
 [void]$sb.AppendLine("#define GEN_MATERIAL_COUNT $(@($root.materials.PSObject.Properties).Count)")
-[void]$sb.AppendLine("struct GenMaterial { float3 albedo; float metal; float rough; float3 emission; float emissionStrength; float transmission; float ior; float3 absorption; int pattern; };")
+[void]$sb.AppendLine("struct GenMaterial { float3 albedo; float metal; float rough; float3 emission; float emissionStrength; float transmission; float ior; float3 absorption; float3 scatter; int pattern; };")
 [void]$sb.AppendLine("static GenMaterial g_materials[GEN_MATERIAL_COUNT] = {")
 [void]$sb.AppendLine(($materialLines -join ",`n"))
 [void]$sb.AppendLine("};")

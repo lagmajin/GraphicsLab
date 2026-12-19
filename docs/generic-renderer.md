@@ -211,6 +211,8 @@ JSON の例。実装ではメッシュは外部アセット（glTF/OBJ/自前バ
   JSON の材質は任意で `transmission`/`ior`/`absorption` を持て、31 は滑らかな
   誘電体（Fresnel 反射/屈折の確率的選択 + 経路長の Beer-Lambert 吸収）として扱う。
   `rough` が 0 より大きい誘電体は界面法線を円錐内で揺らして反射/屈折をぼかす。
+  `scatter`（1/m）は媒質内の散乱係数で、区間ごとの単散乱近似（空 + 太陽の
+  局所環境放射 × `sigma_s`）として水の内部を明るくする。
   任意の `pattern`（`wood`/`sand`/`stone`）はワールド座標の手続き型ノイズで
   アルベドを変調し、テクスチャなしプリミティブの「塗り壁感」を減らす。
 - 例: `scenes/mtlx_still_life.json` と `scenes/materials/*.mtlx`。

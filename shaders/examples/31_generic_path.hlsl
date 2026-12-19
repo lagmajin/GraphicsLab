@@ -33,6 +33,7 @@ struct Mat {
   float transmission; // 0 = opaque, 1 = full dielectric (glass/water)
   float ior;
   float3 absorption;  // Beer-Lambert sigma_a in 1/m inside the medium
+  float3 scatter;     // sigma_s in 1/m inside the medium (in-scattering)
   int pattern;        // 0 none, 1 wood, 2 sand, 3 stone (procedural albedo detail)
 };
 
@@ -99,6 +100,7 @@ Mat getMaterial(int materialIndex) {
   mat.transmission = m.transmission;
   mat.ior = max(m.ior, 1.0001);
   mat.absorption = m.absorption;
+  mat.scatter = m.scatter;
   mat.pattern = m.pattern;
   return mat;
 }
@@ -640,6 +642,7 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
   float3 throughput = 1;
   float3 radiance = 0;
   float3 mediumAbs = 0;
+  float3 mediumScatter = 0;
   bool throughDielectric = false; // a caustic pattern only makes sense after refraction
   bool allowDisk = true; // camera rays see the sun; smooth dielectric reflections keep it
   firstT = 1e9;
@@ -647,7 +650,25 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
   [loop] for (int bounce = 0; bounce <= MAX_BOUNCES; ++bounce) {
     Hit h = traceScene(ro, rd, time, false);
     throughput *= fogTransmittance(ro, rd, (h.object < 0 ? VOLUME_FAR : h.t));
-    if (h.object >= 0) throughput *= exp(-mediumAbs * min(h.t, 32.0));
+    if (h.object >= 0) {
+      float tm = min(h.t, 32.0);
+      float3 ext = mediumAbs + mediumScatter;
+      if (any(ext > 0.0)) {
+        float3 Tr = exp(-ext * tm);
+        // Single-scatter approximation: integrate sigma_s * T(s) * L_env over
+        // the segment with L_env held constant (sky above + a share of the
+        // sun). Multiple scattering is approximated by repeating this at
+        // every segment along the path.
+        float3 Lenv = slAtmosphereSky(a, ro, float3(0, 1, 0), envSunDir);
+        if (sunIdx >= 0) {
+          GenLight sun = g_lights[sunIdx];
+          float3 Tsun = slAtmosphereSunTransmittance(a, ro, normalize(sun.direction));
+          Lenv += sun.color * sun.intensity * Tsun * 0.015;
+        }
+        radiance += throughput * mediumScatter * (1.0 - Tr) / max(ext, 1e-4) * Lenv;
+        throughput *= Tr;
+      }
+    }
     if (h.object < 0) {
       radiance += throughput * envRadiance(ro, rd, a, envSunDir, allowDisk, sunIdx);
       break;
@@ -685,6 +706,7 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
           wi = reflect(rd, nf);
         } else {
           mediumAbs = entering ? m.absorption : float3(0, 0, 0);
+          mediumScatter = entering ? m.scatter : float3(0, 0, 0);
           throughDielectric = true;
         }
       }
