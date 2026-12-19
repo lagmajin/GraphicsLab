@@ -594,6 +594,37 @@ float causticPattern(float3 p, float3 sunDir) {
   return 0.18 + 3.0 * pow(saturate(1.0 - minD), 8.0);
 }
 
+// Shadow ray toward the sun that refracts through dielectrics instead of
+// skipping them. Returns the transmitted tint (0 when blocked). This gives the
+// glass/water real shadows and refraction caustics without a photon map.
+float3 sunShadowRefracted(float3 p, float3 n, float3 sunDir, float sunRadius, float time, inout uint seed) {
+  float3 ro = p + n * 0.002;
+  float3 rd = sunDir;
+  float3 tint = 1;
+  float cosR = cos(max(sunRadius, 1e-5));
+  [loop] for (int i = 0; i < 8; ++i) {
+    Hit sh = traceScene(ro, rd, time, false);
+    if (sh.object < 0) {
+      return dot(rd, sunDir) > cosR ? tint : float3(0, 0, 0);
+    }
+    Mat gm = getMaterial(sh.material);
+    if (gm.transmission <= 0.01) return float3(0, 0, 0);
+    bool entering = dot(rd, sh.n) < 0.0;
+    float3 nf = entering ? sh.n : -sh.n;
+    float eta = entering ? 1.0 / gm.ior : gm.ior;
+    float cosI = saturate(-dot(rd, nf));
+    float F = fresnelDielectric(cosI, eta);
+    float3 wi = refract(rd, nf, eta);
+    // Reflection (or total internal reflection) leaves the caustic cone; the
+    // specular reflection of the sun is already handled by the main path.
+    if (dot(wi, wi) < 1e-8 || uniform01(seed) < F) return float3(0, 0, 0);
+    tint *= exp(-gm.absorption * min(sh.t, 8.0));
+    ro = sh.p + normalize(wi) * 0.0015;
+    rd = normalize(wi);
+  }
+  return float3(0, 0, 0);
+}
+
 float3 directLighting(Hit h, Mat m, float3 wo, SlAtmosphere a, float time, inout uint seed, float sunCaustic) {
   float3 n = h.n;
   float3 acc = 0;
@@ -610,11 +641,11 @@ float3 directLighting(Hit h, Mat m, float3 wo, SlAtmosphere a, float time, inout
       float3 sum = 0;
       [loop] for (int s = 0; s < SUN_SAMPLES; ++s) {
         float3 Ls = sampleSunDisk(Ld, L.angularRadius, seed);
-        Hit occ = traceScene(h.p + n * 0.002, Ls, time, true);
-        if (occ.object >= 0) continue;
         float cosL = dot(n, Ls);
         if (cosL <= 0.0) continue;
-        sum += E * evalBSDFFull(n, m, wo, Ls) * cosL;
+        float3 vis = sunShadowRefracted(h.p, n, Ls, L.angularRadius, time, seed);
+        if (all(vis <= 0)) continue;
+        sum += E * vis * evalBSDFFull(n, m, wo, Ls) * cosL;
       }
       acc += sum * sunCaustic / float(SUN_SAMPLES);
     } else if (L.type == 1) {
