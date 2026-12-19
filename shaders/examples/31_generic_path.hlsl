@@ -14,12 +14,16 @@
 #define VOLUME_FAR 95.0
 #define SUN_SAMPLES 4
 #define PATH_GAIN 1.25
+// The atlas passed with --atlas is a vertical stack of square layers:
+// 0 = albedo, 1 = tangent-space normal (glTF/+Y up), 2 = roughness.
+#define ATLAS_LAYERS 3.0
 
 struct Hit {
   float t;
   float3 p;
   float3 n;
   float2 uv;    // interpolated TEXCOORD_0 for triangle meshes, (0,0) otherwise
+  float3 tangent; // dP/du for normal mapping, (0,0,0) for analytic primitives
   int object;   // -1 miss
   int material;
 };
@@ -37,6 +41,7 @@ struct Mat {
   float3 scatter;     // sigma_s in 1/m inside the medium (in-scattering)
   int pattern;        // 0 none, 1 wood, 2 sand, 3 stone (procedural albedo detail)
   float texScale;     // > 0: multiply albedo by the bound atlas sampled at uv * texScale
+  int textureMaps;    // bit 0 color, bit 1 normal, bit 2 roughness
 };
 
 static float hash(uint x) {
@@ -105,6 +110,7 @@ Mat getMaterial(int materialIndex) {
   mat.scatter = m.scatter;
   mat.pattern = m.pattern;
   mat.texScale = m.textureScale;
+  mat.textureMaps = m.textureMaps;
   return mat;
 }
 
@@ -232,8 +238,9 @@ float hitPlane(float3 ro, float3 rd, float3 center, float3 n, out float3 normal)
   return t > 0.002 ? t : -1.0;
 }
 
-float hitTriangle(float3 ro, float3 rd, GenTriangle tri, out float3 n, out float2 uv) {
+float hitTriangle(float3 ro, float3 rd, GenTriangle tri, out float3 n, out float2 uv, out float3 tang) {
   uv = float2(0, 0);
+  tang = float3(0, 0, 0);
   float3 e1 = tri.p1 - tri.p0;
   float3 e2 = tri.p2 - tri.p0;
   float3 pvec = cross(rd, e2);
@@ -251,6 +258,13 @@ float hitTriangle(float3 ro, float3 rd, GenTriangle tri, out float3 n, out float
   float w = 1.0 - u - v;
   n = normalize(w * tri.n0 + u * tri.n1 + v * tri.n2);
   uv = w * tri.uv0 + u * tri.uv1 + v * tri.uv2;
+  // Tangent from the UV parameterization (MikkTSpace-style, sign ignored).
+  float2 duv1 = tri.uv1 - tri.uv0;
+  float2 duv2 = tri.uv2 - tri.uv0;
+  float uvDet = duv1.x * duv2.y - duv1.y * duv2.x;
+  if (abs(uvDet) > 1e-10) {
+    tang = normalize((e1 * duv2.y - e2 * duv1.y) / uvDet);
+  }
   return t;
 }
 
@@ -267,10 +281,11 @@ float hitAabb(float3 ro, float3 invRd, float3 bmin, float3 bmax) {
 
 // Iterative BVH traversal (stack depth is bounded by the balanced build in gen_scene.ps1).
 // Children are visited near-to-far so the closest hit shrinks the active interval early.
-float hitBvh(float3 ro, float3 rd, float3 invRd, float maxT, bool shadowPass, out int triIndex, out float3 tn, out float2 tuv) {
+float hitBvh(float3 ro, float3 rd, float3 invRd, float maxT, bool shadowPass, out int triIndex, out float3 tn, out float2 tuv, out float3 tTang) {
   triIndex = -1;
   tn = float3(0, 1, 0);
   tuv = float2(0, 0);
+  tTang = float3(0, 0, 0);
 #if GEN_TRIANGLE_COUNT == 0
   return -1.0;
 #else
@@ -292,9 +307,10 @@ float hitBvh(float3 ro, float3 rd, float3 invRd, float maxT, bool shadowPass, ou
         if (shadowPass && g_materials[tri.material].transmission > 0.01) continue;
         float3 n;
         float2 uv;
-        float t = hitTriangle(ro, rd, tri, n, uv);
+        float3 tang;
+        float t = hitTriangle(ro, rd, tri, n, uv, tang);
         if (t > 0.0 && t < best) {
-          best = t; triIndex = node.first + i; tn = n; tuv = uv;
+          best = t; triIndex = node.first + i; tn = n; tuv = uv; tTang = tang;
         }
       }
     } else {
@@ -323,7 +339,7 @@ float hitBvh(float3 ro, float3 rd, float3 invRd, float maxT, bool shadowPass, ou
 
 Hit traceScene(float3 ro, float3 rd, float time, bool shadowPass) {
   Hit h;
-  h.t = 1e9; h.p = float3(0, 0, 0); h.n = float3(0, 1, 0); h.uv = float2(0, 0); h.object = -1; h.material = -1;
+  h.t = 1e9; h.p = float3(0, 0, 0); h.n = float3(0, 1, 0); h.uv = float2(0, 0); h.tangent = float3(0, 0, 0); h.object = -1; h.material = -1;
   [loop] for (int i = 0; i < GEN_OBJECT_COUNT; ++i) {
     GenObject o = g_objects[i];
     // Shadow rays treat dielectrics (glass/water) as transparent so sunlit
@@ -353,10 +369,11 @@ Hit traceScene(float3 ro, float3 rd, float time, bool shadowPass) {
   int triIndex;
   float3 tn;
   float2 tuv;
-  float tt = hitBvh(ro, rd, invRd, h.t, shadowPass, triIndex, tn, tuv);
+  float3 tTang;
+  float tt = hitBvh(ro, rd, invRd, h.t, shadowPass, triIndex, tn, tuv, tTang);
   if (triIndex >= 0 && tt > 0.0 && tt < h.t) {
     GenTriangle tri = loadGenTriangle(triIndex);
-    h.t = tt; h.object = GEN_OBJECT_COUNT + triIndex; h.material = tri.material; h.p = ro + rd * tt; h.n = tn; h.uv = tuv;
+    h.t = tt; h.object = GEN_OBJECT_COUNT + triIndex; h.material = tri.material; h.p = ro + rd * tt; h.n = tn; h.uv = tuv; h.tangent = tTang;
   }
   return h;
 }
@@ -726,11 +743,29 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
 
     allowDisk = false; // rough opaque bounces: exclude the tiny bright sun disk (fireflies)
     m.albedo = patternAlbedo(m.pattern, m.albedo, h.p);
-    if (m.texScale > 0.0) {
-      // Atlas is RGBA8 UNORM (sRGB-encoded artists' texture), so decode to
-      // linear before using it as an albedo multiplier.
-      float3 tex = SandAtlas.SampleLevel(SandSamp, h.uv * m.texScale, 0).rgb;
-      m.albedo *= pow(max(tex, 1e-4), 2.2);
+    if (m.texScale > 0.0 && m.textureMaps != 0) {
+      // Atlas layers are stacked vertically: wrap the tiled UV inside its
+      // layer first so tiling never bleeds into the neighbouring map.
+      float2 tuv = frac(h.uv * m.texScale);
+      if ((m.textureMaps & 1) != 0) {
+        // RGBA8 UNORM holds sRGB-encoded albedo; decode before multiplying.
+        float3 tex = SandAtlas.SampleLevel(SandSamp, float2(tuv.x, (tuv.y + 0.0) / ATLAS_LAYERS), 0).rgb;
+        m.albedo *= pow(max(tex, 1e-4), 2.2);
+      }
+      if ((m.textureMaps & 2) != 0) {
+        float3 tn = SandAtlas.SampleLevel(SandSamp, float2(tuv.x, (tuv.y + 1.0) / ATLAS_LAYERS), 0).xyz * 2.0 - 1.0;
+        float3 T = h.tangent - h.n * dot(h.n, h.tangent);
+        if (dot(T, T) < 1e-8) T = normalize(cross(h.n, abs(h.n.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0)));
+        T = normalize(T);
+        float3 B = cross(h.n, T);
+        float3 nW = normalize(T * tn.x + B * tn.y + h.n * max(tn.z, 0.05));
+        if (dot(nW, h.n) < 0.0) nW = -nW;
+        h.n = nW;
+      }
+      if ((m.textureMaps & 4) != 0) {
+        float r = SandAtlas.SampleLevel(SandSamp, float2(tuv.x, (tuv.y + 2.0) / ATLAS_LAYERS), 0).g;
+        m.rough = clamp(r, 0.02, 1.0);
+      }
     }
     float sunCaustic = 1.0;
     if (throughDielectric && sunIdx >= 0 && length(h.p - g_camera.position) < 6.0) {

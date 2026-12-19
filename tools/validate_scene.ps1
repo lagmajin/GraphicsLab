@@ -75,7 +75,7 @@ function Resolve-ValidatedMaterial($m, [string]$label) {
       }
     }
   }
-  foreach ($f in @("albedo","metal","rough","emission","emissionStrength","transmission","ior","absorption","scatter","pattern","textureScale")) {
+  foreach ($f in @("albedo","metal","rough","emission","emissionStrength","transmission","ior","absorption","scatter","pattern","textureScale","textureMaps")) {
     $prop = $m.PSObject.Properties[$f]
     if ($null -ne $prop -and $null -ne $prop.Value) { $fields[$f] = $prop.Value }
   }
@@ -105,6 +105,13 @@ if ($null -eq $scene.materials) { Add-Error "missing materials" } else {
       if ($a.Count -ne 3) { Add-Error "$label.scatter: expected 3" } else { foreach ($vv in $a) { if ([double]$vv -lt 0) { Add-Error "$label.scatter values must be >= 0" } } }
     }
     if ($null -ne $fields.textureScale -and [double]$fields.textureScale -lt 0) { Add-Error "$label.textureScale must be >= 0" }
+    if ($null -ne $fields.textureMaps) {
+      $known = @("color", "normal", "rough")
+      foreach ($tok in ([string]$fields.textureMaps).Split(",")) {
+        $t = $tok.Trim(); if ($t -eq "") { continue }
+        if ($known -notcontains $t) { Add-Error "$label.textureMaps: unknown map '$t' (expected color/normal/rough)" }
+      }
+    }
     if ($null -ne $fields.pattern) {
       $known = @("none","wood","sand","stone")
       if ($known -notcontains [string]$fields.pattern) { Add-Error "$label.pattern: expected one of none, wood, sand, stone" }

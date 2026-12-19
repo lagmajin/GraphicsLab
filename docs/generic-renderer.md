@@ -221,8 +221,13 @@ JSON の例。実装ではメッシュは外部アセット（glTF/OBJ/自前バ
   （`Texture2D SandAtlas`）を `uv * textureScale` でサンプルし、sRGB デコード
   した値をアルベドに乗算する。画像のデコードはツール側
   （`tools/pack_texture.ps1` が JPG/PNG → RGBA8 raw）で行い、
-  `capture_headless.ps1 -Atlas <image>` が `--atlas=`/`--atlasw=`/`--atlash=`
+  `capture_headless.ps1 -Atlas <image[,image...]>` が `--atlas=`/`--atlasw=`/`--atlash=`
   としてハーネスに渡す。C++ 側は raw ピクセルを既存のアトラスに差し替えるだけ。
+  複数画像は縦に積んだ 1 枚のアトラスになり（レイヤー 0 = アルベド、
+  1 = 接空間法線（+Y up）、2 = ラフネス）、材質の `textureMaps`
+  （`color`/`normal`/`rough` のカンマ区切り）が使うレイヤーを選ぶ。
+  法線は三角形の UV から接線を求めて TBN でワールド空間に変換し、
+  ラフネスはグレースケール値を `rough` に上書きする。
   任意の `pattern`（`wood`/`sand`/`stone`）はワールド座標の手続き型ノイズで
   アルベドを変調し、テクスチャなしプリミティブの「塗り壁感」を減らす。
 - 例: `scenes/mtlx_still_life.json` と `scenes/materials/*.mtlx`。

@@ -45,7 +45,7 @@ function Resolve-SceneMaterial($m, [string]$name) {
       $resolved[$f] = $mx.$f
     }
   }
-  foreach ($f in @("albedo", "metal", "rough", "emission", "emissionStrength", "transmission", "ior", "absorption", "scatter", "pattern", "textureScale")) {
+  foreach ($f in @("albedo", "metal", "rough", "emission", "emissionStrength", "transmission", "ior", "absorption", "scatter", "pattern", "textureScale", "textureMaps")) {
     $v = Get-MaterialValue $m $f
     if ($null -ne $v) { $resolved[$f] = $v }
   }
@@ -59,6 +59,17 @@ function Resolve-SceneMaterial($m, [string]$name) {
   if (-not $resolved.ContainsKey("absorption") -or $null -eq $resolved["absorption"]) { $resolved["absorption"] = @(0.0, 0.0, 0.0) }
   if (-not $resolved.ContainsKey("scatter") -or $null -eq $resolved["scatter"]) { $resolved["scatter"] = @(0.0, 0.0, 0.0) }
   if (-not $resolved.ContainsKey("textureScale") -or $null -eq $resolved["textureScale"]) { $resolved["textureScale"] = 0.0 }
+  $mapBits = @{ "color" = 1; "normal" = 2; "rough" = 4 }
+  $mapMask = 0
+  if ($resolved.ContainsKey("textureMaps") -and $null -ne $resolved["textureMaps"]) {
+    foreach ($tok in ([string]$resolved["textureMaps"]).Split(",")) {
+      $t = $tok.Trim()
+      if ($t -eq "") { continue }
+      if (-not $mapBits.ContainsKey($t)) { throw "material '$name': unknown texture map '$t'" }
+      $mapMask = $mapMask -bor $mapBits[$t]
+    }
+  }
+  $resolved["textureMaps"] = $mapMask
   $patternTypeMap = @{ "none" = 0; "wood" = 1; "sand" = 2; "stone" = 3 }
   $pat = if ($resolved.ContainsKey("pattern") -and $null -ne $resolved["pattern"]) { [string]$resolved["pattern"] } else { "none" }
   if (-not $patternTypeMap.ContainsKey($pat)) { throw "material '$name': unknown pattern '$pat'" }
@@ -217,7 +228,7 @@ try {
 $materialLines = New-Object System.Collections.Generic.List[string]
 foreach ($p in $root.materials.PSObject.Properties) {
   $m = Resolve-SceneMaterial $p.Value $p.Name
-  $materialLines.Add("  { $(F3 $m.albedo), $(Num $m.metal), $(Num $m.rough), $(F3 $m.emission), $(Num $m.emissionStrength), $(Num $m.transmission), $(Num $m.ior), $(F3 $m.absorption), $(F3 $m.scatter), $($m.pattern), $(Num $m.textureScale) }")
+  $materialLines.Add("  { $(F3 $m.albedo), $(Num $m.metal), $(Num $m.rough), $(F3 $m.emission), $(Num $m.emissionStrength), $(Num $m.transmission), $(Num $m.ior), $(F3 $m.absorption), $(F3 $m.scatter), $($m.pattern), $(Num $m.textureScale), $($m.textureMaps) }")
 }
 
 $lightLines = New-Object System.Collections.Generic.List[string]
@@ -302,7 +313,7 @@ if ($objectLines.Count -gt 0) {
 [void]$sb.AppendLine("}")
 [void]$sb.AppendLine("")
 [void]$sb.AppendLine("#define GEN_MATERIAL_COUNT $(@($root.materials.PSObject.Properties).Count)")
-[void]$sb.AppendLine("struct GenMaterial { float3 albedo; float metal; float rough; float3 emission; float emissionStrength; float transmission; float ior; float3 absorption; float3 scatter; int pattern; float textureScale; };")
+[void]$sb.AppendLine("struct GenMaterial { float3 albedo; float metal; float rough; float3 emission; float emissionStrength; float transmission; float ior; float3 absorption; float3 scatter; int pattern; float textureScale; int textureMaps; };")
 [void]$sb.AppendLine("static GenMaterial g_materials[GEN_MATERIAL_COUNT] = {")
 [void]$sb.AppendLine(($materialLines -join ",`n"))
 [void]$sb.AppendLine("};")

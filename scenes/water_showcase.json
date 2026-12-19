@@ -161,7 +161,8 @@
                                                     0
                                                 ],
                                    "emissionStrength":  0,
-                                   "textureScale":  2
+                                   "textureScale":  1.2,
+                                   "textureMaps":  "color,normal,rough"
                                },
                       "sand":  {
                                    "albedo":  [
