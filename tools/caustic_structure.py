@@ -21,7 +21,11 @@ def load_linear(path):
         dtype=np.float64,
     )[..., :3]
     x = np.clip(a, 0.0, 1.0)
-    return np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)
+    lin = np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)
+    # AOV 1 stores Reinhard(e): invert back to e = y / (1 - y) so the metric is
+    # independent of the display encoding.
+    y = lin.mean(axis=2)
+    return y / np.maximum(1.0 - y, 1e-4)
 
 
 def box3(a):
@@ -34,8 +38,8 @@ def box3(a):
 
 
 def main(path):
-    img = load_linear(path).mean(axis=2)
-    mask = img > 0.1
+    img = load_linear(path)
+    mask = img > 1.0  # at least one sun of caustic irradiance
     if mask.sum() < 100:
         print(f"{path}: caustic mask empty ({mask.sum()} px)")
         return

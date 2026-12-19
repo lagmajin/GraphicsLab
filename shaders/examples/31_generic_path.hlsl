@@ -800,16 +800,16 @@ RWStructuredBuffer<uint4> g_photonGrid : register(u7);
 // Coarse underwater grid stored after the fine grid in the same buffer: it
 // covers the water column from the surface to the seafloor so underwater
 // caustics land somewhere without coarsening the cup's grid.
-#define UW_GRID_X 192
+#define UW_GRID_X 96
 #define UW_GRID_Y 96
-#define UW_GRID_Z 192
+#define UW_GRID_Z 96
 #define UW_HALF float3(8.0, 2.8, 8.0)
 #define UW_OFFSET PHOTON_FINE_CELLS
 #define UW_DROP 2.0   // coarse grid center sits this far below the focus point
 #define UW_SHIFT 8.0  // and this far down-sun, where refracted photons land
 #define PHOTON_SCALE 600.0
 #define PHOTON_ORIGIN_SIZE 1.2
-#define PHOTONS_PER_PIXEL 384
+#define PHOTONS_PER_PIXEL 96
 // The caustic is physically normalized irradiance (same units as the sun's
 // intensity). Measured distribution over caustic pixels: p50/p90/p99 =
 // 19/29/35 x sun (DX12 and Vulkan agree within 3%). Matching p99 to the
@@ -1438,7 +1438,9 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
     float3 dbg = 0;
     if (aov == 1) { // caustic irradiance at the first opaque hit, relative to the sun
       float3 e = primaryCaustic / max(g_lights[findSunLight()].intensity, 1e-3);
-      dbg = saturate(e / 64.0);
+      // Reinhard instead of a hard divisor: the axial spike reaches tens of suns
+      // and must not clip. Invert as e = y / (1 - y).
+      dbg = e / (1.0 + e);
     }
     else if (aov == 2) dbg = primaryN * 0.5 + 0.5;
     else if (aov == 3) { float d = saturate(primaryT / 8.0); dbg = (1.0 - d).xxx; }
