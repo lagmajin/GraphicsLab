@@ -209,7 +209,7 @@ JSON の例。実装ではメッシュは外部アセット（glTF/OBJ/自前バ
   ジョイントバイラテラルの à-trous ピラミッド（5 反復、タップ間隔を 2 倍ずつ、
   既定 sigma 0.2 / 0.18 / 0.06。`-Method bilateral` で単発版も選べる）で行う:
   `.\tools\denoise.ps1 -Color captures\dn_0.png -Normal captures\dn_2.png -Depth captures\dn_3.png -Out captures\dn_0_denoised.png`
-  （OIDN のような学習ベースではなく、依存なしの軽量版）。`-Method oidn` を選ぶと Intel Open Image Denoise を使う: `.\\tools\\get_oidn.ps1` で公式バイナリ（Apache-2.0）を `tools/oidn` に取得し（gitignore 対象）、`-Color`/`-Normal`/`-Albedo` の AOV を渡す。RT フィルタは法線だけでは受け付けず、アルベドとセットで渡す必要がある。
+  （OIDN のような学習ベースではなく、依存なしの軽量版）。ショーケース用に一括実行の `tools/render_showcase.ps1` があり、シーン再生成 → AOV 0/2/4 のレンダリング → OIDN 適用までを 1 コマンドで行う（`-Vulkan` で Vulkan、`-SkipScene` でシーン再生成を省略）。`-Method oidn` を選ぶと Intel Open Image Denoise を使う: `.\\tools\\get_oidn.ps1` で公式バイナリ（Apache-2.0）を `tools/oidn` に取得し（gitignore 対象）、`-Color`/`-Normal`/`-Albedo` の AOV を渡す。RT フィルタは法線だけでは受け付けず、アルベドとセットで渡す必要がある。
   台座は UV 付きの箱メッシュ（面ごとにメートル単位の UV）にしてあり、
   `scenes/textures/wood095_color.jpg`（ambientCG Wood095、CC0）を
   `-Atlas` で読み込ませると `textureScale` 付きの材質が実テクスチャをサンプルする。
