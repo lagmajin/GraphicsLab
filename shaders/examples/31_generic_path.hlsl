@@ -14,6 +14,10 @@
 #define VOLUME_FAR 95.0
 #define SUN_SAMPLES 4
 #define PATH_GAIN 1.25
+// The water look uses deliberately exaggerated absorption. Transmitted light
+// (caustics and refractive shadow rays) keeps only a fraction of it so it
+// reads as warm light instead of a saturated cyan-green shadow.
+#define TRANSMIT_TINT_STRENGTH 0.3
 // The atlas passed with --atlas is a vertical stack of square layers:
 // 0 = albedo, 1 = tangent-space normal (glTF/+Y up), 2 = roughness.
 #define ATLAS_LAYERS 3.0
@@ -618,7 +622,7 @@ float3 sunShadowRefracted(float3 p, float3 n, float3 sunDir, float sunRadius, fl
     // Reflection (or total internal reflection) leaves the caustic cone; the
     // specular reflection of the sun is already handled by the main path.
     if (dot(wi, wi) < 1e-8 || uniform01(seed) < F) return float3(0, 0, 0);
-    tint *= exp(-gm.absorption * min(sh.t, 8.0));
+    tint *= exp(-gm.absorption * min(sh.t, 8.0) * TRANSMIT_TINT_STRENGTH);
     ro = sh.p + normalize(wi) * 0.0015;
     rd = normalize(wi);
   }
@@ -985,8 +989,12 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
         m.rough = clamp(r, 0.02, 1.0);
       }
     }    float3 causticE = photonGatherTaps(h.p);
-    if (sunIdx >= 0) causticE = min(causticE, g_lights[sunIdx].intensity * CAUSTIC_MAX_CONCENTRATION);
-    radiance += throughput * m.albedo / PI_F * causticE;
+    // Preserve the transmitted hue (water tint) while bounding the luminance,
+    // so the concentration cap does not turn every caustic white.
+    float causticLum = dot(causticE, float3(0.2126, 0.7152, 0.0722));
+    float3 causticChroma = causticE / max(causticLum, 1e-5);
+    if (sunIdx >= 0) causticLum = min(causticLum, g_lights[sunIdx].intensity * CAUSTIC_MAX_CONCENTRATION);
+    radiance += throughput * m.albedo / PI_F * causticChroma * causticLum;
     float sunCaustic = 1.0;
     if (throughDielectric && sunIdx >= 0 && length(h.p - g_camera.position) < 6.0) {
       sunCaustic = causticPattern(h.p, normalize(g_lights[sunIdx].direction));
@@ -1045,7 +1053,7 @@ float4 PSPhoton(float4 pos : SV_POSITION) : SV_TARGET {
     if (h.object < 0) break;
     // Apply absorption/scattering only to the segment travelled inside the
     // current medium, not to the air path before the first surface.
-    power *= exp(-mediumExt * min(h.t, 8.0));
+    power *= exp(-mediumExt * min(h.t, 8.0) * TRANSMIT_TINT_STRENGTH);
     Mat m = getMaterial(h.material);
     if (m.transmission > 0.01) {
       bool entering = dot(rd, h.n) < 0.0;
@@ -1117,8 +1125,9 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
   if (aov != 0) {
     float3 dbg = 0;
     if (aov == 1) { // caustic irradiance relative to the analytic direct sun
+      // 8 stops of headroom above the sun so the tint is not clipped to white
       float3 e = photonGatherTaps(primaryP) / max(g_lights[findSunLight()].intensity, 1e-3);
-      dbg = saturate(e);
+      dbg = saturate(e / 8.0);
     }
     else if (aov == 2) dbg = primaryN * 0.5 + 0.5;
     else if (aov == 3) { float d = saturate(primaryT / 8.0); dbg = (1.0 - d).xxx; }
