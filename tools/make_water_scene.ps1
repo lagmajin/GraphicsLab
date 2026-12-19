@@ -206,7 +206,7 @@ function Add-BoxMesh($b, [double[]]$center, [double[]]$half) {
 
 # General axisymmetric profile surface: `$radiusAt` and `$heightAt` are script
 # blocks of (x, theta); normals come from finite differences of the surface.
-function Add-ProfileSurface($b, [int]$segs, [int]$rings, $radiusAt, $heightAt) {
+function Add-ProfileSurface($b, [int]$segs, [int]$rings, $radiusAt, $heightAt, [int]$orient = 0) {
   $grid = @()
   $eps = 1.0e-3
   for ($k = 0; $k -le $rings; $k++) {
@@ -227,7 +227,9 @@ function Add-ProfileSurface($b, [int]$segs, [int]$rings, $radiusAt, $heightAt) {
       $nx = $ay * $bz - $az * $by; $ny = $az * $bx - $ax * $bz; $nz = $ax * $by - $ay * $bx
       $nl = [Math]::Sqrt($nx * $nx + $ny * $ny + $nz * $nz)
       if ($nl -lt 1e-12) { $nx = 0; $ny = 1; $nz = 0; $nl = 1 }
-      if ($ny -lt 0) { $nx = -$nx; $ny = -$ny; $nz = -$nz }
+      $nr = $nx * [Math]::Cos($th) + $nz * [Math]::Sin($th)
+      $flip = if ($orient -eq 1) { $nr -gt 0 } elseif ($orient -eq 2) { $nr -lt 0 } else { $ny -lt 0 }
+      if ($flip) { $nx = -$nx; $ny = -$ny; $nz = -$nz }
       $row += Add-Vertex $b $px $y $pz ($nx / $nl) ($ny / $nl) ($nz / $nl)
     }
     $grid += ,$row
