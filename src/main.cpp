@@ -224,8 +224,9 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
   int headlessFrames = 3;
   std::string headlessOut = "captures\\headless.png";
   std::string shaderPath, coastFile;
-  std::string widthArg, heightArg, ssArg, atlasArg, atlasWArg, atlasHArg, aovArg, dumpPhotonsArg;
+  std::string widthArg, heightArg, ssArg, atlasArg, atlasWArg, atlasHArg, aovArg, dumpPhotonsArg, samplesArg;
   int aov = 0;
+  int samplesOverride = 0;
   {
     std::string cmd = lpCmdLine ? lpCmdLine : "";
     std::transform(cmd.begin(), cmd.end(), cmd.begin(), ::tolower);
@@ -269,6 +270,8 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
       aovArg = getArg("--aov=");
       if (!aovArg.empty()) aov = atoi(aovArg.c_str());
       dumpPhotonsArg = getArg("--dumpphotons=");
+      samplesArg = getArg("--samples=");
+      if (!samplesArg.empty()) samplesOverride = atoi(samplesArg.c_str());
     }
     // shader path: first token not starting with --
     std::stringstream ss(lpCmdLine ? lpCmdLine : "");
@@ -705,6 +708,10 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     // Debug AOV selector: rides in iMouse.z, which the generic scene shaders
     // do not otherwise use. Only set when requested so the sand path is intact.
     if (aov > 0) u.viewX = (float)aov;
+    // Runtime sample count rides in iMouse.w (unused by the generic shaders),
+    // so heavy scenes can be captured at high resolution inside the GPU
+    // timeout. Only set when requested, to leave the sand path intact.
+    if (samplesOverride > 0) u.viewY = (float)samplesOverride;
     renderer->draw(u);
     if (headless && --headlessFrames <= 0) break;
   }

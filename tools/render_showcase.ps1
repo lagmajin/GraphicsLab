@@ -1,11 +1,12 @@
-param(
+﻿param(
   [string]$Scene = "scenes\water_showcase.json",
   [string]$Atlas = "scenes\textures\wood095_color.jpg,scenes\textures\wood095_normal.jpg,scenes\textures\wood095_rough.jpg",
   [int]$Width = 640,
   [int]$Height = 400,
   [string]$Prefix = "captures\showcase",
   [switch]$Vulkan,
-  [switch]$SkipScene
+  [switch]$SkipScene,
+  [int]$Samples = 0
 )
 
 # One-shot showcase pipeline: regenerate the scene, render the color/normal/
@@ -29,6 +30,7 @@ $common = @{
   Frames = 1; Width = $Width; Height = $Height; SS = 1; Atlas = $atlasList
 }
 if ($Vulkan) { $common.Vulkan = $true }
+if ($Samples -gt 0) { $common.Samples = $Samples }
 
 $color = "${Prefix}_0.png"
 & "$root\capture_headless.ps1" @common -Aov 0 -Out $color | Out-Null

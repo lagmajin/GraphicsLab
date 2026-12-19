@@ -1249,7 +1249,10 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
   int primaryObject = -1;
   float3 primaryRim = 0;
   float primaryT = 1e9;
-  [loop] for (int s = 0; s < SAMPLES; ++s) {
+  // Runtime sample count from iMouse.w (CLI --samples=N), capped by SAMPLES.
+  int samplesRuntime = int(iMouse.w + 0.5);
+  int sampleCount = samplesRuntime > 0 ? min(samplesRuntime, SAMPLES) : SAMPLES;
+  [loop] for (int s = 0; s < sampleCount; ++s) {
     uint seed = hash(asuint(pos.x) * 1973u + asuint(pos.y) * 9277u + uint(s) * 26699u + 0x9e3779b9u);
     float2 jitter = random2(seed) - 0.5;
     float2 pixel = pos.xy + jitter;
@@ -1277,7 +1280,7 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
     // reflection can be orders of magnitude brighter than the average.
     hdr += min(surface + fogSum, 6.0);
   }
-  hdr /= float(SAMPLES);
+  hdr /= float(sampleCount);
   hdr *= PATH_GAIN;
 
   float exposure = slExposureScale(cam.exposureEV100, cam.exposureComp);
