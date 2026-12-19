@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "units": "meter",
+  "up": [0, 1, 0],
+  "camera": {
+    "position": [0.0, 0.30, -1.20],
+    "target": [0.0, 0.02, 1.00],
+    "up": [0, 1, 0],
+    "focalLengthMm": 50.0,
+    "sensorHeightMm": 24.0,
+    "fNumber": 4.0,
+    "focusDistance": 1.30,
+    "exposureEV100": 2.6,
+    "exposureComp": 0.0,
+    "shutterAngle": 180.0
+  },
+  "environment": {
+    "type": "atmosphere",
+    "rayleighScattering": [5.8e-6, 13.5e-6, 33.1e-6],
+    "mieScattering": 4.2e-6,
+    "mieExtinction": 4.6e-6,
+    "mieAnisotropy": 0.76,
+    "sunDirection": [0.30, 0.12, 1.0],
+    "sunIntensity": 55.0,
+    "steps": 32
+  },
+  "materials": {
+    "sea": { "albedo": [0.02, 0.05, 0.06], "metal": 0.0, "rough": 0.09, "emission": [0, 0, 0], "emissionStrength": 0.0, "transmission": 1.0, "ior": 1.333, "absorption": [0.42, 0.075, 0.035], "scatter": [0.06, 0.022, 0.010] },
+    "sand": { "albedo": [0.52, 0.45, 0.32], "metal": 0.0, "rough": 0.90, "emission": [0, 0, 0], "emissionStrength": 0.0, "pattern": "sand" }
+  },
+  "objects": [
+    { "name": "ocean", "type": "ocean", "center": [0, 0, 0], "material": "sea" },
+    { "name": "seafloor", "type": "plane", "center": [0, -4.0, 0], "normal": [0, 1, 0], "size": [400.0, 400.0], "material": "sand" }
+  ],
+  "lights": [
+    { "type": "sun", "direction": [0.30, 0.12, 1.0], "color": [1.0, 0.93, 0.82], "intensity": 55.0, "angularRadius": 0.010 },
+    { "type": "ambient", "color": [0.03, 0.045, 0.09], "intensity": 1.0 }
+  ],
+  "volume": {
+    "type": "height_fog",
+    "density": 0.006,
+    "extinctionScale": 1.25,
+    "heightScale": 4.0,
+    "anisotropy": 0.60,
+    "color": [1.0, 1.0, 1.0]
+  },
+  "animation": { "fps": 24, "duration": 0.0, "time": 0.0 }
+}

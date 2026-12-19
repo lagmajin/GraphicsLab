@@ -801,6 +801,12 @@ float oceanFoamDetail(float3 p, float time) {
          0.38 * valueNoise2(p.xz * 43.0 - time * 0.31);
 }
 
+// Shaped lace: a smoothstep gives the whitecap texture contrast instead of a
+// washed-out average of the noise octaves.
+float oceanFoamLace(float3 p, float time) {
+  return smoothstep(0.25, 0.75, oceanFoamDetail(p, time));
+}
+
 // Whitecap mask from the resolved wave slope: steep crests break into foam.
 float oceanFoamMask(float3 n) {
   float slope = length(n.xz);
@@ -1086,8 +1092,7 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
       if (h.object >= 0 && h.object < GEN_OBJECT_COUNT && g_objects[h.object].type == 3) {
         float foamMask = oceanFoamMask(h.n);
         if (foamMask > 0.0) {
-          float fn = oceanFoamDetail(h.p, time);
-          float foam = foamMask * (0.35 + 0.65 * fn);
+          float foam = foamMask * oceanFoamLace(h.p, time);
           int ambIdx = findAmbientLight();
           float3 foamLight = g_lights[ambIdx].color * g_lights[ambIdx].intensity;
           if (sunIdx >= 0) {
@@ -1296,7 +1301,7 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
       // Foam mask on the ocean at the primary hit (white = full whitecap).
       bool oceanPrimary = primaryObject >= 0 && primaryObject < GEN_OBJECT_COUNT && g_objects[primaryObject].type == 3;
       float fm = (primaryT < 1e8 && oceanPrimary) ? oceanFoamMask(primaryN) : 0.0;
-      dbg = (fm * (0.35 + 0.65 * oceanFoamDetail(primaryP, g_time))).xxx;
+      dbg = (fm * oceanFoamLace(primaryP, g_time)).xxx;
     }
     else if (aov == 5) {
       // Horizontal slice through the coarse underwater grid at the seafloor,
