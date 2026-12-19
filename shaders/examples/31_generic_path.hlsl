@@ -1052,6 +1052,24 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
           radiance += throughput * F * D * G / (4.0 * max(NoV, 1e-3)) * sunE;
         }
       }
+      // Fresnel-weighted rim on the glass edges: at grazing angles the
+      // interface reflects strongly, so the silhouette picks up the warm
+      // sun and sky. This is what reads as the bright rim in reference
+      // photographs.
+      {
+        float rimCos = saturate(abs(dot(rd, nf)));
+        float Frim = fresnelDielectric(rimCos, 1.0 / max(m.ior, 1.0001));
+        float rim = pow(1.0 - rimCos, 4.0) * Frim;
+        int ambIdx = findAmbientLight();
+        float3 rimLight = g_lights[ambIdx].color * g_lights[ambIdx].intensity * 20.0;
+        if (sunIdx >= 0) {
+          float3 sd = normalize(g_lights[sunIdx].direction);
+          rimLight += g_lights[sunIdx].color * g_lights[sunIdx].intensity *
+                      slAtmosphereSunTransmittance(a, h.p, sd) * 0.06 *
+                      (0.4 + 0.6 * saturate(dot(nf, sd)));
+        }
+        radiance += throughput * rim * rimLight;
+      }
       // Foam: steep wave slopes break into whitecaps, lit by sun + ambient.
       if (h.object >= 0 && h.object < GEN_OBJECT_COUNT && g_objects[h.object].type == 3) {
         float foamMask = oceanFoamMask(h.n);
