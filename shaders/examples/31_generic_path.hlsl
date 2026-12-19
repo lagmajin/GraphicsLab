@@ -818,9 +818,9 @@ RWStructuredBuffer<uint4> g_photonGrid : register(u7);
 // Coarse underwater grid stored after the fine grid in the same buffer: it
 // covers the water column from the surface to the seafloor so underwater
 // caustics land somewhere without coarsening the cup's grid.
-#define UW_GRID_X 256
+#define UW_GRID_X 320
 #define UW_GRID_Y 96
-#define UW_GRID_Z 256
+#define UW_GRID_Z 320
 #define UW_HALF float3(8.0, 2.8, 8.0)
 #define UW_OFFSET PHOTON_FINE_CELLS
 #define UW_DROP 2.0   // coarse grid center sits this far below the focus point
