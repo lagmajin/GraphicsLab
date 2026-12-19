@@ -1326,6 +1326,8 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
   DebugInfo dbgAcc = (DebugInfo)0;
   dbgAcc.absorption = 1;
   float3 fogAcc = 0;
+  float lumSum = 0;
+  float lumSqSum = 0;
   float primaryT = 1e9;
   // Runtime sample count from iMouse.w (CLI --samples=N), capped by SAMPLES.
   int samplesRuntime = int(iMouse.w + 0.5);
@@ -1371,6 +1373,9 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
     // reflection can be orders of magnitude brighter than the average.
     hdr += min(surface + fogSum, 6.0);
     fogAcc += fogSum;
+    float sampleLum = dot(surface + fogSum, float3(0.2126, 0.7152, 0.0722));
+    lumSum += sampleLum;
+    lumSqSum += sampleLum * sampleLum;
   }
   hdr /= float(sampleCount);
   hdr *= PATH_GAIN;
@@ -1403,7 +1408,14 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
     else if (aov == 16) dbg = 1.0 - dbgAcc.absorption; // 0 none, 1 fully absorbed
     else if (aov == 17) dbg = slExposeAndToneMap(fogAcc / float(sampleCount), exposure);
     else if (aov == 18) dbg = 0.5.xxx; // motion vectors need temporal history (not available)
-    else if (aov == 19) dbg = saturate(dbgAcc.bounces / float(MAX_BOUNCES)).xxx;
+    else if (aov == 19) {
+      // Relative standard error sqrt(var / N) / mean: a direct measure of
+      // undersampling (red = noisy, green = converged).
+      float meanL = lumSum / float(sampleCount);
+      float varL = max(lumSqSum / float(sampleCount) - meanL * meanL, 0.0);
+      float relErr = meanL > 1e-4 ? sqrt(varL / float(sampleCount)) / meanL : 0.0;
+      dbg = float3(saturate(relErr * 4.0), saturate(1.0 - relErr * 4.0), 0.0);
+    }
     else if (aov == 20) dbg = dbgAcc.nonFinite ? float3(1, 0, 1) : float3(0, 0, 0);
     else if (aov == 21) {
       // Energy error: throughput must never exceed 1 (red = gain, green = scale)

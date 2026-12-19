@@ -208,8 +208,10 @@ JSON の例。実装ではメッシュは外部アセット（glTF/OBJ/自前バ
   8 = Direct Diffuse、9 = Indirect Diffuse、10 = Direct Specular、
   11 = Indirect Specular、12 = Roughness、13 = Shadow Visibility、
   14 = Fresnel、15 = Transmission、16 = Absorption（0 = 吸収なし）、
-  17 = Volume Scattering、18 = Motion Vector（履歴が無いので未対応 = 0.5）、
-  19 = 平均パス長 / MAX_BOUNCES、20 = NaN/Inf マスク、21 = Energy Error
+  17 = Volume Scattering、18 = Motion Vector（前フレームの履歴が必要なため
+  オフライン静止画では未対応で 0.5 を返す）、19 = 相対標準誤差
+  sqrt(var/N)/mean（赤 = サンプリング不足、緑 = 収束）、20 = NaN/Inf マスク、
+  21 = Energy Error
   （赤 = throughput > 1 のサンプル、緑 = 1 以下のスケール）。
   デノイズは `tools/denoise.ps1` が法線/深度 AOV をガイドにした
   ジョイントバイラテラルの à-trous ピラミッド（5 反復、タップ間隔を 2 倍ずつ、
