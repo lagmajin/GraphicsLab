@@ -1,15 +1,17 @@
-"""Floor-patch match for scenes/caustic_patch.json (temp comparison).
+﻿"""Floor-patch match for scenes/caustic_patch.json (temp comparison).
 
 The 8x8 cm patch sits inside the ball's umbra, so the patch only receives
 caustic light - the Mitsuba image needs no diff against a no-ball variant.
 """
+import os
+
 import mitsuba as mi
 import numpy as np
 
 mi.set_variant("llvm_ad_rgb")
 
 WIDTH, HEIGHT = 378, 191
-SPP = 1024
+SPP = int(os.environ.get("MT_SPP", "1024"))
 
 scene = mi.load_dict({
     "type": "scene",
@@ -48,6 +50,6 @@ scene = mi.load_dict({
 
 img = mi.render(scene, spp=SPP)
 arr = np.array(img, dtype=np.float64)[..., :3]
-out = r"J:\dev\ShaderLab\captures\mitsuba_patch.npy"
+out = os.environ.get("MT_OUT", r"J:\dev\ShaderLab\captures\mitsuba_patch.npy")
 np.save(out, arr)
 print(f"saved {out} {arr.shape}")
