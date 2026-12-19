@@ -4,9 +4,9 @@ Renders the same scene as scenes/caustic_ref.json (a glass sphere close to a
 diffuse floor lit by a vertical sun) so caustic position and spread can be
 compared against our HLSL renderer.
 
-The LLVM backend is unavailable on this machine, so the photon/projective
-integrators cannot be used and we fall back to plain path tracing (SDS caustics
-are found through diffuse-then-specular sampling, just noisily).
+With the LLVM backend available the photon-based `prb_projective` integrator is
+used, which resolves caustics; otherwise it falls back to plain path tracing
+(SDS caustics are found through diffuse-then-specular sampling, just noisily).
 
 Run with the bundled venv:
   .\\tools\\mitsuba-venv\\Scripts\\python.exe .\\tools\\mitsuba_ref.py
@@ -15,18 +15,25 @@ import os
 
 import mitsuba as mi
 
-mi.set_variant("scalar_rgb")
+# The LLVM backend needs LLVM-C.dll; point DRJIT_LIBLLVM_PATH at it (e.g. the
+# one shipped with Visual Studio) to unlock the photon-based integrators.
+try:
+    mi.set_variant("llvm_ad_rgb")
+    INTEGRATOR = {"type": "prb_projective", "max_depth": 12}
+except ImportError:
+    mi.set_variant("scalar_rgb")
+    INTEGRATOR = {"type": "path", "max_depth": 12}
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "captures", "mitsuba_ref.png")
 
 # Same 378x191 frame the swapchain clamps our 320x200 request to.
 WIDTH, HEIGHT = 378, 191
-SPP = 2048
+SPP = 512
 
 scene = mi.load_dict({
     "type": "scene",
-    "integrator": {"type": "path", "max_depth": 10},
+    "integrator": INTEGRATOR,
     "sensor": {
         "type": "perspective",
         "fov": 27.0,
@@ -50,7 +57,7 @@ scene = mi.load_dict({
     "sky": {"type": "constant", "radiance": {"type": "rgb", "value": [0.03, 0.045, 0.09]}},
     "glass_ball": {
         "type": "sphere",
-        "center": [0.0, 0.16, 0.10],
+        "center": [0.0, float(os.environ.get("BALL_Y", "0.16")), 0.10],
         "radius": 0.06,
         "bsdf": {"type": "dielectric", "int_ior": 1.52, "ext_ior": 1.0},
     },
