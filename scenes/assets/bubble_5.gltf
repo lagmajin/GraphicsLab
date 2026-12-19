@@ -1,0 +1,91 @@
+﻿{
+    "nodes":  [
+                  {
+                      "scale":  [
+                                    0.82,
+                                    0.82,
+                                    0.82
+                                ],
+                      "translation":  [
+                                          -0.01,
+                                          0.040365,
+                                          -0.008
+                                      ],
+                      "name":  "bubble_5",
+                      "mesh":  0
+                  }
+              ],
+    "bufferViews":  [
+                        {
+                            "byteLength":  1980,
+                            "byteOffset":  0,
+                            "target":  34962,
+                            "buffer":  0
+                        },
+                        {
+                            "byteLength":  1980,
+                            "byteOffset":  1980,
+                            "target":  34962,
+                            "buffer":  0
+                        },
+                        {
+                            "byteLength":  3360,
+                            "byteOffset":  3960,
+                            "target":  34963,
+                            "buffer":  0
+                        }
+                    ],
+    "meshes":  [
+                   {
+                       "name":  "bubble",
+                       "primitives":  [
+                                          {
+                                              "attributes":  {
+                                                                 "NORMAL":  1,
+                                                                 "POSITION":  0
+                                                             },
+                                              "indices":  2,
+                                              "mode":  4
+                                          }
+                                      ]
+                   }
+               ],
+    "asset":  {
+                  "version":  "2.0",
+                  "generator":  "ShaderLab tools/make_water_scene.ps1"
+              },
+    "accessors":  [
+                      {
+                          "type":  "VEC3",
+                          "bufferView":  0,
+                          "count":  165,
+                          "componentType":  5126
+                      },
+                      {
+                          "type":  "VEC3",
+                          "bufferView":  1,
+                          "count":  165,
+                          "componentType":  5126
+                      },
+                      {
+                          "type":  "SCALAR",
+                          "bufferView":  2,
+                          "count":  840,
+                          "componentType":  5125
+                      }
+                  ],
+    "scenes":  [
+                   {
+                       "nodes":  [
+                                     0
+                                 ]
+                   }
+               ],
+    "buffers":  [
+                    {
+                        "uri":  "bubble.bin",
+                        "byteLength":  7320
+                    }
+                ],
+    "scene":  0
+}

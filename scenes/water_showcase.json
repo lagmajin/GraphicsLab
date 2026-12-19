@@ -93,6 +93,28 @@
                                                            2
                                                        ]
                                     },
+                      "bubble":  {
+                                     "albedo":  [
+                                                    0.05,
+                                                    0.06,
+                                                    0.06
+                                                ],
+                                     "metal":  0,
+                                     "rough":  0,
+                                     "emission":  [
+                                                      0,
+                                                      0,
+                                                      0
+                                                  ],
+                                     "emissionStrength":  0,
+                                     "transmission":  1,
+                                     "ior":  1.2,
+                                     "absorption":  [
+                                                        0,
+                                                        0,
+                                                        0
+                                                    ]
+                                 },
                       "glass":  {
                                     "albedo":  [
                                                    0.04,
@@ -219,6 +241,54 @@
                         "type":  "mesh",
                         "asset":  "assets/water_in_glass.gltf",
                         "material":  "water_cup"
+                    },
+                    {
+                        "name":  "bubble_0",
+                        "type":  "mesh",
+                        "asset":  "assets/bubble_0.gltf",
+                        "material":  "bubble"
+                    },
+                    {
+                        "name":  "bubble_1",
+                        "type":  "mesh",
+                        "asset":  "assets/bubble_1.gltf",
+                        "material":  "bubble"
+                    },
+                    {
+                        "name":  "bubble_2",
+                        "type":  "mesh",
+                        "asset":  "assets/bubble_2.gltf",
+                        "material":  "bubble"
+                    },
+                    {
+                        "name":  "bubble_3",
+                        "type":  "mesh",
+                        "asset":  "assets/bubble_3.gltf",
+                        "material":  "bubble"
+                    },
+                    {
+                        "name":  "bubble_4",
+                        "type":  "mesh",
+                        "asset":  "assets/bubble_4.gltf",
+                        "material":  "bubble"
+                    },
+                    {
+                        "name":  "bubble_5",
+                        "type":  "mesh",
+                        "asset":  "assets/bubble_5.gltf",
+                        "material":  "bubble"
+                    },
+                    {
+                        "name":  "bubble_6",
+                        "type":  "mesh",
+                        "asset":  "assets/bubble_6.gltf",
+                        "material":  "bubble"
+                    },
+                    {
+                        "name":  "bubble_7",
+                        "type":  "mesh",
+                        "asset":  "assets/bubble_7.gltf",
+                        "material":  "bubble"
                     }
                 ],
     "lights":  [

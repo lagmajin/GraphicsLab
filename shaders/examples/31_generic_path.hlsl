@@ -543,7 +543,25 @@ float fogTransmittance(float3 p, float3 d, float tMax) {
   return exp(-max(tau, 0.0));
 }
 
-float3 directLighting(Hit h, Mat m, float3 wo, SlAtmosphere a, float time, inout uint seed) {
+// Procedural caustic web: a Voronoi-edge pattern projected on a surface,
+// standing in for light focused by a wavy water surface. Applied only to
+// surfaces reached through a dielectric so dry wood stays dry.
+float causticPattern(float3 p, float3 sunDir) {
+  float2 uv = p.xz * 6.0 + p.y * float2(0.7, -0.5);
+  float2 cell = floor(uv);
+  float2 f = frac(uv);
+  float minD = 1.0;
+  [loop] for (int y = -1; y <= 1; ++y)
+    [loop] for (int x = -1; x <= 1; ++x) {
+      float2 g = float2(x, y);
+      float2 o = float2(hash21(cell + g), hash21(cell + g + float2(17.3, 9.1)));
+      float2 r = g + o - f;
+      minD = min(minD, dot(r, r));
+    }
+  return 0.18 + 3.0 * pow(saturate(1.0 - minD), 8.0);
+}
+
+float3 directLighting(Hit h, Mat m, float3 wo, SlAtmosphere a, float time, inout uint seed, float sunCaustic) {
   float3 n = h.n;
   float3 acc = 0;
   [loop] for (int li = 0; li < GEN_LIGHT_COUNT; ++li) {
@@ -565,7 +583,7 @@ float3 directLighting(Hit h, Mat m, float3 wo, SlAtmosphere a, float time, inout
         if (cosL <= 0.0) continue;
         sum += E * evalBSDFFull(n, m, wo, Ls) * cosL;
       }
-      acc += sum / float(SUN_SAMPLES);
+      acc += sum * sunCaustic / float(SUN_SAMPLES);
     } else if (L.type == 1) {
       float3 toL = L.position - h.p;
       float d = length(toL);
@@ -622,6 +640,7 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
   float3 throughput = 1;
   float3 radiance = 0;
   float3 mediumAbs = 0;
+  bool throughDielectric = false; // a caustic pattern only makes sense after refraction
   bool allowDisk = true; // camera rays see the sun; smooth dielectric reflections keep it
   firstT = 1e9;
   int sunIdx = findSunLight();
@@ -666,6 +685,7 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
           wi = reflect(rd, nf);
         } else {
           mediumAbs = entering ? m.absorption : float3(0, 0, 0);
+          throughDielectric = true;
         }
       }
       allowDisk = true; // smooth reflection/refraction shows sharp sun glints
@@ -676,7 +696,11 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
 
     allowDisk = false; // rough opaque bounces: exclude the tiny bright sun disk (fireflies)
     m.albedo = patternAlbedo(m.pattern, m.albedo, h.p);
-    radiance += throughput * directLighting(h, m, -rd, a, time, seed);
+    float sunCaustic = 1.0;
+    if (throughDielectric && sunIdx >= 0 && length(h.p - g_camera.position) < 6.0) {
+      sunCaustic = causticPattern(h.p, normalize(g_lights[sunIdx].direction));
+    }
+    radiance += throughput * directLighting(h, m, -rd, a, time, seed, sunCaustic);
 
     float3 wi; float pdfDir; float3 f;
     float specProb = saturate(0.35 + 0.65 * m.metal);

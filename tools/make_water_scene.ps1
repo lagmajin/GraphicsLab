@@ -37,12 +37,14 @@ function Write-MeshBin([string]$name, $positions, $normals, $indices) {
   }
 }
 
-function Write-MeshGltf([string]$meshName, [string]$outName, $sizes, [double[]]$translation = @(0, 0, 0)) {
+function Write-MeshGltf([string]$meshName, [string]$outName, $sizes, [double[]]$translation = @(0, 0, 0), [double]$scale = 1.0) {
+  $node = @{ name = $outName; mesh = 0; translation = $translation }
+  if ($scale -ne 1.0) { $node.scale = @($scale, $scale, $scale) }
   $gltf = @{
     asset = @{ version = "2.0"; generator = "ShaderLab tools/make_water_scene.ps1" }
     scene = 0
     scenes = @(@{ nodes = @(0) })
-    nodes = @(@{ name = $outName; mesh = 0; translation = $translation })
+    nodes = @($node)
     meshes = @(@{ name = $meshName; primitives = @(@{ attributes = @{ POSITION = 0; NORMAL = 1 }; indices = 2; mode = 4 }) })
     buffers = @(@{ uri = "$meshName.bin"; byteLength = $sizes.Total })
     bufferViews = @(
@@ -140,6 +142,30 @@ function Add-Meniscus($b, [int]$segs, $profile) {
   }
 }
 
+# UV sphere with smooth normals (used for air bubbles in the water).
+function Add-Sphere($b, [int]$segs, [int]$rings, [double]$r) {
+  $grid = @()
+  for ($i = 0; $i -le $rings; $i++) {
+    $theta = [Math]::PI * $i / $rings
+    $y = [Math]::Cos($theta); $rr = [Math]::Sin($theta)
+    $row = @()
+    for ($s = 0; $s -le $segs; $s++) {
+      $phi = 2.0 * [Math]::PI * $s / $segs
+      $x = $rr * [Math]::Cos($phi); $z = $rr * [Math]::Sin($phi)
+      $row += Add-Vertex $b ($r * $x) ($r * $y) ($r * $z) $x $y $z
+    }
+    $grid += ,$row
+  }
+  for ($i = 0; $i -lt $rings; $i++) {
+    for ($s = 0; $s -lt $segs; $s++) {
+      $a0 = [uint32]$grid[$i][$s]; $a1 = [uint32]$grid[$i][$s + 1]
+      $b0 = [uint32]$grid[$i + 1][$s]; $b1 = [uint32]$grid[$i + 1][$s + 1]
+      Add-Tri $b $a0 $b0 $a1
+      Add-Tri $b $a1 $b0 $b1
+    }
+  }
+}
+
 # Flat annulus between inner and outer radius, facing +Y.
 function Add-Annulus($b, [int]$segs, [double]$y, [double]$inner, [double]$outer) {
   $inRing = @(); $outRing = @()
@@ -207,6 +233,28 @@ $glassPos = @(-0.02, $tableTop, -0.02)
 Write-MeshGltf "glass_cup" "glass_cup" $glassSizes $glassPos
 Write-MeshGltf "water_in_glass" "water_in_glass" $waterSizes $glassPos
 
+# Air bubbles suspended in the water: one small icosphere-style sphere mesh,
+# reused by several glTF nodes with different translation/scale.
+$bubble = New-Builder
+Add-Sphere $bubble 14 10 0.0016
+$bubbleSizes = Write-MeshBin "bubble" $bubble.Pos $bubble.Nrm $bubble.Idx
+$bubbleSpots = @(
+  @(-0.012, 0.010, 0.95), @(0.006, 0.022, 0.80), @(0.016, -0.004, 0.65),
+  @(-0.004, 0.030, 0.55), @(-0.018, -0.010, 0.45), @(0.010, 0.012, 0.35),
+  @(0.000, -0.018, 0.70), @(0.020, 0.024, 0.50)
+)
+$bubbleNames = @()
+$bi = 0
+foreach ($spot in $bubbleSpots) {
+  $bx = $glassPos[0] + $spot[0]
+  $by = $waterBottom + 0.002 + ($waterTop - $waterBottom - 0.004) * $spot[2]
+  $bz = $glassPos[2] + $spot[1]
+  $s = 0.7 + 0.12 * ($bi % 4)
+  Write-MeshGltf "bubble" ("bubble_{0}" -f $bi) $bubbleSizes @($bx, $by, $bz) $s
+  $bubbleNames += ("bubble_{0}" -f $bi)
+  $bi++
+}
+
 $sunDir = @(0.34, 0.22, 1.0)
 $scene = [ordered]@{
   version = 1
@@ -237,6 +285,7 @@ $scene = [ordered]@{
   materials = [ordered]@{
     sea = [ordered]@{ albedo = @(0.02, 0.05, 0.06); metal = 0.0; rough = 0.09; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.333; absorption = @(0.42, 0.075, 0.035) }
     water_cup = [ordered]@{ albedo = @(0.02, 0.06, 0.07); metal = 0.0; rough = 0.02; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.333; absorption = @(18.0, 4.2, 2.0) }
+    bubble = [ordered]@{ albedo = @(0.05, 0.06, 0.06); metal = 0.0; rough = 0.0; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.2; absorption = @(0.0, 0.0, 0.0) }
     glass = [ordered]@{ albedo = @(0.04, 0.06, 0.05); metal = 0.0; rough = 0.02; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.52; absorption = @(0.35, 0.12, 0.22) }
     wood = [ordered]@{ albedo = @(0.13, 0.080, 0.045); metal = 0.0; rough = 0.38; emission = @(0, 0, 0); emissionStrength = 0.0; pattern = "wood" }
     sand = [ordered]@{ albedo = @(0.52, 0.45, 0.32); metal = 0.0; rough = 0.90; emission = @(0, 0, 0); emissionStrength = 0.0; pattern = "sand" }
@@ -248,7 +297,7 @@ $scene = [ordered]@{
     [ordered]@{ name = "ledge"; type = "box"; center = @(-0.05, 0.435, -0.05); size = @(0.52, 0.03, 0.48); material = "wood" }
     [ordered]@{ name = "glass_cup"; type = "mesh"; asset = "assets/glass_cup.gltf"; material = "glass" }
     [ordered]@{ name = "water_in_glass"; type = "mesh"; asset = "assets/water_in_glass.gltf"; material = "water_cup" }
-  )
+  ) + @(foreach ($bn in $bubbleNames) { [ordered]@{ name = $bn; type = "mesh"; asset = "assets/$bn.gltf"; material = "bubble" } })
   lights = @(
     [ordered]@{ type = "sun"; direction = $sunDir; color = @(1.0, 0.93, 0.82); intensity = 55.0; angularRadius = 0.010 }
     [ordered]@{ type = "ambient"; color = @(0.03, 0.045, 0.09); intensity = 1.0 }
