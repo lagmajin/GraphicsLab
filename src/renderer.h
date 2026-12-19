@@ -15,7 +15,10 @@ inline constexpr uint32_t kSceneBvhNodeStride = 48;   // GenBvhNodeData
 // photon pixel shader and read by the main pass). Dims must match the
 // PHOTON_GRID_* defines in the shader.
 inline constexpr uint32_t kPhotonGridX = 192, kPhotonGridY = 96, kPhotonGridZ = 192;
-inline constexpr uint32_t kPhotonCells = kPhotonGridX * kPhotonGridY * kPhotonGridZ;
+// Fine focus grid plus a coarse underwater grid in the same buffer.
+inline constexpr uint32_t kPhotonFineCells = kPhotonGridX * kPhotonGridY * kPhotonGridZ;
+inline constexpr uint32_t kUnderwaterGridDim = 96;
+inline constexpr uint32_t kPhotonCells = kPhotonFineCells + kUnderwaterGridDim * kUnderwaterGridDim * kUnderwaterGridDim;
 inline constexpr uint32_t kPhotonCount = 1u << 20; // traced photons per frame
 
 // Shared uniform block. Layout is float4-only so HLSL cbuffer packing

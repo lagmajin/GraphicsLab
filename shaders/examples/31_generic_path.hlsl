@@ -710,14 +710,24 @@ RWStructuredBuffer<uint4> g_photonGrid : register(u7);
 #define PHOTON_GRID_Y 96
 #define PHOTON_GRID_Z 192
 #define PHOTON_HALF float3(1.0, 0.5, 1.0)
-#define PHOTON_SCALE 60.0
+#define PHOTON_FINE_CELLS (PHOTON_GRID_X * PHOTON_GRID_Y * PHOTON_GRID_Z)
+// Coarse underwater grid stored after the fine grid in the same buffer: it
+// covers the water column from the surface to the seafloor so underwater
+// caustics land somewhere without coarsening the cup's grid.
+#define UW_GRID_X 96
+#define UW_GRID_Y 96
+#define UW_GRID_Z 96
+#define UW_HALF float3(8.0, 2.8, 8.0)
+#define UW_OFFSET PHOTON_FINE_CELLS
+#define UW_DROP 2.0   // coarse grid center sits this far below the focus point
+#define UW_SHIFT 8.0  // and this far down-sun, where refracted photons land
+#define PHOTON_SCALE 600.0
 #define PHOTON_ORIGIN_SIZE 1.2
 #define PHOTONS_PER_PIXEL 32
-#define PHOTON_GATHER 0.00012
 // Artistic scaling of the physically normalized caustic irradiance. The exact
 // normalization puts the focus far above the tone-mapped range (real caustics
 // clip), so it is scaled down to keep the highlight readable.
-#define CAUSTIC_EXPOSURE 0.0005
+#define CAUSTIC_EXPOSURE 0.0004
 
 float3 photonGridCenter() {
   SlCamera cam = makeSceneCamera();
@@ -728,54 +738,97 @@ float3 photonGridCenter() {
   return cam.position + fwd * max(cam.focusDistance, 0.3);
 }
 
-uint photonCellIndex(int3 i) {
-  i = clamp(i, int3(0, 0, 0), int3(PHOTON_GRID_X - 1, PHOTON_GRID_Y - 1, PHOTON_GRID_Z - 1));
-  return uint(i.z + i.y * PHOTON_GRID_Z + i.x * PHOTON_GRID_Y * PHOTON_GRID_Z);
+// Picks the grid for a point: fine above the water line, coarse below it.
+void photonGridFor(float3 p, out int3 dims, out float3 center, out float3 halfExt, out uint offset) {
+  if (p.y < 0.0) {
+    dims = int3(UW_GRID_X, UW_GRID_Y, UW_GRID_Z);
+    center = photonGridCenter() - float3(0, UW_DROP, 0);
+    int si = findSunLight();
+    if (si >= 0) center.xz -= normalize(g_lights[si].direction).xz * UW_SHIFT;
+    halfExt = UW_HALF;
+    offset = UW_OFFSET;
+  } else {
+    dims = int3(PHOTON_GRID_X, PHOTON_GRID_Y, PHOTON_GRID_Z);
+    center = photonGridCenter();
+    halfExt = PHOTON_HALF;
+    offset = 0;
+  }
 }
 
+uint gridCellIndex(int3 i, int3 dims, uint offset) {
+  i = clamp(i, int3(0, 0, 0), dims - 1);
+  return offset + uint(i.z + i.y * dims.z + i.x * dims.y * dims.z);
+}
 
 float3 photonGather(float3 p) {
-  float3 q = (p - photonGridCenter()) / PHOTON_HALF * 0.5 + 0.5;
+  int3 dims; float3 center; float3 halfExt; uint offset;
+  photonGridFor(p, dims, center, halfExt, offset);
+  float3 q = (p - center) / halfExt * 0.5 + 0.5;
   if (any(q < 0.0) || any(q >= 1.0)) return 0;
-  float3 g = q * float3(PHOTON_GRID_X, PHOTON_GRID_Y, PHOTON_GRID_Z) - 0.5;
+  float3 g = q * float3(dims) - 0.5;
   int3 i0 = int3(floor(g));
   float3 f = frac(g);
   float3 acc = 0;
   [loop] for (int dz = 0; dz < 2; ++dz)
   [loop] for (int dy = 0; dy < 2; ++dy)
   [loop] for (int dx = 0; dx < 2; ++dx) {
-    uint4 v = g_photonGrid[photonCellIndex(i0 + int3(dx, dy, dz))];
+    uint4 v = g_photonGrid[gridCellIndex(i0 + int3(dx, dy, dz), dims, offset)];
     float w = (dx == 1 ? f.x : 1.0 - f.x) * (dy == 1 ? f.y : 1.0 - f.y) * (dz == 1 ? f.z : 1.0 - f.z);
     acc += float3(v.xyz) * w;
   }
   // Physical normalization: each photon carries E_sun * A_origin / N_photons
   // and deposits into a cell of volume dV, so irradiance = sum * power / dV.
-  float3 cell = PHOTON_HALF * 2.0 / float3(PHOTON_GRID_X, PHOTON_GRID_Y, PHOTON_GRID_Z);
+  float3 cell = halfExt * 2.0 / float3(dims);
   float cellVol = cell.x * cell.y * cell.z;
   float nPhotons = PHOTONS_PER_PIXEL * iResolution.x * iResolution.y;
   float sunE = g_lights[findSunLight()].intensity;
   float power = sunE * PHOTON_ORIGIN_SIZE * PHOTON_ORIGIN_SIZE / max(nPhotons, 1.0);
   return acc / PHOTON_SCALE * power / cellVol * CAUSTIC_EXPOSURE;
 }
-float3 photonTapOffset() {
+
+float3 photonTapOffset(float3 p) {
   // Gather radius from the per-frame photon density: the mean spacing of
   // photons over the origin area. Taps sit at half a cell, but never closer
   // than a couple of photon spacings (at high photon counts the cell wins).
+  int3 dims; float3 center; float3 halfExt; uint offset;
+  photonGridFor(p, dims, center, halfExt, offset);
   float n = PHOTONS_PER_PIXEL * iResolution.x * iResolution.y;
   float spacing = sqrt(PHOTON_ORIGIN_SIZE * PHOTON_ORIGIN_SIZE / max(n, 1.0));
-  float3 cell = PHOTON_HALF * 2.0 / float3(PHOTON_GRID_X, PHOTON_GRID_Y, PHOTON_GRID_Z);
+  float3 cell = halfExt * 2.0 / float3(dims);
   return max(cell * 0.5, spacing.xxx * 2.0);
 }
 float3 photonGatherTaps(float3 p) {
   // Four rotated taps: softens the cell-scale edges of the caustic without a
   // full blur pass.
-  float3 o = photonTapOffset();
+  float3 o = photonTapOffset(p);
   float3 o1 = float3(o.x, o.y, o.z);
   float3 o2 = float3(-o.x, o.y, -o.z);
   float3 o3 = float3(o.x, -o.y, -o.z);
   return 0.25 * (photonGather(p) + photonGather(p + o1) + photonGather(p + o2) + photonGather(p + o3));
 }
 
+void photonDeposit(float3 p, float3 e) {
+  int3 dims; float3 center; float3 halfExt; uint offset;
+  photonGridFor(p, dims, center, halfExt, offset);
+  float3 q = (p - center) / halfExt * 0.5 + 0.5;
+  if (any(q < 0.0) || any(q >= 1.0)) return;
+  // Trilinear deposit: one photon spreads over its 8 nearest cells, which
+  // removes the blocky look of single-cell splats at low photon counts.
+  float3 g = q * float3(dims) - 0.5;
+  int3 i0 = int3(floor(g));
+  float3 fr = frac(g);
+  uint3 v = uint3(min(e, 60000.0));
+  [loop] for (int dz = 0; dz < 2; ++dz)
+  [loop] for (int dy = 0; dy < 2; ++dy)
+  [loop] for (int dx = 0; dx < 2; ++dx) {
+    float w = (dx == 1 ? fr.x : 1.0 - fr.x) * (dy == 1 ? fr.y : 1.0 - fr.y) * (dz == 1 ? fr.z : 1.0 - fr.z);
+    uint cell = gridCellIndex(i0 + int3(dx, dy, dz), dims, offset);
+    uint3 vw = uint3(float3(v) * w);
+    InterlockedAdd(g_photonGrid[cell].x, vw.x);
+    InterlockedAdd(g_photonGrid[cell].y, vw.y);
+    InterlockedAdd(g_photonGrid[cell].z, vw.z);
+  }
+}
 float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float time, inout uint seed, out float firstT, out float3 primaryN, out float3 primaryAlbedo) {
   float3 throughput = 1;
   float3 radiance = 0;
@@ -983,9 +1036,13 @@ float4 PSPhoton(float4 pos : SV_POSITION) : SV_TARGET {
   float3 ro = photonGridCenter() + Ls * 5.0 + (right * q2.x + upv * q2.y) * PHOTON_ORIGIN_SIZE;
   float3 rd = -Ls;
   float3 power = 1;
+  float3 mediumExt = 0; // extinction of the medium the photon is currently in
   [loop] for (int b = 0; b < 10; ++b) {
     Hit h = traceScene(ro, rd, g_time, false);
     if (h.object < 0) break;
+    // Apply absorption/scattering only to the segment travelled inside the
+    // current medium, not to the air path before the first surface.
+    power *= exp(-mediumExt * min(h.t, 8.0));
     Mat m = getMaterial(h.material);
     if (m.transmission > 0.01) {
       bool entering = dot(rd, h.n) < 0.0;
@@ -994,32 +1051,16 @@ float4 PSPhoton(float4 pos : SV_POSITION) : SV_TARGET {
       float cosI = saturate(-dot(rd, nf));
       float F = fresnelDielectric(cosI, eta);
       float3 wi = refract(rd, nf, eta);
-      if (dot(wi, wi) < 1e-8 || uniform01(seed) < F) wi = reflect(rd, nf);
-      power *= exp(-(m.absorption + m.scatter) * min(h.t, 8.0));
+      if (dot(wi, wi) < 1e-8 || uniform01(seed) < F) {
+        wi = reflect(rd, nf);
+      } else {
+        mediumExt = entering ? (m.absorption + m.scatter) : float3(0, 0, 0);
+      }
       ro = h.p + normalize(wi) * 0.0015;
       rd = normalize(wi);
       continue;
     }
-    float3 q = (h.p - photonGridCenter()) / PHOTON_HALF * 0.5 + 0.5;
-    if (all(q >= 0.0) && all(q < 1.0)) {
-      // Trilinear deposit: one photon spreads over its 8 nearest cells, which
-      // removes the blocky look of single-cell splats at low photon counts.
-      float3 g = q * float3(PHOTON_GRID_X, PHOTON_GRID_Y, PHOTON_GRID_Z) - 0.5;
-      int3 i0 = int3(floor(g));
-      float3 fr = frac(g);
-      float3 e = power * m.albedo * PHOTON_SCALE;
-      uint3 v = uint3(min(e, 60000.0));
-      [loop] for (int dz = 0; dz < 2; ++dz)
-      [loop] for (int dy = 0; dy < 2; ++dy)
-      [loop] for (int dx = 0; dx < 2; ++dx) {
-        float w = (dx == 1 ? fr.x : 1.0 - fr.x) * (dy == 1 ? fr.y : 1.0 - fr.y) * (dz == 1 ? fr.z : 1.0 - fr.z);
-        uint cell = photonCellIndex(i0 + int3(dx, dy, dz));
-        uint3 vw = uint3(float3(v) * w);
-        InterlockedAdd(g_photonGrid[cell].x, vw.x);
-        InterlockedAdd(g_photonGrid[cell].y, vw.y);
-        InterlockedAdd(g_photonGrid[cell].z, vw.z);
-      }
-    }
+    photonDeposit(h.p, power * m.albedo * PHOTON_SCALE);
     break;
   }
   }
@@ -1076,6 +1117,19 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
     else if (aov == 2) dbg = primaryN * 0.5 + 0.5;
     else if (aov == 3) { float d = saturate(primaryT / 8.0); dbg = (1.0 - d).xxx; }
     else if (aov == 4) dbg = primaryAlbedo;
+    else if (aov == 5) {
+      // Horizontal slice through the coarse underwater grid at the seafloor,
+      // to inspect where underwater caustics actually land.
+      float2 uv = pos.xy / iResolution.xy;
+      float3 c = photonGridCenter() - float3(0, UW_DROP, 0);
+      int siDbg = findSunLight();
+      if (siDbg >= 0) c.xz -= normalize(g_lights[siDbg].direction).xz * UW_SHIFT;
+      float3 p = c + float3((uv.x - 0.5) * 2.0 * UW_HALF.x, -2.55, (uv.y - 0.5) * 2.0 * UW_HALF.z);
+      int3 dims = int3(UW_GRID_X, UW_GRID_Y, UW_GRID_Z);
+      float3 q = (p - c) / UW_HALF * 0.5 + 0.5;
+      uint4 raw = g_photonGrid[gridCellIndex(int3(q * float3(dims)), dims, UW_OFFSET)];
+      dbg = float3(raw.x, raw.y, raw.z) / 20000.0;
+    }
     return float4(slLinearToSRGB(saturate(dbg)), 1.0);
   }
   float3 ldr = slExposeAndToneMap(hdr, exposure);
