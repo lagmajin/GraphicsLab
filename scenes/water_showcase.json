@@ -83,7 +83,7 @@
                                                        0.07
                                                    ],
                                         "metal":  0,
-                                        "rough":  0.02,
+                                        "rough":  0.008,
                                         "emission":  [
                                                          0,
                                                          0,
@@ -132,7 +132,7 @@
                                                    0.05
                                                ],
                                     "metal":  0,
-                                    "rough":  0.02,
+                                    "rough":  0.004,
                                     "emission":  [
                                                      0,
                                                      0,

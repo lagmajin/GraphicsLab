@@ -200,8 +200,11 @@ JSON の例。実装ではメッシュは外部アセット（glTF/OBJ/自前バ
   3D グリッド（`RWStructuredBuffer<uint4>` u7、固定小数点 RGB、トライリニア
   デポジット）に蓄積し、本パスがヒット点でトライリニアに集光サンプリングする。
   フォトンは誘電体で Fresnel ルーレット屈折し、最初の拡散面に落ちる。グリッドは
-  カメラのフォーカス点を中心に 2 x 1 x 2 m、128 x 64 x 128 セル。DX12/Vulkan 両方で
+  カメラのフォーカス点を中心に 2 x 1 x 2 m、192 x 96 x 192 セル。DX12/Vulkan 両方で
   同じシェーダーが動く（u7 は Vulkan では descriptor binding 7）。
+  デバッグ用の AOV 出力は `--aov=N`（`capture_headless.ps1 -Aov N`）で切り替え、
+  `iMouse.z` に載せて 1 = コースティクスのみ、2 = ワールド法線、3 = 深度、
+  4 = 主ヒットのアルベドを出す。
   台座は UV 付きの箱メッシュ（面ごとにメートル単位の UV）にしてあり、
   `scenes/textures/wood095_color.jpg`（ambientCG Wood095、CC0）を
   `-Atlas` で読み込ませると `textureScale` 付きの材質が実テクスチャをサンプルする。

@@ -11,8 +11,8 @@ inline constexpr unsigned studioGrains = 36;
 // Records use only float4/int4 so DXIL and SPIR-V layouts are identical.
 inline constexpr uint32_t kSceneTriangleStride = 160; // GenTriangleData
 inline constexpr uint32_t kSceneBvhNodeStride = 48;   // GenBvhNodeData
-// Caustic photon grid (RWStructuredBuffer<uint4> u0 in the photon VS,
-// StructuredBuffer<uint4> t7 in the main PS). Dims must match the
+// Caustic photon grid (RWStructuredBuffer<uint4> u7, written by the
+// photon pixel shader and read by the main pass). Dims must match the
 // PHOTON_GRID_* defines in the shader.
 inline constexpr uint32_t kPhotonGridX = 192, kPhotonGridY = 96, kPhotonGridZ = 192;
 inline constexpr uint32_t kPhotonCells = kPhotonGridX * kPhotonGridY * kPhotonGridZ;

@@ -712,7 +712,7 @@ RWStructuredBuffer<uint4> g_photonGrid : register(u7);
 #define PHOTON_HALF float3(1.0, 0.5, 1.0)
 #define PHOTON_SCALE 60.0
 #define PHOTON_ORIGIN_SIZE 1.2
-#define PHOTONS_PER_PIXEL 16
+#define PHOTONS_PER_PIXEL 32
 #define PHOTON_GATHER 0.00012
 // Artistic scaling of the physically normalized caustic irradiance. The exact
 // normalization puts the focus far above the tone-mapped range (real caustics
@@ -764,9 +764,11 @@ float3 photonGatherTaps(float3 p) {
   return 0.25 * (photonGather(p) + photonGather(p + o1) + photonGather(p + o2) + photonGather(p + o3));
 }
 
-float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float time, inout uint seed, out float firstT) {
+float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float time, inout uint seed, out float firstT, out float3 primaryN, out float3 primaryAlbedo) {
   float3 throughput = 1;
   float3 radiance = 0;
+  primaryN = float3(0, 1, 0);
+  primaryAlbedo = 0;
   float3 mediumAbs = 0;
   float3 mediumScatter = 0;
   bool throughDielectric = false; // a caustic pattern only makes sense after refraction
@@ -799,8 +801,8 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
       radiance += throughput * envRadiance(ro, rd, a, envSunDir, allowDisk, sunIdx);
       break;
     }
-    if (bounce == 0) firstT = h.t;
     Mat m = getMaterial(h.material);
+    if (bounce == 0) { firstT = h.t; primaryN = h.n; primaryAlbedo = m.albedo; }
     radiance += throughput * m.emission * m.emissionStrength;
 
     if (m.transmission <= 0.01 && any(m.subsurface > 0.0)) {
@@ -1019,6 +1021,8 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
   float3 envSunDir = normalize(g_environment.sunDirection);
 
   float3 hdr = 0;
+  float3 primaryP = 0, primaryN = 0, primaryAlbedo = 0;
+  float primaryT = 1e9;
   [loop] for (int s = 0; s < SAMPLES; ++s) {
     uint seed = hash(asuint(pos.x) * 1973u + asuint(pos.y) * 9277u + uint(s) * 26699u + 0x9e3779b9u);
     float2 jitter = random2(seed) - 0.5;
@@ -1029,7 +1033,8 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
 
     uint pathSeed = hash(seed ^ 0xa5a5a5a5u);
     float firstT;
-    float3 surface = pathTrace(ro, rd, atmo, envSunDir, time, pathSeed, firstT);
+    float3 surface = pathTrace(ro, rd, atmo, envSunDir, time, pathSeed, firstT, primaryN, primaryAlbedo);
+    primaryP = ro + rd * firstT; primaryT = firstT;
 
     float fogT;
     float3 fogSum = fogInscatter(ro, rd, atmo, min(firstT, VOLUME_FAR), uniform01(seed), fogT);
@@ -1050,6 +1055,17 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
   hdr *= PATH_GAIN;
 
   float exposure = slExposureScale(cam.exposureEV100, cam.exposureComp);
+  // Debug AOVs (--aov=N, N in iMouse.z): 1 caustics, 2 world normal,
+  // 3 depth, 4 primary albedo. 0 is the final image.
+  int aov = int(iMouse.z + 0.5);
+  if (aov != 0) {
+    float3 dbg = 0;
+    if (aov == 1) dbg = slExposeAndToneMap(photonGatherTaps(primaryP) * 3.0, exposure);
+    else if (aov == 2) dbg = primaryN * 0.5 + 0.5;
+    else if (aov == 3) { float d = saturate(primaryT / 8.0); dbg = (1.0 - d).xxx; }
+    else if (aov == 4) dbg = primaryAlbedo;
+    return float4(slLinearToSRGB(saturate(dbg)), 1.0);
+  }
   float3 ldr = slExposeAndToneMap(hdr, exposure);
   // Gentle cinematic split-tone: cool shadows, warm highlights, plus a small
   // saturation lift so the sunset keeps its color after the ACES shoulder.

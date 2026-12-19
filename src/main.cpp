@@ -224,7 +224,8 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
   int headlessFrames = 3;
   std::string headlessOut = "captures\\headless.png";
   std::string shaderPath, coastFile;
-  std::string widthArg, heightArg, ssArg, atlasArg, atlasWArg, atlasHArg;
+  std::string widthArg, heightArg, ssArg, atlasArg, atlasWArg, atlasHArg, aovArg;
+  int aov = 0;
   {
     std::string cmd = lpCmdLine ? lpCmdLine : "";
     std::transform(cmd.begin(), cmd.end(), cmd.begin(), ::tolower);
@@ -265,6 +266,8 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
       atlasArg = getArg("--atlas=");
       atlasWArg = getArg("--atlasw=");
       atlasHArg = getArg("--atlash=");
+      aovArg = getArg("--aov=");
+      if (!aovArg.empty()) aov = atoi(aovArg.c_str());
     }
     // shader path: first token not starting with --
     std::stringstream ss(lpCmdLine ? lpCmdLine : "");
@@ -698,6 +701,9 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
       u.iSandGridW = float(frame.crestY);
       u.sandDust = frame.hasDust ? 1.0f : 0.0f;
     }
+    // Debug AOV selector: rides in iMouse.z, which the generic scene shaders
+    // do not otherwise use. Only set when requested so the sand path is intact.
+    if (aov > 0) u.viewX = (float)aov;
     renderer->draw(u);
     if (headless && --headlessFrames <= 0) break;
   }
