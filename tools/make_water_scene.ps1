@@ -297,7 +297,21 @@ $glass = New-Builder
 Add-Wall $glass $segs 0.0 $height $rOutBot $rOutTop $false
 Add-Dome $glass $segs 12 $rOutBot 0.0 0.0035 -1.0
 Add-Annulus $glass $segs $height $rInTop $rOutTop
-Add-Wall $glass $segs $baseThick $height $rInBot $rInTop $true
+# Fillet between the inner bottom and the sidewall: a quarter ellipse made of
+# short truncated-cone segments, then the regular tapered wall above it.
+$rInLow = $rInBot - 0.0030
+$filletH = 0.012
+$filletSegs = 6
+for ($fs = 0; $fs -lt $filletSegs; $fs++) {
+  $p0 = 0.5 * [Math]::PI * $fs / $filletSegs
+  $p1 = 0.5 * [Math]::PI * ($fs + 1) / $filletSegs
+  $rr0 = $rInBot - ($rInBot - $rInLow) * [Math]::Cos($p0)
+  $rr1 = $rInBot - ($rInBot - $rInLow) * [Math]::Cos($p1)
+  $yy0 = $baseThick + $filletH * [Math]::Sin($p0)
+  $yy1 = $baseThick + $filletH * [Math]::Sin($p1)
+  Add-Wall $glass $segs $yy0 $yy1 $rr0 $rr1 $true
+}
+Add-Wall $glass $segs ($baseThick + $filletH) $height $rInBot $rInTop $true
 $glassSizes = Write-MeshBin "glass_cup" $glass.Pos $glass.Nrm $glass.Uv $glass.Idx
 
 # Inner bottom: a ring-shaped thickness profile (thickest at mid radius) so
@@ -308,13 +322,12 @@ $glassSizes = Write-MeshBin "glass_cup" $glass.Pos $glass.Nrm $glass.Uv $glass.I
 $innerRings = 16
 $ringSag = 0.0055
 $wedgeAmp = 0.0035
-$radiusAt = { param($x) $rInBot * $x }
+$radiusAt = { param($x) $rInLow * $x }
 $heightAt = {
   param($x, $th)
   $ring = $ringSag * [Math]::Sin([Math]::PI * [Math]::Min(1.0, $x * 1.18))
-  $wedge = $wedgeAmp * $x * [Math]::Cos($th)
-  $chamfer = -0.0025 * [Math]::Max(0.0, ($x - 0.86) / 0.14)
-  return 0.0035 * (1.0 - $x * $x) + $baseThick + $ring + $wedge + $chamfer
+  $wedge = $wedgeAmp * $x * (1.0 - $x * $x) * [Math]::Cos($th)
+  return 0.0035 * (1.0 - $x * $x) + $baseThick + $ring + $wedge
 }
 $innerMaxY = 0.0
 for ($k = 0; $k -le $innerRings; $k++) {
