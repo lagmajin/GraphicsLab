@@ -706,12 +706,12 @@ float3 fogInscatter(float3 ro, float3 rd, SlAtmosphere a, float tMax, float jitt
 // Dims must match kPhotonGrid* in src/renderer.h.
 RWStructuredBuffer<uint4> g_photonGrid : register(u7);
 
-#define PHOTON_GRID_X 128
-#define PHOTON_GRID_Y 64
-#define PHOTON_GRID_Z 128
+#define PHOTON_GRID_X 192
+#define PHOTON_GRID_Y 96
+#define PHOTON_GRID_Z 192
 #define PHOTON_HALF float3(1.0, 0.5, 1.0)
 #define PHOTON_SCALE 60.0
-#define PHOTON_GATHER 0.00035
+#define PHOTON_GATHER 0.00012
 
 float3 photonGridCenter() {
   SlCamera cam = makeSceneCamera();
@@ -723,6 +723,7 @@ uint photonCellIndex(int3 i) {
   i = clamp(i, int3(0, 0, 0), int3(PHOTON_GRID_X - 1, PHOTON_GRID_Y - 1, PHOTON_GRID_Z - 1));
   return uint(i.z + i.y * PHOTON_GRID_Z + i.x * PHOTON_GRID_Y * PHOTON_GRID_Z);
 }
+
 
 float3 photonGather(float3 p) {
   float3 q = (p - photonGridCenter()) / PHOTON_HALF * 0.5 + 0.5;
@@ -739,6 +740,15 @@ float3 photonGather(float3 p) {
     acc += float3(v.xyz) * w;
   }
   return acc * PHOTON_GATHER;
+}
+float3 photonGatherTaps(float3 p) {
+  // Four rotated taps at half a cell: softens the cell-scale edges of the
+  // caustic without a full blur pass.
+  float3 cell = PHOTON_HALF * 2.0 / float3(PHOTON_GRID_X, PHOTON_GRID_Y, PHOTON_GRID_Z);
+  float3 o1 = float3(0.5, 0.5, 0.5) * cell;
+  float3 o2 = float3(-0.5, 0.5, -0.5) * cell;
+  float3 o3 = float3(0.5, -0.5, -0.5) * cell;
+  return 0.25 * (photonGather(p) + photonGather(p + o1) + photonGather(p + o2) + photonGather(p + o3));
 }
 
 float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float time, inout uint seed, out float firstT) {
@@ -869,7 +879,7 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
 
     allowDisk = false; // rough opaque bounces: exclude the tiny bright sun disk (fireflies)
     m.albedo = patternAlbedo(m.pattern, m.albedo, h.p);
-    radiance += throughput * m.albedo * photonGather(h.p);
+    radiance += throughput * m.albedo * photonGatherTaps(h.p);
     if (m.texScale > 0.0 && m.textureMaps != 0) {
       // Atlas layers are stacked vertically: wrap the tiled UV inside its
       // layer first so tiling never bleeds into the neighbouring map.

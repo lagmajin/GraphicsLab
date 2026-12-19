@@ -14,7 +14,7 @@ inline constexpr uint32_t kSceneBvhNodeStride = 48;   // GenBvhNodeData
 // Caustic photon grid (RWStructuredBuffer<uint4> u0 in the photon VS,
 // StructuredBuffer<uint4> t7 in the main PS). Dims must match the
 // PHOTON_GRID_* defines in the shader.
-inline constexpr uint32_t kPhotonGridX = 128, kPhotonGridY = 64, kPhotonGridZ = 128;
+inline constexpr uint32_t kPhotonGridX = 192, kPhotonGridY = 96, kPhotonGridZ = 192;
 inline constexpr uint32_t kPhotonCells = kPhotonGridX * kPhotonGridY * kPhotonGridZ;
 inline constexpr uint32_t kPhotonCount = 1u << 20; // traced photons per frame
 
