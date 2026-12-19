@@ -1059,7 +1059,7 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
       {
         float rimCos = saturate(abs(dot(rd, nf)));
         float Frim = fresnelDielectric(rimCos, 1.0 / max(m.ior, 1.0001));
-        float rim = pow(1.0 - rimCos, 4.0) * Frim;
+        float rim = pow(1.0 - rimCos, 6.0) * Frim;
         int ambIdx = findAmbientLight();
         float3 rimLight = g_lights[ambIdx].color * g_lights[ambIdx].intensity * 20.0;
         if (sunIdx >= 0) {
