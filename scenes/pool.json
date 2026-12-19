@@ -1,0 +1,52 @@
+﻿{
+  "version": 1,
+  "units": "meter",
+  "up": [0, 1, 0],
+  "camera": {
+    "position": [0.0, 3.00, -2.60],
+    "target": [0.0, 0.20, 0.80],
+    "up": [0, 1, 0],
+    "focalLengthMm": 30.0,
+    "sensorHeightMm": 24.0,
+    "fNumber": 5.6,
+    "focusDistance": 4.30,
+    "exposureEV100": 4.8,
+    "exposureComp": 0.0,
+    "shutterAngle": 180.0
+  },
+  "environment": {
+    "type": "atmosphere",
+    "rayleighScattering": [5.8e-6, 13.5e-6, 33.1e-6],
+    "mieScattering": 2.6e-6,
+    "mieExtinction": 3.0e-6,
+    "mieAnisotropy": 0.76,
+    "sunDirection": [0.90, 0.55, 0.15],
+    "sunIntensity": 55.0,
+    "steps": 24
+  },
+  "materials": {
+    "water": { "albedo": [0.02, 0.05, 0.06], "metal": 0.0, "rough": 0.04, "emission": [0, 0, 0], "emissionStrength": 0.0, "transmission": 1.0, "ior": 1.333, "absorption": [0.10, 0.02, 0.015], "scatter": [0.010, 0.004, 0.003] },
+    "floor": { "albedo": [0.55, 0.53, 0.48], "metal": 0.0, "rough": 0.45, "emission": [0, 0, 0], "emissionStrength": 0.0, "pattern": "stone" },
+    "wall": { "albedo": [0.30, 0.42, 0.48], "metal": 0.0, "rough": 0.60, "emission": [0, 0, 0], "emissionStrength": 0.0 }
+  },
+  "objects": [
+    { "name": "surface", "type": "ocean", "center": [0.0, 1.20, 0.0], "material": "water" },
+    { "name": "floor", "type": "plane", "center": [0.0, 0.0, 0.0], "normal": [0, 1, 0], "size": [100.0, 100.0], "material": "floor" },
+    { "name": "wall_left", "type": "box", "center": [-2.6, 0.6, 0.0], "size": [0.12, 1.2, 5.2], "material": "wall" },
+    { "name": "wall_right", "type": "box", "center": [2.6, 0.6, 0.0], "size": [0.12, 1.2, 5.2], "material": "wall" },
+    { "name": "wall_back", "type": "box", "center": [0.0, 0.6, 2.6], "size": [5.2, 1.2, 0.12], "material": "wall" }
+  ],
+  "lights": [
+    { "type": "sun", "direction": [0.90, 0.55, 0.15], "color": [1.0, 0.97, 0.92], "intensity": 55.0, "angularRadius": 0.010 },
+    { "type": "ambient", "color": [0.03, 0.05, 0.10], "intensity": 1.0 }
+  ],
+  "volume": {
+    "type": "height_fog",
+    "density": 0.003,
+    "extinctionScale": 1.2,
+    "heightScale": 3.0,
+    "anisotropy": 0.55,
+    "color": [1.0, 1.0, 1.0]
+  },
+  "animation": { "fps": 24, "duration": 0.0, "time": 0.0 }
+}
