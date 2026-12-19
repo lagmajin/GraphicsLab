@@ -11,7 +11,11 @@ ShaderLab の 4 本柱（シェーディング / ボリューム / レイトレ�
 | [cgltf](https://github.com/jkuhlmann/cgltf) | MIT | 単一ヘッダ C | 汎用レンダラ段階4の glTF 2.0 ローダ。メッシュ/UV/マテリアル/カメラ/ライトの取り込み。ShaderLab の C++ ハーネスへ追加しやすい。プロトタイプは `tools/gltf_mesh.ps1` のサブセットで先行実装済み（`.gltf` + 三角形/ノード変換） |
 | [meshoptimizer](https://github.com/zeux/meshoptimizer) | MIT | C++ | メッシュ最適化・簡略化・圧縮。BVH/インスタンス化の前処理 |
 | [pbrt-v4](https://github.com/mmp/pbrt-v4) | Apache-2.0 | C++20 | BSDF/ボリューム/MIS/分光/薄レンズカメラの**参照実装兼オラクル**。30/31 の収束・エネルギー検証の比較対象 |
-| [Mitsuba 3](https://github.com/mitsuba-renderer/mitsuba3) | BSD-3-Clause | C++/Python | ボリューム輸送・ヌル衝突・分光・随伴法の参照。高さフォグ/多重散乱の検証に使える |
+| [Mitsuba 3](https://github.com/mitsuba-renderer/mitsuba3) | BSD-3-Clause（独自の enhancement 条項付き、下記） | C++/Python | ボリューム輸送・ヌル衝突・分光・随伴法の参照。高さフォグ/多重散乱の検証に使える |
+| [MoonRay](https://github.com/OpenMoonRay/openmoonray) | Apache-2.0 | C++/Python | DreamWorks の本番向けレンダラ。ライト/ボリューム/BSDF の構成と産業用途の設計を読む教材。商用コードベースなのでエンジン取り込みはせず設計参照に留める |
+| [LuxCoreRender / LuxCore](https://github.com/LuxCoreRender/LuxCore) | Apache-2.0（COPYING.txt、下記） | C++ | コースティクス/双方向パス/MLT など光輸送の設計参照。組み込み API の境界とサンプリング戦略を読む |
+| [Bruneton Atmospheric Scattering](https://github.com/ebruneton/precomputed_atmospheric_scattering) | BSD-3-Clause | C++/HLSL/GLSL | 大気の多重散乱・空の色・空気遠近法・遠景の霞の事前計算リファレンス。30/31 の大気検証オラクルに |
+| [Hillaire / UnrealEngineSkyAtmosphere](https://github.com/sebh/UnrealEngineSkyAtmosphere) | MIT (Epic Games) | HLSL | リアルタイム向けスカイアトモスフィア（透過 LUT・多重散乱・空気遠近法）。31 の空/フォグの HLSL 参照。論文/ブログの図表は MIT 対象外なので出典明記 |
 | [tinybvh](https://github.com/jbikker/tinybvh) | MIT | 単一ヘッダ C++ | CPU/GPU 両対応の BVH 構築・走査。プロトタイプは `gen_scene.ps1` の median-split BVH + `31` の反復走査で先行実装済み。大規模メッシュを GPU バッファ化する段で参照 |
 | [Embree](https://github.com/RenderKit/embree) | Apache-2.0 | C++ (CPU) | CPU 側 BVH の性能基準。GPU が主なら tinybvh/DXR を優先 |
 | [AMD FidelityFX Denoiser](https://github.com/GPUOpen-Effects/FidelityFX-Denoiser) | MIT | HLSL | リアルタイムデノイザ。HLSL かつ DX12/Vulkan 向きで、このリポジトリの制約に最も合う |
@@ -51,6 +55,29 @@ ShaderLab の 4 本柱（シェーディング / ボリューム / レイトレ�
   定数評価/HLSL 生成サブセットを育てる。
 - パストレースの積分・多重散乱ボリューム・薄レンズカメラは Filament ではなく
   pbrt-v4 / Mitsuba 3 / 既存 27/30/31 を参照する。
+
+## ライセンス運用
+
+- **出力比較・検証オラクル**（pbrt-v4、Mitsuba 3、MoonRay、LuxCore を別プロセス/別ツール
+  として動かして画像・数値を比べる）は、コードを混ぜない限り最も安全。再配布するなら
+  実行バイナリやデータのライセンスも個別確認。
+- **コードを流用する場合**は MIT/BSD は著作権表示とライセンス文を保持、Apache-2.0 は
+  LICENSE と NOTICE、変更ファイルへの告知を同梱（`THIRD_PARTY_NOTICES` など）。
+  出典 URL とコミット/バージョンをコメントに残す。
+- **Mitsuba 3** の `LICENSE` は BSD-3-Clause の本文＋任意の Enhancement 条項
+  （改良を公開した場合の非独占ライセンス付与）で、SPDX 上は BSD-3-Clause 扱いでよいが
+  原文をそのまま同梱する。プラグイン/依存ライブラリごとに別ライセンスがある点に注意。
+- **LuxCore** は現行 `COPYING.txt` が Apache-2.0（旧版は GPL 系の時期がある）。
+  採用時は固定したバージョンの `COPYING.txt` を確認し、同梱の OIDN/OpenCL/Boost 等
+  依存のライセンスも確認する。
+- **Bruneton** は BSD-3-Clause。作者名・貢献者名を推奨目的で使わない条項
+  （no-endorsement）と、事前計算テクスチャを配布する場合の出典表示に注意。
+- **Hillaire / UnrealEngineSkyAtmosphere** は MIT だが、ブログ記事や論文の図・コード
+  断片そのものは別扱い。UE プラグインのコードから HLSL 関数を移植する際は MIT 表示を残す。
+- GPL 系（Cycles/GPL など）と NVIDIA RTX SDK（NRD/RTXGI/RTXDI）はコピーレフト/
+  専用条項があるため、コードを流用せず出力比較と設計参照に留める。
+- アルゴリズム・数式・アイデア自体は著作権の対象外だが、コードの表現・コメント・
+  ルックアップテーブルをそのまま写さない。写す場合は上記の帰属を必ず付ける。
 
 ## 次の一手（候補）
 
