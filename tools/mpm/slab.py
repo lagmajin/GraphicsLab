@@ -1,4 +1,4 @@
-"""Small paired 2D/3D dry column experiment. Uses NumPy only."""
+"""Small paired 2D/3D column experiment. Uses NumPy only."""
 import argparse
 import base64
 from itertools import product
@@ -7,13 +7,18 @@ from pathlib import Path
 
 import numpy as np
 
-from scenes import ROOT, clip_name
+from scenes import ROOT, SNOW_MATERIALS, clip_name
 
 DT = .125
 GRAVITY = .018
 SUBSTEPS = 8
 FRAMES = 151
 FLOOR = 3
+
+# The slab has unit density and a 16-cell-high column; the 2D snow lab uses
+# four unit-mass points per cell and a 64-cell-high column. Scale the elastic
+# moduli so the stress-to-weight ratio stays comparable in this smaller scene.
+SNOW_STIFFNESS_SCALE = 1 / 8
 
 
 def column(depth):
@@ -26,17 +31,23 @@ def column(depth):
     return np.column_stack((np.repeat(xy, len(z), axis=0), np.tile(z, len(xy))))
 
 
-def floor_contact(incoming):
+def snow_params(preset, scale=SNOW_STIFFNESS_SCALE):
+    floor, mu, lam, compression, tension = SNOW_MATERIALS[preset]
+    return dict(floor=floor, mu=mu*scale, **{'lambda': lam*scale},
+                compression=compression, tension=tension)
+
+
+def floor_contact(incoming, friction=0.8):
     """For downward contacts share one friction budget across all tangents."""
     tangent = incoming.copy()
     tangent[:, 1] = 0
     speed = np.linalg.norm(tangent, axis=1)
-    scale = np.maximum(0, 1 + .8*incoming[:, 1]/np.maximum(speed, 1e-12))
+    scale = np.maximum(0, 1 + friction*incoming[:, 1]/np.maximum(speed, 1e-12))
     return tangent*scale[:, None]
 
 
 class Slab:
-    def __init__(self, depth):
+    def __init__(self, depth, material='sand', params=None):
         self.x = column(depth)
         n, d = self.x.shape
         self.shape = np.array([96, 32, 32][:d])
@@ -48,6 +59,15 @@ class Slab:
         self.eye = np.eye(d)
         self.mass = .5**d
         self.grid_mass = 0.
+        self.material = material
+        self.floor_friction = .8
+        if material == 'snow':
+            self.params = dict(params or snow_params('powder'))
+            self.floor_friction = self.params['floor']
+            self.mu = self.params['mu']
+            self.lam = self.params['lambda']
+            self.compression = self.params['compression']
+            self.tension = self.params['tension']
 
     def stencil(self):
         base = np.floor(self.x-.5).astype(int)
@@ -59,7 +79,25 @@ class Slab:
         nodes = (base @ self.strides)[:, None] + self.offsets @ self.strides
         return nodes, weights, self.offsets-f[:, None, :]
 
+    def snow_stress(self):
+        # Fixed corotated snow: polar decomposition of the trial elastic
+        # gradient, clamp singular values, then form P F_e^T.
+        F = self.eye + DT*self.C
+        Ft = F @ self.B
+        bad = np.linalg.det(Ft) < 0.05
+        if np.any(bad):
+            Ft = Ft.copy()
+            Ft[bad] = self.eye
+        U, s, Vt = np.linalg.svd(Ft)
+        sc = np.clip(s, 1.0 - self.compression, 1.0 + self.tension)
+        J = np.prod(sc, axis=1)
+        p = 2*self.mu*(sc - 1) + self.lam*((J - 1)*J)[:, None]/sc
+        self.B = (U * sc[:, None, :]) @ Vt
+        return (U * (p*sc)[:, None, :]) @ U.transpose(0, 2, 1)
+
     def stress(self):
+        if self.material == 'snow':
+            return self.snow_stress()
         # Elastic logarithmic strain, compression positive. Project the
         # deviatoric stress onto a cohesionless friction cone in 2D or 3D.
         F = self.eye + DT*self.C
@@ -92,7 +130,7 @@ class Slab:
         velocity[:, 1] -= DT*GRAVITY
         coords = active[:, None]//self.strides % self.shape
         hit = (coords[:, 1] <= FLOOR) & (velocity[:, 1] < 0)
-        velocity[hit] = floor_contact(velocity[hit])
+        velocity[hit] = floor_contact(velocity[hit], self.floor_friction)
         velocity[(coords <= 2) | (coords >= self.shape-3)] = 0
         u[active] = velocity
         samples = u[nodes]*weights[:, :, None]
@@ -103,8 +141,8 @@ class Slab:
             raise ArithmeticError('Nonfinite state or incomplete mass transfer')
 
 
-def simulate(depth, frames=FRAMES):
-    sim = Slab(depth)
+def simulate(depth, frames=FRAMES, material='sand', params=None):
+    sim = Slab(depth, material, params)
     history = [sim.x.copy()]
     for _ in range(1, frames):
         for _ in range(SUBSTEPS):
@@ -113,10 +151,11 @@ def simulate(depth, frames=FRAMES):
     return np.asarray(history, dtype=np.float32)
 
 
-def export(path, planar, volume):
+def export(path, planar, volume, meta=None):
     def encode(points):
         return base64.b64encode(np.rint(points*512).astype('<u2').tobytes()).decode()
-    payload = dict(frames=len(planar), planar=encode(planar), volume=encode(volume))
+    payload = dict(frames=len(planar), planar=encode(planar), volume=encode(volume),
+                   **(meta or {}))
     template = Path(__file__).with_name('slab.html').read_text(encoding='utf8')
     path.write_text(template.replace('__DATA__', json.dumps(payload)), encoding='utf8')
 
@@ -124,11 +163,17 @@ def export(path, planar, volume):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--depth', type=int, choices=range(1, 7), default=3)
-    parser.add_argument('--name', type=clip_name, default='slab')
+    parser.add_argument('--material', choices=('sand', 'snow'), default='sand')
+    parser.add_argument('--preset', choices=tuple(SNOW_MATERIALS), default='powder')
+    parser.add_argument('--name', type=clip_name)
     args = parser.parse_args()
-    base = ROOT/'build'/args.name
+    name = args.name or ('snow-slab' if args.material == 'snow' else 'slab')
+    base = ROOT/'build'/name
     base.parent.mkdir(exist_ok=True)
-    xy, xyz = simulate(0), simulate(args.depth)
+    params = snow_params(args.preset) if args.material == 'snow' else None
+    xy, xyz = simulate(0, material=args.material, params=params), \
+        simulate(args.depth, material=args.material, params=params)
     np.savez_compressed(base.with_suffix('.npz'), planar=xy, volume=xyz)
-    export(base.with_suffix('.html'), xy, xyz)
+    export(base.with_suffix('.html'), xy, xyz,
+           dict(material=args.material, preset=args.preset))
     print(base.with_suffix('.html'))

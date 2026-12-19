@@ -10,7 +10,8 @@ import sys
 import numpy as np
 
 from check import check
-from scenes import ROOT, SCENES, HEADER, LIMITS, clip_name, options
+from scenes import (ROOT, SCENES, MODELS, HEADER, LEGACY_HEADER, LIMITS,
+                    SAND_KEYS, clip_name, options, defaults)
 
 BUILD = ROOT / 'build'
 FIELDS = ('tick', 'seconds', 'points', 'width98', 'height99', 'mean_speed', 'wall_points')
@@ -34,9 +35,21 @@ def snapshot(state):
 def read(path):
     check(path)
     with path.open('rb') as f:
-        if f.read(4) != b'MPM2':
-            raise ValueError('MPM2 caches required for comparison with recorded settings')
-        scene, *values = HEADER.unpack(f.read(HEADER.size))
+        magic = f.read(4)
+        if magic == b'MPM3':
+            scene_id, model_id, *values = HEADER.unpack(f.read(HEADER.size))
+            scene = SCENES[scene_id]
+            model = MODELS[model_id]
+            settings = dict(zip(LIMITS, values))
+            settings['model'] = model
+        elif magic == b'MPM2':
+            scene_id, *values = LEGACY_HEADER.unpack(f.read(LEGACY_HEADER.size))
+            scene = SCENES[scene_id]
+            settings = defaults('dry')
+            settings.update(dict(zip(SAND_KEYS, values)))
+            settings['model'] = 'sand'
+        else:
+            raise ValueError('MPM2 or MPM3 caches required for comparison with recorded settings')
         rows, images = [], []
         for tick in range(1, 721):
             n = int.from_bytes(f.read(4), 'little')
@@ -44,14 +57,16 @@ def read(path):
             rows.append(measure(state, tick))
             if tick == 1 or tick % 6 == 0:
                 images.append(snapshot(state))
-    return dict(name=clip_name(path.stem), scene=SCENES[scene],
-                settings=dict(zip(LIMITS, values)), rows=rows, frames=images)
+    return dict(name=clip_name(path.stem), scene=scene, model=model,
+                settings=settings, rows=rows, frames=images)
 
 
 def difference(runs):
     first = runs[0]
     if any(run['scene'] != first['scene'] for run in runs):
         raise ValueError('Choose clips from the same scene')
+    if any(run['model'] != first['model'] for run in runs):
+        raise ValueError('Choose clips with the same material model')
     return [key for key in LIMITS if len({r['settings'][key] for r in runs}) > 1]
 
 
@@ -63,9 +78,10 @@ def report(names, target):
     target.write_text(template.replace('__REPORT__', data.replace('<', r'\u003c')), encoding='utf8')
     with target.with_suffix('.csv').open('w', newline='', encoding='utf8') as out:
         writer = csv.writer(out)
-        writer.writerow(['clip', 'scene', *LIMITS, *FIELDS])
+        writer.writerow(['clip', 'scene', 'model', *LIMITS, *FIELDS])
         for run in runs:
-            prefix = [run['name'], run['scene'], *run['settings'].values()]
+            prefix = [run['name'], run['scene'], run['model'],
+                      *[run['settings'][k] for k in LIMITS]]
             writer.writerows(prefix + row for row in run['rows'])
     print(target)
 
@@ -73,7 +89,7 @@ def report(names, target):
 def sweep(scene, key, values, prefix):
     jobs = []
     for i, value in enumerate(values, 1):
-        args = ['--scene', scene, '--name', f'{prefix}-{i}', '--'+key, value]
+        args = ['--scene', scene, '--name', f'{prefix}-{i}', '--'+key, str(value)]
         _, settings, path = options(args)
         if path.exists():
             raise ValueError(f'{path.name} exists. Choose another --name.')

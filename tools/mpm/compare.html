@@ -32,11 +32,12 @@ button{background:#edbb76;color:#141718;min-width:90px}section{margin:20px 0}inp
 <script>
 const {runs,changed}=__REPORT__;
 const $=id=>document.getElementById(id);
-const labels={friction:'内部摩擦',floor:'床摩擦',cohesion:'粘着力',gravity:'重力',radius:'半径'};
+const labels={friction:'内部摩擦',floor:'床摩擦',cohesion:'粘着力',gravity:'重力',radius:'半径',mu:'剛性 μ',lambda:'体積弾性 λ',compression:'圧縮限界',tension:'引張限界'};
 const scenes={column:'砂柱の崩落',pour:'移動する注ぎ口',jets:'対向噴流',dome:'半円の障害物'};
 const colors=['#ffc780','#76ded4','#c1a1ff','#fc9191'];
+const active=r=>r.model==='snow'?['floor','gravity','radius','mu','lambda','compression','tension']:['friction','cohesion','floor','gravity','radius'];
 const params=(r,keys)=>keys.map(k=>labels[k]+' '+Number(r.settings[k].toPrecision(6))).join('　');
-$('params').textContent=scenes[runs[0].scene]+'　/　共通条件　'+params(runs[0],Object.keys(labels).filter(k=>!changed.includes(k)));
+$('params').textContent=scenes[runs[0].scene]+'　/　共通条件　'+params(runs[0],active(runs[0]).filter(k=>!changed.includes(k)));
 $('cards').style.setProperty('--cols',runs.length===4?2:runs.length);
 const wall=runs.filter(r=>r.rows.some(a=>a[6])).map(r=>r.name);
 $('status').textContent=(changed.length!==1?'変更された記録項目は '+changed.length+' 件です。単一要因の比較には注意してください。 ':'')+
@@ -71,7 +72,7 @@ function draw(){
  }
  runs.forEach((r,i)=>{
   const row=r.rows[tick-1],s=atob(r.frames[index]),img=r.ctx.createImageData(240,112);
-  const palette=[[18,26,30,255],[117,85,58,255],[202,149,87,255],[255,215,155,255]];
+   const palette=r.model==='snow'?[[18,26,30,255],[104,119,140,255],[178,194,214,255],[245,250,255,255]]:[[18,26,30,255],[117,85,58,255],[202,149,87,255],[255,215,155,255]];
   for(let j=0;j<26880;j++){
    const n=(s.charCodeAt(j>>2)>>(2*(j%4)))&3;
    img.data.set(palette[n],4*((111-Math.floor(j/240))*240+j%240));

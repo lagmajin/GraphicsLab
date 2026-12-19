@@ -142,4 +142,26 @@ int main() {
   check(!load(experiment(3, 0, nan)));
   check(clip.playbackMode() == 36);
   check(load(bytes) && clip.playbackMode() == 1);
+
+  // MPM3 adds a material model id and the snow constitutive settings.
+  auto snowClip = [&](uint32_t model, float friction, float mu) {
+    uint32_t scene = 0;
+    float settings[] = {friction, 0.f, 0.65f, 0.018f, 0.f,
+                        mu, 16.f, 0.06f, 0.02f};
+    std::string data = "MPM3";
+    data.append(reinterpret_cast<char*>(&scene), 4);
+    data.append(reinterpret_cast<char*>(&model), 4);
+    data.append(reinterpret_cast<char*>(settings), sizeof(settings));
+    return data + bytes.substr(4);
+  };
+  check(load(snowClip(1, 0, 8)));
+  check(clip.snow() && clip.moisture() == 0 && clip.playbackMode() == 1);
+  clip.build(5, bed, frame);
+  check(frame.hasDust && bed.ejecta.size() == 2 && frame.instances.size() == 16);
+  check(!load(snowClip(2, 0, 8)));
+  check(!load(snowClip(1, 0.5f, 8)));
+  check(!load(snowClip(1, 0, 1)));
+  check(!load(snowClip(0, 0.61f, 8)));
+  check(clip.snow() && clip.playbackMode() == 1);
+  check(load(bytes) && !clip.snow());
 }

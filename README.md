@@ -1,6 +1,6 @@
 # ShaderLab — DX12 / Vulkan シェーディング実験環境
 
-[2D と薄層 3D の砂柱を比較する](tools/mpm/README.md#薄層-3d-の砂柱実験)　[比較動画](https://shaderlab-sand-films.perfectmap4.chatgpt.site/#slab)
+[2D と薄層 3D の砂柱を比較する](tools/mpm/README.md#薄層-3d-の砂柱実験)　[薄層 3D の雪柱を計算する](tools/mpm/README.md#薄層-3d-の雪柱実験)　[高解像度 3D 雪 MPM](tools/mpm/README.md#高解像度-3d-雪-mpm)　[比較動画](https://shaderlab-sand-films.perfectmap4.chatgpt.site/#slab)
 
 **[2D MLS-MPM 砂の実験室](#砂の実験室2d-mls-mpm)**　[比較実験の手順](tools/mpm/README.md)　[実験済みの HTML・CSV をダウンロード](docs/sand/friction-study.zip)
 
@@ -149,11 +149,11 @@ cbuffer Params : register(b0) {
 - `C` で着地点を拡大、`R` で空の床から再生します。`-Studio -Pour` なら供給を続けます。砂山が画面を越える前に `P` で止められます。
 - 床の高さは `iTime.z` で渡します。平地以外ではゼロです。自動再生では光を固定し、`A/D` と `W/S` で位置を調整できます。
 
-### 砂の実験室（2D MLS-MPM）
+### 砂と雪の実験室（2D MLS-MPM）
 
 ![同じ砂柱の崩落開始から約1.3秒後。左は乾砂、右は湿砂](docs/sand/mpm-columns.png)
 
-左が乾砂、右が湿砂です。どちらも同じ位置に置いた 8,192 個の物質点を重力で崩しています。
+左が乾砂、右が湿砂です。どちらも同じ位置に置いた 8,192 個の物質点を重力で崩しています。雪は新雪、圧雪、湿雪の 3 種類を選べます。
 
 Windows のリポジトリ直下で次を実行します。Python 3.11 以降、Tkinter、WebGPU が必要です。
 
@@ -185,10 +185,20 @@ python tools/mpm/lab.py
 | 角ばった砂 `angular` | 0.78 | 0 | 0.95 |
 | 湿砂 `damp` | 0.68 | 0.09 | 0.90 |
 
+| 雪質 | 床の摩擦 | 剛性 μ | 体積弾性 λ | 圧縮限界 | 引張限界 |
+|---|---:|---:|---:|---:|---:|
+| 新雪 `powder` | 0.65 | 8 | 16 | 0.060 | 0.020 |
+| 圧雪 `packed` | 0.85 | 12 | 24 | 0.045 | 0.015 |
+| 湿雪 `wet` | 0.85 | 10 | 20 | 0.050 | 0.015 |
+
 値はグリッドとフレームを基準にした実験用です。湿砂は粘着力、反射、色、砂塵量の変化で近似します。
 水の浸透や排水、個々の粒の形状は計算しません。角ばった砂は摩擦を強めています。
 MPM では圧力と層同士のずれ方に応じて内部摩擦を変える μ(I) 則を使います。
 表の内部摩擦は基準値です。[論文と実装の違い](REFERENCE.md#rate-dependent-granular-friction)も参照してください。
+雪は固定コリオテーション弾性と特異値のクランプによる塑性流動で計算します。
+圧縮と引張の限界を超えると塑性変形し、雪の塊は崩れながら形を保ちます。
+高解像度 3D の別実験では、さらに圧縮硬化・引張軟化、球の障害物との衝突、Surface Nets による表面メッシュ表示、雪煙の点を使います。
+再生では雪を白い粒として描き、砂の鉱物色や風紋は使いません。
 静止時の微動を抑える処理も含め、既存のシーンに反映するには同じ条件で `bake.py` を再実行してください。
 
 再生中は左右キーで一時停止して 1 コマずつ前後に移動できます。`Shift` 併用で 30 コマ、
@@ -198,17 +208,20 @@ MPM では圧力と層同士のずれ方に応じて内部摩擦を変える μ(
 
 ```powershell
 python tools/mpm/bake.py --scene column --material damp
+python tools/mpm/bake.py --scene column --material powder --name snow-column
 python tools/mpm/bake.py --scene dome --material angular --radius 24 --gravity 0.015 --name arch
-python tools/mpm/check.py column-damp arch
+python tools/mpm/check.py column-damp snow-column arch
 .\run_sand_vulkan.ps1 -Clip column-damp
 .\run_sand_dx12.ps1 -Clip arch
 ```
 
 `--friction`、`--cohesion`、`--floor` で砂質の初期値を個別に変更できます。
+雪では `--mu`、`--lambda`、`--compression`、`--tension` も変更できます。
 `--radius` は半円のシーン専用です。範囲は `python tools/mpm/bake.py --help` で確認できます。
 保存先は `build/<保存名>.mpm` です。同名で再計算すると置き換わります。
 落下中の粒の偏りを減らした放出方法を使うには、軌道を再計算してください。
-引数なしの計算は従来の `studio.mpm` を更新します。以前の MPM1 形式も読み込めます。
+引数なしの計算は従来の `studio.mpm` を更新します。以前の MPM1 と MPM2 形式も読み込めます。
+雪の軌道は MPM3 形式で保存し、材料モデルと雪の設定を記録します。
 
 `python tools/mpm/test_scenes.py --gpu` で全 16 通りの最初の 2 フレームを検査できます。
 `check.py` は保存済みの全フレームを検査し、最終的な砂の広がりと高さを出力します。

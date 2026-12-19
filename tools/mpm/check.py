@@ -1,7 +1,8 @@
 """Validate Studio particle caches and compare the resulting piles."""
 import argparse
 import numpy as np
-from scenes import ROOT, HEADER, LIMITS, SCENES, clip_name, defaults
+from scenes import (ROOT, HEADER, LEGACY_HEADER, LIMITS, MODELS, SCENES,
+                    SAND_KEYS, SNOW_KEYS, clip_name, defaults)
 
 
 def check(path, settling=False):
@@ -10,17 +11,30 @@ def check(path, settling=False):
         scene = 'pour'
         settings = defaults('dry')
         settings['radius'] = 0
-        if magic == b'MPM2':
-            scene_id, *values = HEADER.unpack(stream.read(HEADER.size))
+        model = 'sand'
+        if magic == b'MPM3':
+            scene_id, model_id, *values = HEADER.unpack(stream.read(HEADER.size))
+            assert scene_id < len(SCENES) and model_id < len(MODELS), 'Unknown scene or model'
             scene = SCENES[scene_id]
+            model = MODELS[model_id]
             settings = dict(zip(LIMITS, values))
-            for key, (lo, hi) in LIMITS.items():
-                if key == 'radius' and scene != 'dome':
-                    assert settings[key] == 0
-                else:
-                    assert np.float32(lo) <= settings[key] <= np.float32(hi), key
+            settings['model'] = model
+        elif magic == b'MPM2':
+            scene_id, *values = LEGACY_HEADER.unpack(stream.read(LEGACY_HEADER.size))
+            scene = SCENES[scene_id]
+            settings = defaults('dry')
+            settings.update(dict(zip(SAND_KEYS, values)))
+            settings['model'] = 'sand'
         elif magic != b'MPM1':
             raise ValueError('Unknown cache version')
+        active = SNOW_KEYS if model == 'snow' else SAND_KEYS
+        for key, (lo, hi) in LIMITS.items():
+            if key not in active:
+                assert settings[key] == 0, key
+            elif key == 'radius' and scene != 'dome':
+                assert settings[key] == 0
+            else:
+                assert np.float32(lo) <= settings[key] <= np.float32(hi), key
         previous = 0
         peak = 0.
         runoff = []
@@ -66,7 +80,9 @@ def check(path, settling=False):
             previous = n
         assert not stream.read(1)
         width = np.quantile(x, 0.99) - np.quantile(x, 0.01)
-        standard = scene == 'pour' and all(abs(settings[k]-v) < 1e-6 for k,v in defaults('dry').items() if k != 'radius')
+        standard = (model == 'sand' and scene == 'pour' and
+                    all(abs(settings[k]-v) < 1e-6 for k, v in defaults('dry').items()
+                        if k not in ('radius', 'model')))
         if settling:
             assert standard, 'Settling thresholds require the default dry pour'
             skin, core = np.mean(runoff, axis=0)

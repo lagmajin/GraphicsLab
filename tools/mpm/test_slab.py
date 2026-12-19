@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from slab import DT, GRAVITY, Slab, column, floor_contact
+from slab import DT, GRAVITY, Slab, column, floor_contact, snow_params
 
 
 class SlabTests(unittest.TestCase):
@@ -45,6 +45,50 @@ class SlabTests(unittest.TestCase):
         self.assertGreater(np.max(np.abs(sim.v[:, 2])), .001)
         self.assertAlmostEqual(sim.x[:, 2].mean(), 16, places=6)
         self.assertTrue(np.all(sim.x[:, 1] >= 3))
+
+    def test_snow_is_stress_free_under_rotation(self):
+        c, s = np.cos(.4), np.sin(.4)
+        rotations = {
+            2: np.array([[c, -s], [s, c]]),
+            3: np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]),
+        }
+        for depth, rotation in rotations.items():
+            sim = Slab(0 if depth == 2 else 1, 'snow', snow_params('powder', 1.0))
+            sim.B[:] = rotation
+            np.testing.assert_allclose(sim.stress(), 0, atol=1e-5)
+
+    def test_snow_clamps_compression_and_tension(self):
+        for depth in (2, 3):
+            sim = Slab(0 if depth == 2 else 1, 'snow', snow_params('powder', 1.0))
+            diag = np.ones(depth)
+            diag[0] = .9
+            sim.B[:] = np.diag(diag)
+            stress = sim.stress()
+            np.testing.assert_allclose(np.diag(sim.B[0]), [.94] + [1]*(depth-1), atol=1e-6)
+            np.testing.assert_allclose(np.diag(stress[0]),
+                                       [-1.8048] + [-0.9024]*(depth-1), atol=1e-4)
+            diag[0] = 1.1
+            sim.B[:] = np.diag(diag)
+            stress = sim.stress()
+            np.testing.assert_allclose(np.diag(sim.B[0]), [1.02] + [1]*(depth-1), atol=1e-6)
+            np.testing.assert_allclose(np.diag(stress[0]),
+                                       [0.6528] + [0.3264]*(depth-1), atol=1e-4)
+
+    def test_snow_free_fall_and_depth(self):
+        sim = Slab(2, 'snow', snow_params('powder', 1.0))
+        sim.x[:, 1] += 6
+        sim.step()
+        np.testing.assert_allclose(sim.v[:, 1], -DT*GRAVITY)
+        np.testing.assert_allclose(sim.v[:, ::2], 0, atol=1e-12)
+        self.assertAlmostEqual(sim.mass*len(sim.x), sim.grid_mass)
+        sim = Slab(2, 'snow', snow_params('powder'))
+        for _ in range(80):
+            sim.step()
+        self.assertTrue(np.isfinite(sim.x).all())
+        self.assertAlmostEqual(sim.mass*len(sim.x), sim.grid_mass)
+        self.assertAlmostEqual(sim.x[:, 2].mean(), 16, places=6)
+        self.assertGreater(np.ptp(sim.x[:, 2]), 1.0)
+        self.assertGreater(sim.x[:, 1].max(), 5)
 
 
 if __name__ == '__main__':

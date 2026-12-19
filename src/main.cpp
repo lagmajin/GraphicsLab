@@ -596,7 +596,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
         if (rightKey) u.iTweakBX += 1.66f;
         u.sandFloor = SandSim::studioFloor;
         u.mpmPlayback = mpm ? clip.playbackMode() : 0.0f;
-        if (mpm) u.iTweakAZ = clip.moisture();
+        if (mpm) u.iTweakAZ = clip.snow() ? -1.0f : clip.moisture();
         u.viewWidth = detail ? 128.0f : 224.0f;
         u.viewHeight = u.viewWidth * 9 / 16;
         u.viewX = (SandSim::W - u.viewWidth) * 0.5f;

@@ -20,16 +20,45 @@ class MpmClip {
   std::vector<Detail> details;
   float cohesion = 0, radius = 0;
   bool column = false;
+  bool snowModel = false;
 public:
   float playbackMode() const { return column ? 0.5f : 1.f + radius; }
-  float moisture() const { return std::min(1.f, cohesion / 0.18f); }
+  float moisture() const { return snowModel ? 0.f : std::min(1.f, cohesion / 0.18f); }
+  bool snow() const { return snowModel; }
   static constexpr int duration = 720;
   bool load(std::istream& in) {
     char magic[4];
     if (!in.read(magic, 4)) return false;
     float newRadius = 0, newCohesion = 0;
     uint32_t scene = 0;
-    if (std::string(magic, 4) == "MPM2") {
+    bool newSnow = false;
+    if (std::string(magic, 4) == "MPM3") {
+      // scene, model, then friction, cohesion, floor, gravity, radius,
+      // mu, lambda, compression limit, tension limit.
+      uint32_t model = 0;
+      float params[9];
+      if (!in.read(reinterpret_cast<char*>(&scene), 4) ||
+          !in.read(reinterpret_cast<char*>(&model), 4) ||
+          !in.read(reinterpret_cast<char*>(params), sizeof(params))) return false;
+      bool shared = scene < 4 && model < 2 &&
+            params[2] >= 0 && params[2] <= 1.2f &&
+            params[3] >= 0.008f && params[3] <= 0.03f &&
+            (scene == 2 ? params[4] >= 12 && params[4] <= 36 : params[4] == 0);
+      if (!shared) return false;
+      if (model == 0) {
+        if (!(params[0] >= 0.2f && params[0] <= 0.9f &&
+              params[1] >= 0 && params[1] <= 0.6f &&
+              params[5] == 0 && params[6] == 0 && params[7] == 0 && params[8] == 0)) return false;
+      } else {
+        if (!(params[0] == 0 && params[1] == 0 &&
+              params[5] >= 2 && params[5] <= 40 && params[6] >= 4 && params[6] <= 80 &&
+              params[7] >= 0.005f && params[7] <= 0.08f &&
+              params[8] >= 0.002f && params[8] <= 0.03f)) return false;
+        newSnow = true;
+      }
+      newRadius = params[4]*1.25f;
+      newCohesion = params[1];
+    } else if (std::string(magic, 4) == "MPM2") {
       float params[5]; // friction, cohesion, floor friction, gravity, radius
       if (!in.read(reinterpret_cast<char*>(&scene), 4) ||
           !in.read(reinterpret_cast<char*>(params), sizeof(params))) return false;
@@ -66,6 +95,7 @@ public:
     column = scene == 1;
     radius = newRadius;
     cohesion = newCohesion;
+    snowModel = newSnow;
     frames.swap(data);
     bakeDetail();
     return true;

@@ -4,7 +4,7 @@ import struct
 import numpy as np
 import wgpu
 
-from scenes import SCENES, HEADER, options
+from scenes import SCENES, MODELS, HEADER, LIMITS, options
 NODES = 240 * 112
 CAPACITY = 10000
 
@@ -71,13 +71,24 @@ def simulate(scene, settings):
     buffers = [device.create_buffer(size=n, usage=storage) for n in
                (CAPACITY*48, NODES*12, NODES*8)]
     buffers.append(device.create_buffer(size=16, usage=usage.UNIFORM | usage.COPY_DST))
-    module = device.create_shader_module(code=Path(__file__).with_name('sand.wgsl').read_text())
+    model = settings['model']
+    shader_name = 'sand.wgsl' if model == 'sand' else 'snow.wgsl'
+    module = device.create_shader_module(code=Path(__file__).with_name(shader_name).read_text())
+    if model == 'sand':
+        stage_keys = {'scatter': ('friction','cohesion'),
+                      'solve': ('gravity','floor','radius'),
+                      'gather': ('radius','gravity')}
+    else:
+        stage_keys = {'scatter': ('mu','lambda','compression','tension'),
+                      'solve': ('gravity','floor','radius'),
+                      'gather': ('radius','gravity')}
     stages = []
-    for name, bindings in [('scatter', [0,1,3]), ('solve', [1,2]), ('gather', [0,1,2,3])]:
-        keys = {'scatter': ('friction','cohesion'), 'solve': ('gravity','floor','radius'),
-                'gather': ('radius','gravity')}[name]
+    gather_bindings = [0,1,2,3] if model == 'sand' else [0,2,3]
+    for name, bindings in [('scatter', [0,1,3]), ('solve', [1,2]),
+                           ('gather', gather_bindings)]:
         pipe = device.create_compute_pipeline(layout='auto', compute=dict(
-            module=module, entry_point=name, constants={'cfg_'+k: settings[k] for k in keys}))
+            module=module, entry_point=name,
+            constants={'cfg_'+k: settings[k] for k in stage_keys[name]}))
         group = device.create_bind_group(layout=pipe.get_bind_group_layout(0), entries=[
             dict(binding=i, resource=dict(buffer=buffers[i])) for i in bindings])
         stages.append((pipe, group))
@@ -113,7 +124,8 @@ if __name__ == '__main__':
     path.parent.mkdir(exist_ok=True)
     tmp = path.with_suffix('.tmp')
     with tmp.open('wb') as out:
-        out.write(b'MPM2' + HEADER.pack(SCENES.index(scene), *settings.values()))
+        out.write(b'MPM3' + HEADER.pack(SCENES.index(scene), MODELS.index(settings['model']),
+                                       *[settings[k] for k in LIMITS]))
         for frame, state in enumerate(simulate(scene, settings), 1):
             out.write(struct.pack('<I', len(state)))
             out.write(state[:, :4].astype('<f4').tobytes())

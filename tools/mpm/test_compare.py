@@ -23,10 +23,14 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(image[0], 0b11100100)
 
     def test_conditions(self):
-        a = dict(scene='pour', settings=defaults('dry'))
-        b = dict(scene='pour', settings=defaults('loose'))
+        a = dict(scene='pour', model='sand', settings=defaults('dry'))
+        b = dict(scene='pour', model='sand', settings=defaults('loose'))
         self.assertEqual(compare.difference([a, b]), ['friction', 'floor'])
         b['scene'] = 'column'
+        with self.assertRaises(ValueError):
+            compare.difference([a, b])
+        b['scene'] = 'pour'
+        b['model'] = 'snow'
         with self.assertRaises(ValueError):
             compare.difference([a, b])
 

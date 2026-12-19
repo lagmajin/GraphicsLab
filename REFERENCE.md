@@ -80,11 +80,87 @@ a compression cap, a speed bound and no hardening. It has no calibrated
 physical scale. The grid spacing maps to 1.25 display cells. For background
 on the transfer see [Hu et al., 2018](https://yuanming.taichi.graphics/publication/2018-mlsmpm/).
 
-The little-endian cache begins with ASCII MPM2, followed by a uint32
-scene index (pour, column, dome, jets in that order, starting at 0) and
-five float32 settings (friction, cohesion, floor friction, gravity and
-radius). Radius is zero outside the dome scene. Legacy MPM1 files omit
-these 24 bytes and use dry pour defaults. Each of 720 frames contains
+### Snow material
+
+Snow uses the fixed corotated elastoplastic model of
+[Stomakhin et al. (2013)](https://doi.org/10.1145/2461912.2461948) in the
+same 2D MLS-MPM solver. The particle stores the elastic deformation
+gradient `F_e` instead of the sand's left Cauchy-Green tensor. Each
+substep forms `F_trial = (I + dt C) F_e`, takes the polar decomposition
+`F_trial = R S`, and diagonalizes the symmetric `S = V diag(s) V^T`.
+The singular values are clamped to `[1 - compression, 1 + tension]`.
+The clamped `F_e = R V diag(s_clamped) V^T` is stored back, and the
+symmetric stress `P F_e^T` uses
+`P = 2 mu (F_e - R) + lambda (J - 1) J F_e^{-T}` with `J = det F_e`.
+
+This is the paper's plastic flow rule with a fixed corotated elastic
+response. The 2D solver keeps the limits constant per material and does
+not implement compression hardening or tension softening. The solver
+uses explicit substeps with the same gravity, floor friction, walls and
+dome collider as sand. The presets are tuned in grid units and are not a
+physical calibration. A negative determinant resets the trial gradient
+to identity to avoid inversion. Snow playback uses the same cache and
+secondary dust path as sand, with white grains and snow dust selected
+by a negative moisture value in `iTweakA.z`.
+
+The small paired 2D/3D column experiment in `tools/mpm/slab.py` also
+supports snow with `--material snow --preset powder|packed|wet`. It uses
+the same singular-value clamp in two or three dimensions with NumPy's
+batched SVD. The 3D grid adds 27-node B-spline transfer and a free depth
+axis. Because the slab column is smaller and has unit density, its snow
+moduli are scaled by 1/8 to keep a comparable stress-to-weight ratio.
+The browser viewer switches to snow colors and labels from the recorded
+material and preset.
+
+The high-resolution 3D experiment in `tools/mpm/bake3d.py` runs on the
+grid in `tools/mpm/snow3d.wgsl`: a 96 x 80 x 96 grid, 102,400 particles
+(eight per cell, mass 1/8, density 1), 27-node quadratic B-spline
+transfer and eight substeps per 60 Hz frame. It adds the paper's
+hardening and softening: the particle stores `J_p = det F_p`, updated as
+`J_p <- J_p det(F_trial) / det(F_e)`, and the Lamé parameters become
+`mu = mu0 exp(xi (1 - J_p))`, `lambda = lambda0 exp(xi (1 - J_p))`.
+The exponent is clamped to [-1.5, 1.5] for stability. The 3D polar
+rotation uses five Newton iterations `R <- (R + R^-T) / 2`; the symmetric
+`R^T F` is diagonalized by five Jacobi sweeps. The presets scale the 2D
+snow moduli by 1/8 for the unit-density, 32-cell-high block. Floor
+friction, walls and a speed limit match the 2D solver. For visualization,
+the all-particle positions are splatted to a 97 x 81 x 97 density grid
+with a trilinear kernel and one pass of separable [1,2,1] smoothing.
+Surface Nets extract a quad mesh at iso-density 4.0 (half the interior
+particle density 8), and the density gradient gives outward normals.
+The browser viewer renders this mesh with WebGL lighting, orbit and zoom
+controls and 30 fps playback. Vertices are quantized to 1/256 cell,
+normals to int8 and indices to uint16; the concatenated buffers are
+gzipped into an HTML file. The default `rolling` scene drops the block
+from y = 30 onto a sphere at (48, 9, 48) of radius 9 cells that slides
+along x as `move * sin(omega * t)` and rolls without slip (`move` = 6
+cells, period 280 frames in shader time). The `sphere` scene holds the
+sphere static and the `collapse` scene keeps the block on the floor with
+no obstacle. Grid nodes inside the sphere get zero velocity, and
+particle positions inside it are projected back to the sphere surface.
+A dark lit sphere is drawn in the viewer. The reported width, height and
+spray measurements below were taken on the static `sphere` scene. Snow dust is taken from particles on the low-density
+surface (density below 0.75 x iso) that move faster than 0.45 cell per
+substep, at most 1,600 per frame, and drawn as soft alpha points after
+the mesh. The sphere scene has about 4,800 vertices and 9,600 triangles
+initially and about 7,100 vertices and 14,200 triangles at 3 s; its
+HTML file is about 11.5 MB. At 3 s the block spans about 37.7 cells
+(5-95% width) and its 99th height percentile is 24.6 cells; the cap on
+the sphere reaches 27.8 cells. Sampled particles stay at least 9.0
+cells from the sphere center. The NPZ stores sampled particle positions
+and times, not the mesh or dust. The sphere is the only obstacle (static
+in `sphere`, prescribed rolling motion in `rolling`); multiple materials
+and an implicit solver are not implemented, and the 2D and slab snow
+solvers remain unchanged.
+
+The little-endian cache begins with ASCII MPM3, followed by a uint32
+scene index (pour, column, dome, jets in that order, starting at 0), a
+uint32 material model (0 = sand, 1 = snow) and nine float32 settings
+(friction, cohesion, floor friction, gravity, radius, mu, lambda,
+compression limit, tension limit). Unused settings are zero. Radius is
+zero outside the dome scene. Legacy MPM2 files omit the model word and
+four snow settings; MPM1 files omit the whole header and use dry pour
+defaults. Each of 720 frames contains
 a uint32 count and a float32 (x, y, vx, vy) tuple per point in grid units
 and frames. Array order preserves identity. The playback code builds a
 height proxy for shading and draws sixteen grains per point from unrounded

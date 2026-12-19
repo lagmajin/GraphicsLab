@@ -7,12 +7,16 @@ import webbrowser
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-from scenes import ROOT, LIMITS, MATERIALS, SCENES, defaults, clip_name
+from scenes import (ROOT, LIMITS, MATERIALS, SCENES, SAND_KEYS, SNOW_KEYS,
+                    SNOW_MATERIALS, defaults, clip_name)
 
 SCENE_LABELS = ('移動する注ぎ口', '砂柱の崩落', '半円の障害物', '向かい合う噴流')
-MATERIAL_LABELS = ('乾いた砂', 'さらさらした砂', '角ばった砂', '湿った砂')
+MATERIAL_LABELS = ('乾いた砂', 'さらさらした砂', '角ばった砂', '湿った砂',
+                   '新雪', '圧雪', '湿雪')
 LABELS = dict(friction='内部摩擦', cohesion='粘着力', floor='床の摩擦',
-              gravity='重力', radius='障害物の半径')
+              gravity='重力', radius='障害物の半径', mu='剛性 μ',
+              **{'lambda': '体積弾性 λ'}, compression='圧縮限界',
+              tension='引張限界')
 
 
 class Lab:
@@ -23,7 +27,7 @@ class Lab:
         box.grid(sticky='nsew')
         root.columnconfigure(0, weight=1)
         box.columnconfigure(1, weight=1)
-        ttk.Label(box, text='砂の実験室', font=('Yu Gothic UI', 17, 'bold')).grid(
+        ttk.Label(box, text='砂と雪の実験室', font=('Yu Gothic UI', 17, 'bold')).grid(
             row=0, column=0, sticky='w', columnspan=2)
         ttk.Label(box, text='12 秒   /   60 fps').grid(row=0, column=2, sticky='e')
 
@@ -36,7 +40,7 @@ class Lab:
             return widget
 
         self.scene = combo(1, 'シーン', SCENE_LABELS)
-        self.material = combo(2, '砂質', MATERIAL_LABELS)
+        self.material = combo(2, '材料', MATERIAL_LABELS)
         self.values = {}
         self.scales = {}
         for row, (key, (lo, hi)) in enumerate(LIMITS.items(), 3):
@@ -52,45 +56,83 @@ class Lab:
         self.scene.bind('<<ComboboxSelected>>', self.choose_scene)
         self.material.bind('<<ComboboxSelected>>', self.choose_material)
         self.name = tk.StringVar()
-        ttk.Label(box, text='保存名').grid(row=8, column=0, sticky='w')
-        ttk.Entry(box, textvariable=self.name).grid(row=8, column=1, columnspan=2, sticky='ew', pady=8)
+        ttk.Label(box, text='保存名').grid(row=12, column=0, sticky='w')
+        ttk.Entry(box, textvariable=self.name).grid(row=12, column=1, columnspan=2, sticky='ew', pady=8)
         self.choose_material()
         self.bake = ttk.Button(box, text='軌道を計算して保存', command=self.start)
-        self.bake.grid(row=9, column=0, columnspan=3, sticky='ew')
+        self.bake.grid(row=13, column=0, columnspan=3, sticky='ew')
         self.progress = ttk.Progressbar(box, maximum=720)
-        self.progress.grid(row=10, column=0, columnspan=3, pady=(12,4), sticky='ew')
+        self.progress.grid(row=14, column=0, columnspan=3, pady=(12,4), sticky='ew')
         self.status = tk.StringVar(value='各条件はグリッド単位です。')
         ttk.Label(box, textvariable=self.status, wraplength=400).grid(
-            row=11, column=0, columnspan=3, sticky='w', pady=(0,12))
-        self.saved = combo(12, '保存した軌道', ())
-        self.backend = combo(13, '描画', ('Vulkan', 'DX12'))
+            row=15, column=0, columnspan=3, sticky='w', pady=(0,12))
+        self.saved = combo(16, '保存した軌道', ())
+        self.backend = combo(17, '描画', ('Vulkan', 'DX12'))
         ttk.Button(box, text='選択した軌道を再生', command=self.play).grid(
-            row=14, column=0, columnspan=3, sticky='ew', pady=(8,0))
-        self.other = combo(15, '比較する軌道', ())
+            row=18, column=0, columnspan=3, sticky='ew', pady=(8,0))
+        self.other = combo(19, '比較する軌道', ())
         self.compare = ttk.Button(box, text='2 条件をブラウザーで比較', command=self.compare_saved)
-        self.compare.grid(row=16, column=0, columnspan=3, sticky='ew', pady=(4,0))
+        self.compare.grid(row=20, column=0, columnspan=3, sticky='ew', pady=(4,0))
         self.slab = ttk.Button(box, text='別実験　2D と薄層 3D の砂柱を計算', command=self.start_slab)
-        self.slab.grid(row=17, column=0, columnspan=3, sticky='ew', pady=(10,0))
+        self.slab.grid(row=21, column=0, columnspan=3, sticky='ew', pady=(10,0))
+        self.snow_slab = ttk.Button(box, text='別実験　2D と薄層 3D の雪柱を計算', command=self.start_snow_slab)
+        self.snow_slab.grid(row=22, column=0, columnspan=3, sticky='ew', pady=(4,0))
+        self.snow3d = ttk.Button(box, text='別実験　高解像度 3D 雪 MPM を計算', command=self.start_snow3d)
+        self.snow3d.grid(row=23, column=0, columnspan=3, sticky='ew', pady=(4,0))
         self.refresh()
 
-    def start_slab(self):
+    def start_slab(self, material='sand'):
         folder = ROOT/'build'
         folder.mkdir(exist_ok=True)
         script = Path(__file__).with_name('slab.py')
-        with (folder/'slab.log').open('wb') as log:
-            job = subprocess.Popen([sys.executable, str(script)], cwd=ROOT,
-                                   stdout=log, stderr=subprocess.STDOUT)
-        self.slab.configure(state='disabled', text='砂柱を比較中…　厚み 3 セル・条件固定')
+        name = 'snow-slab' if material == 'snow' else 'slab'
+        button = self.snow_slab if material == 'snow' else self.slab
+        label = '別実験　2D と薄層 3D の雪柱を計算' if material == 'snow' else '別実験　2D と薄層 3D の砂柱を計算'
+        args = [sys.executable, str(script)]
+        if material == 'snow':
+            current = tuple(MATERIALS)[self.material.current()]
+            args += ['--material', 'snow', '--preset', current if current in SNOW_MATERIALS else 'powder',
+                     '--name', name]
+        with (folder/(name+'.log')).open('wb') as log:
+            job = subprocess.Popen(args, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
+        button.configure(state='disabled', text=('雪柱' if material == 'snow' else '砂柱') + 'を比較中…　厚み 3 セル・条件固定')
 
         def done():
             if job.poll() is None:
                 self.root.after(500, done)
                 return
-            self.slab.configure(state='normal', text='別実験　2D と薄層 3D の砂柱を計算')
+            button.configure(state='normal', text=label)
             if job.returncode:
-                messagebox.showerror('薄層 3D', 'build/slab.log を確認してください。')
+                messagebox.showerror('薄層 3D', f'build/{name}.log を確認してください。')
             else:
-                webbrowser.open((folder/'slab.html').as_uri())
+                webbrowser.open((folder/(name+'.html')).as_uri())
+        done()
+
+    def start_snow_slab(self):
+        self.start_slab('snow')
+
+    def start_snow3d(self):
+        folder = ROOT/'build'
+        folder.mkdir(exist_ok=True)
+        current = tuple(MATERIALS)[self.material.current()]
+        preset = current if current in SNOW_MATERIALS else 'powder'
+        args = [sys.executable, str(Path(__file__).with_name('bake3d.py')),
+                '--preset', preset, '--name', 'snow3d']
+        log_path = folder/'snow3d.log'
+        with log_path.open('wb') as log:
+            job = subprocess.Popen(args, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
+        label = '別実験　高解像度 3D 雪 MPM を計算'
+        self.snow3d.configure(state='disabled', text='高解像度 3D 雪を計算中…　GPU')
+
+        def done():
+            if job.poll() is None:
+                self.root.after(500, done)
+                return
+            self.snow3d.configure(state='normal', text=label)
+            if job.returncode:
+                messagebox.showerror('3D 雪 MPM', 'build/snow3d.log を確認してください。')
+            else:
+                webbrowser.open((folder/'snow3d.html').as_uri())
         done()
 
     def choose_scene(self, event=None):
@@ -100,9 +142,14 @@ class Lab:
         self.scales['radius'].configure(state='normal' if scene == 'dome' else 'disabled')
 
     def choose_material(self, event=None):
-        for key, value in defaults(tuple(MATERIALS)[self.material.current()]).items():
-            if key in ('friction', 'cohesion', 'floor') or event is None:
+        material = tuple(MATERIALS)[self.material.current()]
+        settings = defaults(material)
+        for key, value in settings.items():
+            if key in self.values:
                 self.values[key].set(value)
+        active = SNOW_KEYS if settings['model'] == 'snow' else SAND_KEYS
+        for key, scale in self.scales.items():
+            scale.configure(state='normal' if key in active else 'disabled')
         self.choose_scene()
 
     def refresh(self, selected=''):
@@ -132,18 +179,21 @@ class Lab:
                 return
             self.compare.configure(state='normal', text='2 条件をブラウザーで比較')
             if job.returncode:
-                messagebox.showerror('比較', '同じシーンの MPM2 軌道を選んでください。詳細は build/comparison.log を確認してください。')
+                messagebox.showerror('比較', '同じシーンの MPM2/MPM3 軌道を選んでください。詳細は build/comparison.log を確認してください。')
             else:
                 webbrowser.open((ROOT/'build/comparison.html').as_uri())
         done()
 
     def arguments(self):
         scene = SCENES[self.scene.current()]
+        material = tuple(MATERIALS)[self.material.current()]
+        settings = defaults(material)
+        active = SNOW_KEYS if settings['model'] == 'snow' else SAND_KEYS
         args = ['--name', clip_name(self.name.get()), '--scene', scene,
-                '--material', tuple(MATERIALS)[self.material.current()]]
-        for key, value in self.values.items():
+                '--material', material]
+        for key in active:
             if key != 'radius' or scene == 'dome':
-                args.extend(['--'+key, str(value.get())])
+                args.extend(['--'+key, str(self.values[key].get())])
         return args
 
     def start(self):

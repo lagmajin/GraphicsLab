@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>雪塊の崩落 | 高解像度 3D GPU MPM</title>
+<style>
+*{box-sizing:border-box}body{background:#11161b;color:#f7ebdd;margin:0;font:16px/1.6 system-ui,sans-serif}
+main{width:min(1180px,96%);margin:4vh auto}header,section{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+h1{font-size:26px;font-weight:550;margin:0}small{color:#dfbd8d;letter-spacing:.08em}
+.stage{position:relative;margin-top:14px;border-radius:12px;overflow:hidden;background:#141c25}
+canvas{width:100%;aspect-ratio:16/10;display:block;touch-action:none}
+#hud{position:absolute;left:14px;top:14px;pointer-events:none;font-size:14px;line-height:1.55;color:#dfe9f2;background:rgba(17,24,33,.72);padding:7px 11px;border-radius:8px;backdrop-filter:blur(4px)}
+#hud b{font-size:17px;font-weight:550;color:#fff}
+#hint{position:absolute;right:14px;bottom:12px;pointer-events:none;font-size:12px;color:#b7c6d3;background:rgba(17,24,33,.66);padding:4px 9px;border-radius:6px}
+#load{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#c9d6e2;background:#141c25}
+section{margin:14px 0}button{background:#2c3942;color:inherit;font:inherit;padding:6px 15px;border:none;border-radius:6px;cursor:pointer}
+button:hover{background:#394b57}button.on{background:#ecc38c;color:#11161b}
+#play{color:#11161b;background:#ecc38c}input{flex:1;min-width:90px;accent-color:#ecc38c}output{min-width:64px;font-variant-numeric:tabular-nums}
+.panel{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.panel span{font-size:14px;color:#c2ced8}
+p{font-size:14px;color:#b6c2ca}
+</style>
+<main>
+<header><h1 id="title">雪塊の崩落</h1><small id="subtitle">GPU MLS-MPM　/　高解像度 3D</small></header>
+<div class="stage">
+<canvas width="1280" height="800" id="view" aria-label="回転できる3Dの雪塊シミュレーション"></canvas>
+<div id="hud"><b>3D 雪 MPM</b><br><span id="stats"></span></div>
+<div id="hint">ドラッグ：回転　/　ホイール：ズーム　/　ダブルクリック：視点リセット</div>
+<div id="load">計算データを読み込み中...</div>
+</div>
+<section><button id="play">再生</button><input id="time" type="range" min="0" value="0" aria-label="時間"><output id="stamp">0.00 s</output></section>
+<section class="panel"><span>3D の視点</span>
+<button data-view="front">正面</button><button data-view="angle" class="on">斜め</button><button data-view="top">上から</button>
+<button id="reset">視点リセット</button></section>
+<p id="desc">圧縮すると硬くなり、引っ張ると弱くなる雪のモデル（Stomakhin et al. 2013）を、高解像度の3D MLS-MPMでGPU計算しています。</p>
+</main>
+<script>
+const data=__DATA__;
+const $=id=>document.getElementById(id);
+const materialNames={powder:'新雪',packed:'圧雪',wet:'湿雪'};
+const sceneNames={collapse:'雪塊の崩落',sphere:'雪塊と球の衝突',rolling:'雪塊と動く球の衝突'};
+$('title').textContent=sceneNames[data.scene]||sceneNames.collapse;
+document.title=$('title').textContent+' | 高解像度 3D GPU MPM';
+$('subtitle').textContent='GPU MLS-MPM　/　'+(materialNames[data.preset]||data.preset)+'　/　'+data.fullPoints.toLocaleString('en-US')+' 粒子';
+const motion=data.motion||[0,0];
+const moving=!!data.obstacle&&(motion[0]!==0||motion[1]!==0);
+$('desc').textContent='圧縮すると硬くなり、引っ張ると弱くなる雪のモデル（Stomakhin et al. 2013）を、高解像度の3D MLS-MPMでGPU計算しています。粒子から Surface Nets で表面メッシュを再構成し、法線付きの連続した雪面として陰影を付けています。'+(data.obstacle?(moving?'床の上を滑らずに転がる球との衝突を計算し、表面付近で速く動く粒子を雪煙として重ねて表示しています。':'静的な球との衝突を計算し、表面付近で速く動く粒子を雪煙として重ねて表示しています。'):'')+'計算は '+data.fullPoints.toLocaleString('en-US')+' 粒子、'+data.times[data.times.length-1].toFixed(1)+' 秒間です。';
+
+const canvas=$('view');
+const gl=canvas.getContext('webgl',{antialias:true,alpha:false});
+if(!gl){$('load').textContent='このブラウザーでは WebGL を使えません。';throw new Error('WebGL unavailable');}
+function compile(type,src){
+ const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
+ if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));
+ return s;
+}
+function program(vs,fs){
+ const p=gl.createProgram();gl.attachShader(p,compile(gl.VERTEX_SHADER,vs));gl.attachShader(p,compile(gl.FRAGMENT_SHADER,fs));gl.linkProgram(p);
+ if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
+ return p;
+}
+const meshProg=program(`
+attribute vec3 aPos;
+attribute vec3 aNormal;
+uniform mat4 uMVP;
+uniform float uScale;
+varying vec3 vNormal;
+varying vec3 vWorld;
+void main(){
+ vec3 p=aPos*uScale-vec3(48.0,3.0,48.0);
+ vWorld=p;vNormal=aNormal;
+ gl_Position=uMVP*vec4(p,1.0);
+}`,`
+precision mediump float;
+varying vec3 vNormal;
+varying vec3 vWorld;
+uniform vec3 uEye;
+void main(){
+ vec3 n=normalize(vNormal);
+ vec3 v=normalize(uEye-vWorld);
+ vec3 key=normalize(vec3(0.35,0.85,0.55));
+ vec3 fill=normalize(vec3(-0.55,0.35,0.45));
+ float kd=max(dot(n,key),0.0);
+ float fd=max(dot(n,fill),0.0);
+ float hemi=0.5+0.5*n.y;
+ float rim=pow(1.0-max(dot(n,v),0.0),3.0);
+ vec3 albedo=vec3(0.92,0.955,0.99);
+ vec3 col=albedo*(0.30+0.20*hemi+0.72*kd+0.20*fd);
+ col+=vec3(0.38,0.52,0.72)*rim*0.20;
+ col=mix(col,col*vec3(0.72,0.82,1.02),(1.0-kd)*0.40);
+ gl_FragColor=vec4(col,1.0);
+}`);
+const lineProg=program(`
+attribute vec3 aPos;uniform mat4 uMVP;uniform vec3 uOffset;
+void main(){gl_Position=uMVP*vec4(aPos+uOffset,1.0);}`,`
+precision mediump float;void main(){gl_FragColor=vec4(0.20,0.28,0.36,1.0);}`);
+const mu={mvp:gl.getUniformLocation(meshProg,'uMVP'),scale:gl.getUniformLocation(meshProg,'uScale'),eye:gl.getUniformLocation(meshProg,'uEye')};
+const lu={mvp:gl.getUniformLocation(lineProg,'uMVP'),offset:gl.getUniformLocation(lineProg,'uOffset')};
+const obsProg=program(`
+attribute vec3 aPos;
+attribute vec3 aNormal;
+uniform mat4 uMVP;
+uniform vec3 uCenter;
+uniform float uCos;
+uniform float uSin;
+varying vec3 vNormal;
+varying vec3 vWorld;
+varying vec3 vObj;
+void main(){
+ vec3 rp=vec3(uCos*aPos.x-uSin*aPos.y, uSin*aPos.x+uCos*aPos.y, aPos.z);
+ vec3 rn=vec3(uCos*aNormal.x-uSin*aNormal.y, uSin*aNormal.x+uCos*aNormal.y, aNormal.z);
+ vec3 p=rp+uCenter;
+ vObj=aPos;vWorld=p;vNormal=rn;
+ gl_Position=uMVP*vec4(p,1.0);
+}`,`
+precision mediump float;
+varying vec3 vNormal;
+varying vec3 vWorld;
+varying vec3 vObj;
+uniform vec3 uEye;
+void main(){
+ vec3 n=normalize(vNormal);
+ vec3 v=normalize(uEye-vWorld);
+ float kd=max(dot(n,normalize(vec3(0.35,0.85,0.55))),0.0);
+ float hemi=0.5+0.5*n.y;
+ float rim=pow(1.0-max(dot(n,v),0.0),3.0);
+ float band=step(0.5,fract(vObj.y*0.35+0.5));
+ vec3 albedo=mix(vec3(0.20,0.24,0.29),vec3(0.31,0.36,0.42),band);
+ vec3 col=albedo*(0.35+0.18*hemi+0.62*kd);
+ col+=vec3(0.32,0.42,0.55)*rim*0.22;
+ gl_FragColor=vec4(col,1.0);
+}`);
+const sprayProg=program(`
+attribute vec3 aPos;
+uniform mat4 uMVP;
+uniform float uScale;
+uniform float uSize;
+void main(){
+ vec3 p=aPos*uScale-vec3(48.0,3.0,48.0);
+ gl_Position=uMVP*vec4(p,1.0);
+ gl_PointSize=clamp(uSize/max(gl_Position.w,1.0),1.0,8.0);
+}`,`
+precision mediump float;
+void main(){
+ float d=length(gl_PointCoord-vec2(0.5));
+ float a=smoothstep(0.5,0.10,d);
+ if(a<0.01)discard;
+ gl_FragColor=vec4(0.95,0.975,1.0,a*0.62);
+}`);
+const ou={mvp:gl.getUniformLocation(obsProg,'uMVP'),eye:gl.getUniformLocation(obsProg,'uEye'),center:gl.getUniformLocation(obsProg,'uCenter'),cos:gl.getUniformLocation(obsProg,'uCos'),sin:gl.getUniformLocation(obsProg,'uSin')};
+const oaPos=gl.getAttribLocation(obsProg,'aPos'),oaNrm=gl.getAttribLocation(obsProg,'aNormal');
+const su={mvp:gl.getUniformLocation(sprayProg,'uMVP'),scale:gl.getUniformLocation(sprayProg,'uScale'),size:gl.getUniformLocation(sprayProg,'uSize')};
+const saPos=gl.getAttribLocation(sprayProg,'aPos');
+function makeSphere(r,seg,rings){
+ const pos=[],nrm=[],idx=[];
+ for(let j=0;j<=rings;j++){
+  const th=j/rings*Math.PI;
+  for(let i=0;i<=seg;i++){
+   const ph=i/seg*Math.PI*2;
+   const nx=Math.sin(th)*Math.cos(ph),ny=Math.cos(th),nz=Math.sin(th)*Math.sin(ph);
+   pos.push(nx*r,ny*r,nz*r);nrm.push(nx,ny,nz);
+  }
+ }
+ for(let j=0;j<rings;j++)for(let i=0;i<seg;i++){
+  const a=j*(seg+1)+i,b=a+seg+1;
+  idx.push(a,b,a+1,a+1,b,b+1);
+ }
+ return {pos:new Float32Array(pos),nrm:new Float32Array(nrm),idx:new Uint16Array(idx)};
+}
+const obs=data.obstacle?makeSphere(data.obstacle[3],32,20):null;
+const obuf=gl.createBuffer(),onbuf=gl.createBuffer(),oibuf=gl.createBuffer();
+if(obs){
+ gl.bindBuffer(gl.ARRAY_BUFFER,obuf);gl.bufferData(gl.ARRAY_BUFFER,obs.pos,gl.STATIC_DRAW);
+ gl.bindBuffer(gl.ARRAY_BUFFER,onbuf);gl.bufferData(gl.ARRAY_BUFFER,obs.nrm,gl.STATIC_DRAW);
+ gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,oibuf);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,obs.idx,gl.STATIC_DRAW);
+}
+const aPos=gl.getAttribLocation(meshProg,'aPos'),aNrm=gl.getAttribLocation(meshProg,'aNormal');
+const laPos=gl.getAttribLocation(lineProg,'aPos');
+const vbuf=gl.createBuffer(),nbuf=gl.createBuffer(),ibuf=gl.createBuffer(),sbuf=gl.createBuffer();
+const lpos=[];
+for(let i=-28;i<=28;i+=4){
+ lpos.push(i,0,-28,i,0,28);lpos.push(-28,0,i,28,0,i);
+}
+const lbuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,lbuf);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(lpos),gl.STATIC_DRAW);
+
+function perspective(fovy,aspect,near,far){
+ const f=1/Math.tan(fovy/2),nf=1/(near-far);
+ return new Float32Array([f/aspect,0,0,0, 0,f,0,0, 0,0,(far+near)*nf,-1, 0,0,2*far*near*nf,0]);
+}
+function lookAt(eye,target,up){
+ let z=norm(sub(eye,target)),x=norm(cross(up,z)),y=cross(z,x);
+ return new Float32Array([x.x,y.x,z.x,0, x.y,y.y,z.y,0, x.z,y.z,z.z,0, -dot(x,eye),-dot(y,eye),-dot(z,eye),1]);
+}
+function sub(a,b){return {x:a.x-b.x,y:a.y-b.y,z:a.z-b.z};}
+function dot(a,b){return a.x*b.x+a.y*b.y+a.z*b.z;}
+function cross(a,b){return {x:a.y*b.z-a.z*b.y,y:a.z*b.x-a.x*b.z,z:a.x*b.y-a.y*b.x};}
+function norm(a){const l=Math.hypot(a.x,a.y,a.z)||1;return {x:a.x/l,y:a.y/l,z:a.z/l};}
+function mul(a,b){
+ const r=new Float32Array(16);
+ for(let c=0;c<4;c++)for(let row=0;row<4;row++){let s=0;for(let k=0;k<4;k++)s+=a[k*4+row]*b[c*4+k];r[c*4+row]=s;}
+ return r;
+}
+const high=data.scene!=='collapse';
+const views=high?{front:{yaw:0,pitch:.14,d:118},angle:{yaw:.62,pitch:.34,d:126},top:{yaw:.48,pitch:1.0,d:132}}:{front:{yaw:0,pitch:.16,d:88},angle:{yaw:.62,pitch:.36,d:92},top:{yaw:.48,pitch:1.02,d:102}};
+let view={...views.angle};
+const target={x:0,y:high?24:11,z:0};
+let indices=null,verts=null,normals=null,dust=null,voff=null,toff=null,soff=null,vcounts=null,tcounts=null,scounts=null;
+let current=0,playing=false,lastTs=0,acc=0,dpr=Math.min(devicePixelRatio||1,2);
+const time=$('time');time.max=data.frames-1;
+
+function resize(){
+ const w=canvas.clientWidth||1280,h=canvas.clientHeight||800;
+ dpr=Math.min(devicePixelRatio||1,2);
+ const cw=Math.round(w*dpr),ch=Math.round(h*dpr);
+ if(canvas.width!==cw||canvas.height!==ch){canvas.width=cw;canvas.height=ch;}
+ gl.viewport(0,0,canvas.width,canvas.height);
+ draw();
+}
+function upload(frame){
+ gl.bindBuffer(gl.ARRAY_BUFFER,vbuf);
+ gl.bufferSubData(gl.ARRAY_BUFFER,0,verts.subarray(voff[frame],voff[frame+1]));
+ gl.bindBuffer(gl.ARRAY_BUFFER,nbuf);
+ gl.bufferSubData(gl.ARRAY_BUFFER,0,normals.subarray(voff[frame],voff[frame+1]));
+ gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ibuf);
+ gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER,0,indices.subarray(toff[frame],toff[frame+1]));
+ gl.bindBuffer(gl.ARRAY_BUFFER,sbuf);
+ gl.bufferSubData(gl.ARRAY_BUFFER,0,dust.subarray(soff[frame]*3,soff[frame+1]*3));
+}
+function draw(){
+ if(!indices)return;
+ gl.clearColor(0.075,0.105,0.14,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);
+ const eye={x:view.d*Math.cos(view.pitch)*Math.sin(view.yaw),y:target.y+view.d*Math.sin(view.pitch),z:view.d*Math.cos(view.pitch)*Math.cos(view.yaw)};
+ const aspect=canvas.width/canvas.height;
+ const mvp=mul(perspective(34*Math.PI/180,aspect,.5,500),lookAt(eye,target,{x:0,y:1,z:0}));
+ gl.useProgram(lineProg);gl.uniformMatrix4fv(lu.mvp,false,mvp);gl.uniform3f(lu.offset,0,-.02,0);
+ gl.bindBuffer(gl.ARRAY_BUFFER,lbuf);gl.enableVertexAttribArray(laPos);
+ gl.vertexAttribPointer(laPos,3,gl.FLOAT,false,0,0);gl.drawArrays(gl.LINES,0,lpos.length/3);
+ if(obs){
+  const [bx,by,bz,r]=data.obstacle,T=data.times[current]*60;
+  const cx=bx+motion[0]*Math.sin(motion[1]*T);
+  const ang=-motion[0]/r*Math.sin(motion[1]*T);
+  gl.useProgram(obsProg);gl.uniformMatrix4fv(ou.mvp,false,mvp);gl.uniform3f(ou.eye,eye.x,eye.y,eye.z);
+  gl.uniform3f(ou.center,cx-48,by-3,bz-48);gl.uniform1f(ou.cos,Math.cos(ang));gl.uniform1f(ou.sin,Math.sin(ang));
+  gl.bindBuffer(gl.ARRAY_BUFFER,obuf);gl.enableVertexAttribArray(oaPos);
+  gl.vertexAttribPointer(oaPos,3,gl.FLOAT,false,0,0);
+  gl.bindBuffer(gl.ARRAY_BUFFER,onbuf);gl.enableVertexAttribArray(oaNrm);
+  gl.vertexAttribPointer(oaNrm,3,gl.FLOAT,false,0,0);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,oibuf);
+  gl.drawElements(gl.TRIANGLES,obs.idx.length,gl.UNSIGNED_SHORT,0);
+ }
+ gl.useProgram(meshProg);gl.uniformMatrix4fv(mu.mvp,false,mvp);gl.uniform1f(mu.scale,1/data.scale);gl.uniform3f(mu.eye,eye.x,eye.y,eye.z);
+ gl.bindBuffer(gl.ARRAY_BUFFER,vbuf);gl.enableVertexAttribArray(aPos);
+ gl.vertexAttribPointer(aPos,3,gl.UNSIGNED_SHORT,false,0,0);
+ gl.bindBuffer(gl.ARRAY_BUFFER,nbuf);gl.enableVertexAttribArray(aNrm);
+ gl.vertexAttribPointer(aNrm,3,gl.BYTE,true,0,0);
+ gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ibuf);
+ gl.drawElements(gl.TRIANGLES,tcounts[current]*3,gl.UNSIGNED_SHORT,0);
+ if(scounts[current]>0){
+  gl.useProgram(sprayProg);gl.uniformMatrix4fv(su.mvp,false,mvp);gl.uniform1f(su.scale,1/data.scale);
+  gl.uniform1f(su.size,340*canvas.height/800);
+  gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
+  gl.bindBuffer(gl.ARRAY_BUFFER,sbuf);gl.enableVertexAttribArray(saPos);
+  gl.vertexAttribPointer(saPos,3,gl.UNSIGNED_SHORT,false,0,0);
+  gl.drawArrays(gl.POINTS,0,scounts[current]);
+  gl.depthMask(true);gl.disable(gl.BLEND);
+ }
+ $('time').value=current;
+ $('stamp').textContent=data.times[current].toFixed(2)+' s';
+ $('stats').textContent='計算 '+data.fullPoints.toLocaleString('en-US')+' 粒子　/　表面 '+vcounts[current].toLocaleString('en-US')+' 頂点・'+tcounts[current].toLocaleString('en-US')+' 三角形　/　雪煙 '+scounts[current].toLocaleString('en-US')+' 点';
+}
+function setFrame(f){current=Math.max(0,Math.min(data.frames-1,Math.round(f)));upload(current);draw();}
+function stop(){playing=false;$('play').textContent='再生';}
+function tick(ts){
+ if(!playing)return;
+ if(!lastTs)lastTs=ts;
+ acc+=Math.min((ts-lastTs)/1000,0.25);lastTs=ts;
+ const step=Math.floor(acc*data.fps);
+ if(step>0){
+  acc-=step/data.fps;
+  setFrame(current+step);
+  if(current>=data.frames-1)stop();
+ }
+ if(playing)requestAnimationFrame(tick);
+}
+$('play').onclick=()=>{
+ if(playing)return stop();
+ if(current>=data.frames-1)setFrame(0);
+ playing=true;lastTs=0;acc=0;$('play').textContent='停止';requestAnimationFrame(tick);
+};
+time.oninput=()=>{stop();setFrame(+time.value);};
+function setView(name){
+ view={...views[name]};draw();
+ document.querySelectorAll('[data-view]').forEach(x=>x.classList.toggle('on',x.dataset.view===name));
+}
+$('reset').onclick=()=>setView('angle');
+document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>setView(b.dataset.view));
+let drag=null;
+canvas.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY};try{canvas.setPointerCapture(e.pointerId);}catch(_){}});
+canvas.addEventListener('pointermove',e=>{
+ if(!drag)return;
+ view.yaw-=(e.clientX-drag.x)*.008;
+ view.pitch=Math.max(.02,Math.min(1.45,view.pitch+(e.clientY-drag.y)*.008));
+ drag={x:e.clientX,y:e.clientY};draw();
+});
+canvas.addEventListener('pointerup',()=>drag=null);
+canvas.addEventListener('pointercancel',()=>drag=null);
+canvas.addEventListener('wheel',e=>{
+ e.preventDefault();view.d=Math.max(35,Math.min(200,view.d*Math.exp(e.deltaY*.001)));draw();
+},{passive:false});
+canvas.addEventListener('dblclick',()=>setView('angle'));
+window.addEventListener('resize',resize);
+
+(async()=>{
+ try{
+  const bin=Uint8Array.from(atob(data.data),c=>c.charCodeAt(0));
+  if(typeof DecompressionStream==='undefined')throw new Error('DecompressionStream unavailable');
+  const stream=new Blob([bin]).stream().pipeThrough(new DecompressionStream('gzip'));
+  const buf=await new Response(stream).arrayBuffer();
+  vcounts=data.vcounts;tcounts=data.tcounts;scounts=data.scounts;
+  const vtotal=vcounts.reduce((a,b)=>a+b,0),ttotal=tcounts.reduce((a,b)=>a+b,0),stotal=scounts.reduce((a,b)=>a+b,0);
+  const idxBytes=ttotal*6,vertBytes=vtotal*6;
+  if(buf.byteLength!==idxBytes+vertBytes+vtotal*3+stotal*6)throw new Error('unexpected mesh data size');
+  indices=new Uint16Array(buf,0,ttotal*3);
+  verts=new Uint16Array(buf,idxBytes,vtotal*3);
+  normals=new Int8Array(buf,idxBytes+vertBytes,vtotal*3);
+  dust=new Uint16Array(buf,idxBytes+vertBytes+vtotal*3,stotal*3);
+  voff=[0];toff=[0];soff=[0];
+  for(let i=0;i<data.frames;i++){voff.push(voff[i]+vcounts[i]*3);toff.push(toff[i]+tcounts[i]*3);soff.push(soff[i]+scounts[i]);}
+  const maxV=Math.max(...vcounts)*3,maxT=Math.max(...tcounts)*3,maxS=Math.max(1,...scounts)*3;
+  gl.bindBuffer(gl.ARRAY_BUFFER,vbuf);gl.bufferData(gl.ARRAY_BUFFER,maxV*2,gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER,nbuf);gl.bufferData(gl.ARRAY_BUFFER,maxV,gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ibuf);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,maxT*2,gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER,sbuf);gl.bufferData(gl.ARRAY_BUFFER,maxS*2,gl.DYNAMIC_DRAW);
+  resize();setFrame(0);
+  $('load').style.display='none';
+ }catch(err){
+  $('load').textContent='読み込みに失敗しました: '+err.message;
+  console.error(err);
+ }
+})();
+</script></html>

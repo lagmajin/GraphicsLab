@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ja"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>砂柱の崩落 | 2D と 3D</title>
+<title>砂柱・雪柱の崩落 | 2D と 3D</title>
 <style>
 *{box-sizing:border-box}body{background:#11161b;color:#f7ebdd;margin:0;font:16px/1.6 system-ui,sans-serif}
 main{width:min(1152px,96%);margin:4vh auto}header,section{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
@@ -12,16 +12,25 @@ section{margin:18px 0}button{background:#2c3942;color:inherit;font:inherit;paddi
 p{font-size:14px;color:#b6c2ca}
 </style>
 <main>
-<header><h1>砂柱の崩落</h1><small>MLS-MPM　/　断面と薄層</small></header>
+<header><h1 id="title">砂柱の崩落</h1><small id="subtitle">MLS-MPM　/　断面と薄層</small></header>
 <canvas width="1600" height="760" id="view" aria-label="左は2D、右は回転できる3Dの砂柱"></canvas>
 <section><button id="play">再生</button><input id="time" type="range" min="0" value="0" aria-label="時間"><output id="stamp"></output></section>
 <section>3D の視点<input id="angle" type="range" min="0" max="90" value="35" aria-label="水平角"><output id="degrees"></output>
 <button data-angle="0">正面</button><button data-angle="35">斜め</button><button data-angle="90">側面</button></section>
-<p>同じ初期断面を、左は平面、右は厚みのある砂柱として計算しています。右は奥行き方向にも粒が動きます。両図は同じ縮尺です。時間はシミュレーション内の値で、再生は 1/4 倍速です。</p>
+<p id="desc">同じ初期断面を、左は平面、右は厚みのある砂柱として計算しています。右は奥行き方向にも粒が動きます。両図は同じ縮尺です。時間はシミュレーション内の値で、再生は 1/4 倍速です。</p>
 </main>
 <script>
 const data=__DATA__;
 const $=id=>document.getElementById(id);
+const snow=data.material==='snow',preset=data.preset||'';
+const materialNames={powder:'新雪',packed:'圧雪',wet:'湿雪'};
+if(snow){
+ $('title').textContent='雪柱の崩落';
+ $('subtitle').textContent='MLS-MPM　/　'+(materialNames[preset]||preset)+'の断面と薄層';
+ $('desc').textContent='同じ初期断面を、左は平面、右は厚みのある雪柱として計算しています。右は奥行き方向にも粒が動きます。両図は同じ縮尺です。時間はシミュレーション内の値で、再生は 1/4 倍速です。';
+ $('view').setAttribute('aria-label','左は2Dの雪の断面、右は回転できる3Dの雪柱');
+ document.title='雪柱の崩落 | 2D と 3D';
+}
 const ctx=$('view').getContext('2d');
 const time=$('time'),angle=$('angle');
 time.max=data.frames-1;
@@ -51,13 +60,13 @@ function panel(points,d,t,a){
   ctx.beginPath();ctx.moveTo(X(-28,j),Y(-28,j));ctx.lineTo(X(28,j),Y(28,j));ctx.stroke();
  }
  for(const [u,y,w,i] of list){
-  const light=56+Math.min(y*1.2,16)+w*.45+((i*71)%17-8);
+  const light=snow?78+Math.min(y*.6,8)+w*.35+((i*71)%17-8)*.8:56+Math.min(y*1.2,16)+w*.45+((i*71)%17-8);
   const x=400+18*u,v=546-18*y*Math.sqrt(1-tilt*tilt)+18*tilt*w;
   ctx.beginPath();ctx.arc(x,v,5.2,0,Math.PI*2);
-  ctx.fillStyle='hsl(34 56% '+light+'%)';ctx.fill();
-  ctx.strokeStyle='#311e1470';ctx.stroke();
+  ctx.fillStyle=snow?'hsl(205 25% '+light+'%)':'hsl(34 56% '+light+'%)';ctx.fill();
+  ctx.strokeStyle=snow?'#50607070':'#311e1470';ctx.stroke();
  }
- text(d===2?'2D　平面':'3D　薄層',46,74,34);
+ text(d===2?(snow?'2D　雪の断面':'2D　平面'):(snow?'3D　雪の薄層':'3D　薄層'),46,74,34);
  text(n.toLocaleString('en-US')+' 点',46,119,23,'#c7d1d7');
  if(d===3)text('視点 '+Math.round(a*180/Math.PI)+'°',604,74,24,'#ecc38c');
  text((t/60).toFixed(2)+' s',46,700,28);

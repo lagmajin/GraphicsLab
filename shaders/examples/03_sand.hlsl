@@ -89,6 +89,7 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
   }
   int2 cell = (int2)floor(gridF);
   float t = iTime.x;
+  bool snow = iTweakA.z < -0.5;
 
   float3 L = desertSun(iTweakB.xy);
   float lowSun = lowSunWeight(L);
@@ -115,6 +116,7 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
       }
       float3 fines = lerp(float3(0.92, 0.70, 0.43), float3(1.0, 0.51, 0.19), lowSun);
       if (iTime.w > 0) fines = float3(0.65,0.46,0.28);
+      if (snow) fines = float3(0.86, 0.91, 0.97);
       col = lerp(col, fines, (iTime.w > 0 ? 0.49 : iTime.z > 0 ? 0.24 : 0.64) * (1.0 - exp(-density * 1.5)));
     }
   }
@@ -160,7 +162,8 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
       // A separate binary cell mask cuts moving squares into the silhouette.
       float compact = smoothstep(0.8, 3.8, depth);
       packedWeight = max(compact, packedWeight);
-      earth = float3(0.091,0.055,0.029) * (0.84 + 0.32 * vnoise(gridF * 5));
+      earth = snow ? float3(0.62,0.68,0.78) * (0.84 + 0.32 * vnoise(gridF * 5))
+                   : float3(0.091,0.055,0.029) * (0.84 + 0.32 * vnoise(gridF * 5));
     }
     col = lerp(col, earth, packedWeight);
   }
