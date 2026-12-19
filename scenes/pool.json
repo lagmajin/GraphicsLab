@@ -118,8 +118,8 @@
                                        0.0
                                    ],
                         "material":  "water",
-                        "waveScale":  0.35,
-                        "choppiness":  0.18
+                        "waveScale":  0.15,
+                        "choppiness":  0.5
                     },
                     {
                         "name":  "floor",
