@@ -686,9 +686,10 @@ float3 sunShadowRefracted(float3 p, float3 n, float3 sunDir, float sunRadius, fl
   return float3(0, 0, 0);
 }
 
-float3 directLighting(Hit h, Mat m, float3 wo, SlAtmosphere a, float time, inout uint seed, float sunCaustic) {
+float3 directLighting(Hit h, Mat m, float3 wo, SlAtmosphere a, float time, inout uint seed, float sunCaustic, out float transmittedVis) {
   float3 n = h.n;
   float3 acc = 0;
+  transmittedVis = 0;
   [loop] for (int li = 0; li < GEN_LIGHT_COUNT; ++li) {
     GenLight L = g_lights[li];
     if (L.type == 2) {
@@ -700,14 +701,17 @@ float3 directLighting(Hit h, Mat m, float3 wo, SlAtmosphere a, float time, inout
       float3 E = slAtmosphereSunTransmittance(a, h.p, Ld) * L.color * L.intensity *
                  fogTransmittance(h.p, Ld, 1e5);
       float3 sum = 0;
+      float visSum = 0;
       [loop] for (int s = 0; s < SUN_SAMPLES; ++s) {
         float3 Ls = sampleSunDisk(Ld, L.angularRadius, seed);
         float cosL = dot(n, Ls);
         if (cosL <= 0.0) continue;
         float3 vis = sunShadowRefracted(h.p, n, Ls, L.angularRadius, time, seed);
+        visSum += dot(vis, float3(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0));
         if (all(vis <= 0)) continue;
         sum += E * vis * evalBSDFFull(n, m, wo, Ls) * cosL;
       }
+      transmittedVis = visSum / float(SUN_SAMPLES);
       acc += sum * sunCaustic / float(SUN_SAMPLES);
     } else if (L.type == 1) {
       float3 toL = L.position - h.p;
@@ -770,7 +774,7 @@ RWStructuredBuffer<uint4> g_photonGrid : register(u7);
 #define PHOTON_GRID_X 256
 #define PHOTON_GRID_Y 96
 #define PHOTON_GRID_Z 256
-#define PHOTON_HALF float3(1.0, 0.5, 1.0)
+#define PHOTON_HALF float3(0.60, 0.30, 0.60)
 #define PHOTON_FINE_CELLS (PHOTON_GRID_X * PHOTON_GRID_Y * PHOTON_GRID_Z)
 // Coarse underwater grid stored after the fine grid in the same buffer: it
 // covers the water column from the surface to the seafloor so underwater
@@ -966,7 +970,8 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
       // inside the closed mesh, then exit through its own boundary.
       // A soft diffuse surface response anchors the shape; the walk below
       // adds the light that travels through the object.
-      radiance += throughput * directLighting(h, m, -rd, a, time, seed, 1.0) * 0.55;
+      float sssVis;
+    radiance += throughput * directLighting(h, m, -rd, a, time, seed, 1.0, sssVis) * 0.55;
       float3 sssDir = rd;
       float3 sssPos = h.p + rd * 0.001;
       float3 att = 1;
@@ -1141,7 +1146,12 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
     // transparent, so a cup never registers as a shadow caster and gating on
     // it removed the caustics entirely. The concentration cap below bounds the
     // double counting with the direct term instead.
-    float3 causticE = photonGatherTaps(h.p);
+    // Avoid double counting: the refractive shadow ray already delivers the
+    // mean transmitted sun, so the photon estimate only adds the excess.
+    float transmittedVis = 0;
+    float3 transmittedE = 0;
+    if (sunIdx >= 0) transmittedE = g_lights[sunIdx].color * g_lights[sunIdx].intensity * transmittedVis;
+    float3 causticE = max(photonGatherTaps(h.p) - transmittedE, 0.0);
     // Preserve the transmitted hue (water tint) while bounding the luminance,
     // so the concentration cap does not turn every caustic white.
     float causticLum = dot(causticE, float3(0.2126, 0.7152, 0.0722));
@@ -1155,7 +1165,7 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
     if (throughDielectric && sunIdx >= 0 && length(h.p - g_camera.position) < 6.0) {
       sunCaustic = causticPattern(h.p, normalize(g_lights[sunIdx].direction));
     }
-    radiance += throughput * directLighting(h, m, -rd, a, time, seed, sunCaustic);
+    radiance += throughput * directLighting(h, m, -rd, a, time, seed, sunCaustic, transmittedVis);
 
     float3 wi; float pdfDir; float3 f;
     float specProb = saturate(0.35 + 0.65 * m.metal);
