@@ -80,6 +80,12 @@ int findPointLight() {
     if (g_lights[i].type == 1) return i;
   return -1;
 }
+// First emissive sphere object (a Lambertian area emitter).
+int findEmissiveSphere() {
+  [loop] for (int i = 0; i < GEN_OBJECT_COUNT; ++i)
+    if (g_objects[i].type == 0 && g_materials[g_objects[i].material].emissionStrength > 0.0) return i;
+  return -1;
+}
 // Uniform direction on the unit sphere (for photon emission from a point).
 float3 sampleSphereDir(inout uint seed) {
   float z = 1.0 - 2.0 * uniform01(seed);
@@ -924,13 +930,23 @@ float3 photonGather(float3 p) {
   float cellVol = cell.x * cell.y * cell.z;
   float nPhotons = PHOTONS_PER_PIXEL * iResolution.x * iResolution.y;
   int si = findSunLight();
-  float power;
+  float3 power = 0;
   if (si >= 0) {
     power = g_lights[si].intensity * PHOTON_ORIGIN_SIZE * PHOTON_ORIGIN_SIZE / max(nPhotons, 1.0);
   } else {
-    // Point emitter: total emitted power is 4 pi * intensity.
     int pi = findPointLight();
-    power = pi >= 0 ? 4.0 * PI_F * g_lights[pi].intensity / max(nPhotons, 1.0) : 0.0;
+    if (pi >= 0) {
+      // Point emitter: total emitted power is 4 pi * intensity.
+      power = 4.0 * PI_F * g_lights[pi].intensity / max(nPhotons, 1.0);
+    } else {
+      int ei = findEmissiveSphere();
+      if (ei >= 0) {
+        // Lambertian emissive sphere: flux = radiance * pi * 4 pi R^2.
+        GenObject eo = g_objects[ei];
+        Mat em = getMaterial(eo.material);
+        power = em.emission * em.emissionStrength * PI_F * 4.0 * PI_F * eo.radius * eo.radius / max(nPhotons, 1.0);
+      }
+    }
   }
   return acc / PHOTON_SCALE * power / cellVol;
 }
@@ -1316,7 +1332,8 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
 float4 PSPhoton(float4 pos : SV_POSITION) : SV_TARGET {
   int sunIdx = findSunLight();
   int ptIdx = findPointLight();
-  if (sunIdx < 0 && ptIdx < 0) return 0;
+  int emIdx = findEmissiveSphere();
+  if (sunIdx < 0 && ptIdx < 0 && emIdx < 0) return 0;
   [loop] for (int pk = 0; pk < PHOTONS_PER_PIXEL; ++pk) {
   uint seed = hash(asuint(pos.x) * 1973u + asuint(pos.y) * 9277u + uint(pk) * 26699u + 0x9e3779b9u);
   float3 ro, rd;
@@ -1331,11 +1348,18 @@ float4 PSPhoton(float4 pos : SV_POSITION) : SV_TARGET {
     float2 q2 = random2(seed) - 0.5;
     ro = photonGridCenter() + Ls * 5.0 + (right * q2.x + upv * q2.y) * PHOTON_ORIGIN_SIZE;
     rd = -Ls;
-  } else {
+  } else if (ptIdx >= 0) {
     // Point emitter: photons start at the light and go uniformly in all
     // directions (total power 4 pi * intensity).
     ro = g_lights[ptIdx].position;
     rd = sampleSphereDir(seed);
+  } else {
+    // Emissive sphere: area-uniform surface point, cosine-weighted direction
+    // (Lambertian). Each photon carries the sphere's flux / N.
+    GenObject eo = g_objects[emIdx];
+    float3 nrm = sampleSphereDir(seed);
+    ro = eo.center + nrm * eo.radius + nrm * 0.001;
+    rd = sampleCosine(nrm, seed);
   }
   float3 power = 1;
   float3 mediumExt = 0; // extinction of the medium the photon is currently in
