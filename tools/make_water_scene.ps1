@@ -260,13 +260,27 @@ Add-Wall $glass $segs 0.0 $height $rOutBot $rOutTop $false
 Add-Dome $glass $segs 12 $rOutBot 0.0 0.0035 -1.0
 Add-Annulus $glass $segs $height $rInTop $rOutTop
 Add-Wall $glass $segs $baseThick $height $rInBot $rInTop $true
-Add-Disc $glass $segs $baseThick $rInBot 1.0
 $glassSizes = Write-MeshBin "glass_cup" $glass.Pos $glass.Nrm $glass.Uv $glass.Idx
+
+# Inner bottom: a ring-shaped thickness profile (thickest at mid radius) so
+# the base behaves like a lens instead of a flat plate. The outer bottom is the
+# punt dome, the inner surface follows it plus a thickness term.
+$innerProfile = @()
+$innerRings = 12
+$ringSag = 0.004
+for ($k = 0; $k -le $innerRings; $k++) {
+  $x = $k / [double]$innerRings
+  $rr = $rInBot * $x
+  $yy = 0.0035 * (1.0 - $x * $x) + $baseThick + $ringSag * [Math]::Sin([Math]::PI * $x)
+  $innerProfile += ,@($rr, $yy)
+}
+$innerMaxY = ($innerProfile | ForEach-Object { $_[1] } | Measure-Object -Maximum).Maximum
+Add-Meniscus $glass $segs $innerProfile
 
 # Water volume inside the glass: closed cylinder with a small air gap from the
 # glass walls so rays cross glass -> air -> water in a well-defined order.
 $gap = 0.0018
-$waterBottom = $baseThick + 0.0016
+$waterBottom = $innerMaxY + 0.0016
 $waterTop = $baseThick + 0.70 * ($height - $baseThick)
 $rInAt = { param([double]$y) return $rInBot + ($rInTop - $rInBot) * ($y - $baseThick) / ($height - $baseThick) }
 $rWaterBot = (& $rInAt $waterBottom) - $gap
