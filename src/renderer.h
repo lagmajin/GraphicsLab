@@ -17,7 +17,7 @@ inline constexpr uint32_t kSceneBvhNodeStride = 48;   // GenBvhNodeData
 inline constexpr uint32_t kPhotonGridX = 256, kPhotonGridY = 96, kPhotonGridZ = 256;
 // Fine focus grid plus a coarse underwater grid in the same buffer.
 inline constexpr uint32_t kPhotonFineCells = kPhotonGridX * kPhotonGridY * kPhotonGridZ;
-inline constexpr uint32_t kUnderwaterGridX = 192, kUnderwaterGridY = 96, kUnderwaterGridZ = 192;
+inline constexpr uint32_t kUnderwaterGridX = 256, kUnderwaterGridY = 96, kUnderwaterGridZ = 256;
 inline constexpr uint32_t kPhotonCells = kPhotonFineCells + kUnderwaterGridX * kUnderwaterGridY * kUnderwaterGridZ;
 inline constexpr uint32_t kPhotonCount = 1u << 20; // traced photons per frame
 
