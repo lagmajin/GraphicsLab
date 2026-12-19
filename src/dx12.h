@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "renderer.h"
 #include <wrl/client.h>
 #include <d3d12.h>
@@ -12,6 +12,7 @@ public:
   void resize(uint32_t w, uint32_t h) override;
   void setSandData(const uint32_t* data, int w, int h) override;
   bool setSplatShaders(const std::vector<uint8_t>& vs, const std::vector<uint8_t>& ps, int cellCount) override;
+  bool setPhotonShaders(const std::vector<uint8_t>& vs, const std::vector<uint8_t>& ps) override;
   bool capturePNG(const std::string& path) override;
   void setSplatInstances(const uint32_t* data, int count) override;
   bool setAtlasTexture(const uint8_t* data, int w, int h, int mips,
@@ -48,6 +49,9 @@ private:
   ComPtr<ID3D12RootSignature> rootSig_;
   ComPtr<ID3D12PipelineState> pso_;
   ComPtr<ID3D12PipelineState> splatPso_;
+  ComPtr<ID3D12PipelineState> photonPso_;
+  ComPtr<ID3D12Resource> photonBuf_; // caustic photon grid (UAV u0 / SRV t7)
+  D3D12_RESOURCE_STATES photonState_ = D3D12_RESOURCE_STATE_COMMON;
   int splatCells_ = 0;
   ComPtr<ID3D12Resource> instBuf_[kFrames];
   uint8_t* instData_[kFrames] = {};

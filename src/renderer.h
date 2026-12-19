@@ -11,6 +11,12 @@ inline constexpr unsigned studioGrains = 36;
 // Records use only float4/int4 so DXIL and SPIR-V layouts are identical.
 inline constexpr uint32_t kSceneTriangleStride = 160; // GenTriangleData
 inline constexpr uint32_t kSceneBvhNodeStride = 48;   // GenBvhNodeData
+// Caustic photon grid (RWStructuredBuffer<uint4> u0 in the photon VS,
+// StructuredBuffer<uint4> t7 in the main PS). Dims must match the
+// PHOTON_GRID_* defines in the shader.
+inline constexpr uint32_t kPhotonGridX = 128, kPhotonGridY = 64, kPhotonGridZ = 128;
+inline constexpr uint32_t kPhotonCells = kPhotonGridX * kPhotonGridY * kPhotonGridZ;
+inline constexpr uint32_t kPhotonCount = 1u << 20; // traced photons per frame
 
 // Shared uniform block. Layout is float4-only so HLSL cbuffer packing
 // matches in both DXIL and SPIR-V:
@@ -45,6 +51,9 @@ struct IRenderer {
   // Baked grain atlas texture (pitched mip chain). Default: no-op.
   virtual bool setAtlasTexture(const uint8_t* /*data*/, int /*w*/, int /*h*/, int /*mips*/,
                                const uint32_t* /*offsets*/, const uint32_t* /*pitches*/, int /*totalBytes*/) { return false; }
+  // Optional caustic photon pass: a vertex shader that traces photons and
+  // accumulates them into the photon grid. Default: no-op.
+  virtual bool setPhotonShaders(const std::vector<uint8_t>& /*vs*/, const std::vector<uint8_t>& /*ps*/) { return false; }
   // Optional scene geometry upload (triangles in BVH leaf order + BVH nodes). Default: no-op.
   virtual bool setSceneGeometry(const uint8_t* /*triangles*/, uint32_t /*triangleCount*/,
                                 const uint8_t* /*bvh*/, uint32_t /*bvhNodeCount*/) { return false; }
@@ -56,4 +65,5 @@ std::string findDxc();
 bool compileShader(const std::string& dxcPath, bool vulkan,
                    const std::string& hlslPath,
                    const std::string& vsOut, const std::string& psOut,
-                   std::string& logOut);
+                   std::string& logOut,
+                   const std::string& photonPsOut = "");

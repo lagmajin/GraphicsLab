@@ -67,7 +67,8 @@ static std::string readText(const std::string& p) {
 bool compileShader(const std::string& dxcPath, bool vulkan,
                    const std::string& hlslPath,
                    const std::string& vsOut, const std::string& psOut,
-                   std::string& logOut) {
+                   std::string& logOut,
+                   const std::string& photonPsOut) {
   if (dxcPath.empty()) { logOut = "dxc.exe not found. Install Vulkan SDK or put dxc on PATH.\n"; return false; }
   // DXC starts in the shader directory. Resolve relative paths before
   // changing directory, including scripts launched from the repository root.
@@ -107,6 +108,13 @@ bool compileShader(const std::string& dxcPath, bool vulkan,
   int rcVs = runOne("VSMain", "vs_6_0", vsOut);
   int rcPs = runOne("PSMain", "ps_6_0", psOut);
   logOut = readText(vsOut + ".log") + readText(psOut + ".log");
+  // Optional photon entry in the same file (caustic photon pass). The photon
+  // pass is a fullscreen pixel shader at FL11.0, so it reuses VSMain.
+  if (!photonPsOut.empty() && readText(source.string()).find("PSPhoton") != std::string::npos) {
+    int rcPp = runOne("PSPhoton", "ps_6_0", photonPsOut);
+    logOut += readText(photonPsOut + ".log");
+    if (rcPp != 0) logOut += "photon compile failed\n";
+  }
   // std::system return is implementation defined; success = output file exists & non-empty
   // and dxc log contains no "error". Prefer file check (robust on MSVC).
   auto outOk = [&](const std::string& p) { std::error_code ec; auto sz = fs::file_size(p, ec); return !ec && sz > 0; };
@@ -326,6 +334,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
   bool explicitSize = !widthArg.empty() || !heightArg.empty();
   if(coast && headless && !explicitSize){W=1280;H=720;}
   traceLog("before init");
+  traceLog("init: calling");
   if (!renderer->init(g_hwnd, W, H)) {
     MessageBoxA(g_hwnd, useVulkan ? "Vulkan init failed (driver/SDK?). See README." : "DX12 init failed (GPU/driver?).", "ShaderLab", MB_ICONERROR);
     return 1;
@@ -426,8 +435,10 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     if (!splatPath.empty()) watch(splatPath);
     traceLog("compile start");
     fs::remove(vsOut); fs::remove(psOut);
+    std::string ppsOut = tmpDir + (useVulkan ? "\\pps.spv" : "\\pps.dxil");
+    fs::remove(ppsOut);
     std::string log;
-    bool ok = compileShader(dxc, useVulkan, shaderPath, vsOut, psOut, log);
+    bool ok = compileShader(dxc, useVulkan, shaderPath, vsOut, psOut, log, ppsOut);
     { std::string m = std::string("compile ok=") + (ok ? "1" : "0") + " log: " + log.substr(0, 400); traceLog(m.c_str()); }
     if (!ok) {
       OutputDebugStringA(log.c_str());
@@ -455,6 +466,11 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
       }
     }
     auto vs = readFile(vsOut), ps = readFile(psOut);
+    if (fs::exists(ppsOut)) {
+      auto pps = readFile(ppsOut);
+      if (!pps.empty() && !renderer->setPhotonShaders(vs, pps)) traceLog("photon pipeline failed");
+    }
+
     { std::string m = "setShaders blobs vs=" + std::to_string(vs.size()) + " ps=" + std::to_string(ps.size()); traceLog(m.c_str()); }
     if (!renderer->setShaders(vs, ps)) {
       SetWindowTextA(g_hwnd, "ShaderLab pipeline create failed (check log)");

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "renderer.h"
 #ifndef VK_USE_PLATFORM_WIN32_KHR
 #define VK_USE_PLATFORM_WIN32_KHR 1
@@ -13,6 +13,7 @@ public:
   void resize(uint32_t w, uint32_t h) override;
   void setSandData(const uint32_t* data, int w, int h) override;
   bool setSplatShaders(const std::vector<uint8_t>& vs, const std::vector<uint8_t>& ps, int cellCount) override;
+  bool setPhotonShaders(const std::vector<uint8_t>& vs, const std::vector<uint8_t>& ps) override;
   bool capturePNG(const std::string& path) override;
   void setSplatInstances(const uint32_t* data, int count) override;
   bool setAtlasTexture(const uint8_t* data, int w, int h, int mips,
@@ -48,6 +49,9 @@ private:
   VkPipelineLayout pipeLayout_ = VK_NULL_HANDLE;
   VkPipeline pipeline_ = VK_NULL_HANDLE;
   VkPipeline splatPipeline_ = VK_NULL_HANDLE;
+  VkPipeline photonPipeline_ = VK_NULL_HANDLE;
+  VkBuffer photonBuf_ = VK_NULL_HANDLE;
+  VkDeviceMemory photonMem_ = VK_NULL_HANDLE;
   VkRenderPass splatPass_ = VK_NULL_HANDLE;
   std::vector<VkFramebuffer> splatFramebuffers_;
   int splatCells_ = 0;

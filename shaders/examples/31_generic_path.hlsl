@@ -700,6 +700,47 @@ float3 fogInscatter(float3 ro, float3 rd, SlAtmosphere a, float tMax, float jitt
   return sum;
 }
 
+// ---- Caustic photon grid ---------------------------------------------------
+// The photon pass (VSPhoton) accumulates sun photons into a fixed 3D grid in
+// world space; the main pass gathers it trilinearly at every opaque hit.
+// Dims must match kPhotonGrid* in src/renderer.h.
+RWStructuredBuffer<uint4> g_photonGrid : register(u7);
+
+#define PHOTON_GRID_X 128
+#define PHOTON_GRID_Y 64
+#define PHOTON_GRID_Z 128
+#define PHOTON_HALF float3(1.0, 0.5, 1.0)
+#define PHOTON_SCALE 60.0
+#define PHOTON_GATHER 0.00035
+
+float3 photonGridCenter() {
+  SlCamera cam = makeSceneCamera();
+  float3 fwd = normalize(cam.target - cam.position);
+  return cam.position + fwd * max(cam.focusDistance, 0.3);
+}
+
+uint photonCellIndex(int3 i) {
+  i = clamp(i, int3(0, 0, 0), int3(PHOTON_GRID_X - 1, PHOTON_GRID_Y - 1, PHOTON_GRID_Z - 1));
+  return uint(i.z + i.y * PHOTON_GRID_Z + i.x * PHOTON_GRID_Y * PHOTON_GRID_Z);
+}
+
+float3 photonGather(float3 p) {
+  float3 q = (p - photonGridCenter()) / PHOTON_HALF * 0.5 + 0.5;
+  if (any(q < 0.0) || any(q >= 1.0)) return 0;
+  float3 g = q * float3(PHOTON_GRID_X, PHOTON_GRID_Y, PHOTON_GRID_Z) - 0.5;
+  int3 i0 = int3(floor(g));
+  float3 f = frac(g);
+  float3 acc = 0;
+  [loop] for (int dz = 0; dz < 2; ++dz)
+  [loop] for (int dy = 0; dy < 2; ++dy)
+  [loop] for (int dx = 0; dx < 2; ++dx) {
+    uint4 v = g_photonGrid[photonCellIndex(i0 + int3(dx, dy, dz))];
+    float w = (dx == 1 ? f.x : 1.0 - f.x) * (dy == 1 ? f.y : 1.0 - f.y) * (dz == 1 ? f.z : 1.0 - f.z);
+    acc += float3(v.xyz) * w;
+  }
+  return acc * PHOTON_GATHER;
+}
+
 float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float time, inout uint seed, out float firstT) {
   float3 throughput = 1;
   float3 radiance = 0;
@@ -828,6 +869,7 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
 
     allowDisk = false; // rough opaque bounces: exclude the tiny bright sun disk (fireflies)
     m.albedo = patternAlbedo(m.pattern, m.albedo, h.p);
+    radiance += throughput * m.albedo * photonGather(h.p);
     if (m.texScale > 0.0 && m.textureMaps != 0) {
       // Atlas layers are stacked vertically: wrap the tiled UV inside its
       // layer first so tiling never bleeds into the neighbouring map.
@@ -884,6 +926,65 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
   return radiance;
 }
 
+// Photon pass: traces sun photons through dielectrics and deposits them on
+// the first diffuse hit. Runs as a fullscreen pixel shader because FL11.0
+// only allows UAV writes from the pixel (and compute) stage. The grid is
+// cleared by the backend before this draw, so the result is deterministic.
+#define PHOTONS_PER_PIXEL 16
+float4 PSPhoton(float4 pos : SV_POSITION) : SV_TARGET {
+  int sunIdx = findSunLight();
+  if (sunIdx < 0) return 0;
+  [loop] for (int pk = 0; pk < PHOTONS_PER_PIXEL; ++pk) {
+  uint seed = hash(asuint(pos.x) * 1973u + asuint(pos.y) * 9277u + uint(pk) * 26699u + 0x9e3779b9u);
+  GenLight sun = g_lights[sunIdx];
+  float3 Ld = normalize(sun.direction);
+  float3 Ls = sampleSunDisk(Ld, sun.angularRadius, seed);
+  float3 ro = photonGridCenter() + Ls * 5.0; // start above, travelling toward the sun
+  float3 rd = -Ls;
+  float3 power = 1;
+  [loop] for (int b = 0; b < 10; ++b) {
+    Hit h = traceScene(ro, rd, g_time, false);
+    if (h.object < 0) break;
+    Mat m = getMaterial(h.material);
+    if (m.transmission > 0.01) {
+      bool entering = dot(rd, h.n) < 0.0;
+      float3 nf = entering ? h.n : -h.n;
+      float eta = entering ? 1.0 / m.ior : m.ior;
+      float cosI = saturate(-dot(rd, nf));
+      float F = fresnelDielectric(cosI, eta);
+      float3 wi = refract(rd, nf, eta);
+      if (dot(wi, wi) < 1e-8 || uniform01(seed) < F) wi = reflect(rd, nf);
+      power *= exp(-(m.absorption + m.scatter) * min(h.t, 8.0));
+      ro = h.p + normalize(wi) * 0.0015;
+      rd = normalize(wi);
+      continue;
+    }
+    float3 q = (h.p - photonGridCenter()) / PHOTON_HALF * 0.5 + 0.5;
+    if (all(q >= 0.0) && all(q < 1.0)) {
+      // Trilinear deposit: one photon spreads over its 8 nearest cells, which
+      // removes the blocky look of single-cell splats at low photon counts.
+      float3 g = q * float3(PHOTON_GRID_X, PHOTON_GRID_Y, PHOTON_GRID_Z) - 0.5;
+      int3 i0 = int3(floor(g));
+      float3 fr = frac(g);
+      float3 e = power * m.albedo * PHOTON_SCALE;
+      uint3 v = uint3(min(e, 60000.0));
+      [loop] for (int dz = 0; dz < 2; ++dz)
+      [loop] for (int dy = 0; dy < 2; ++dy)
+      [loop] for (int dx = 0; dx < 2; ++dx) {
+        float w = (dx == 1 ? fr.x : 1.0 - fr.x) * (dy == 1 ? fr.y : 1.0 - fr.y) * (dz == 1 ? fr.z : 1.0 - fr.z);
+        uint cell = photonCellIndex(i0 + int3(dx, dy, dz));
+        uint3 vw = uint3(float3(v) * w);
+        InterlockedAdd(g_photonGrid[cell].x, vw.x);
+        InterlockedAdd(g_photonGrid[cell].y, vw.y);
+        InterlockedAdd(g_photonGrid[cell].z, vw.z);
+      }
+    }
+    break;
+  }
+  }
+  return 0;
+}
+
 float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
   float time = g_time;
   SlCamera cam = makeSceneCamera();
@@ -902,6 +1003,7 @@ float4 PSMain(float4 pos : SV_POSITION) : SV_TARGET {
     uint pathSeed = hash(seed ^ 0xa5a5a5a5u);
     float firstT;
     float3 surface = pathTrace(ro, rd, atmo, envSunDir, time, pathSeed, firstT);
+
     float fogT;
     float3 fogSum = fogInscatter(ro, rd, atmo, min(firstT, VOLUME_FAR), uniform01(seed), fogT);
     if (firstT < 1e8) {

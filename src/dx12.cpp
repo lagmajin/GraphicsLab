@@ -1,4 +1,4 @@
-#include "dx12.h"
+﻿#include "dx12.h"
 #include "pngsave.h"
 #include <d3d12sdklayers.h>
 #include <cfloat>
@@ -55,7 +55,7 @@ bool Dx12Renderer::init(HWND hwnd, uint32_t w, uint32_t h) {
   // [2*kFrames] = atlas SRV, [2*kFrames+1] = scene triangles SRV, [2*kFrames+2] = BVH SRV.
   // (Two-heap SetDescriptorHeaps broke draws on this driver; one heap avoids it.)
   D3D12_DESCRIPTOR_HEAP_DESC cbv{};
-  cbv.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV; cbv.NumDescriptors = 2 * kFrames + 3;
+  cbv.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV; cbv.NumDescriptors = 2 * kFrames + 4;
   cbv.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
   if (FAILED(dev_->CreateDescriptorHeap(&cbv, IID_PPV_ARGS(&cbvHeap_)))) return false;
 
@@ -116,10 +116,31 @@ bool Dx12Renderer::init(HWND hwnd, uint32_t w, uint32_t h) {
   if (!uploadSceneBuffer(sceneTriBuf_, nullptr, 0, kSceneTriangleStride, 2 * kFrames + 1)) return false;
   if (!uploadSceneBuffer(sceneBvhBuf_, nullptr, 0, kSceneBvhNodeStride, 2 * kFrames + 2)) return false;
 
+  // Caustic photon grid: UAV u0 for the photon pass, SRV t7 for the main pass.
+  {
+    D3D12_HEAP_PROPERTIES php{}; php.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC prd{};
+    prd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    prd.Width = (UINT64)kPhotonCells * 16;
+    prd.Height = 1; prd.DepthOrArraySize = 1; prd.MipLevels = 1;
+    prd.Format = DXGI_FORMAT_UNKNOWN; prd.SampleDesc.Count = 1;
+    prd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    prd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    if (FAILED(dev_->CreateCommittedResource(&php, D3D12_HEAP_FLAG_NONE, &prd,
+        D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&photonBuf_)))) return false;
+    D3D12_UNORDERED_ACCESS_VIEW_DESC uavd{};
+    uavd.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+    uavd.Buffer.FirstElement = 0; uavd.Buffer.NumElements = kPhotonCells; uavd.Buffer.StructureByteStride = 16;
+    D3D12_CPU_DESCRIPTOR_HANDLE uh = cbvHeap_->GetCPUDescriptorHandleForHeapStart();
+    uh.ptr += descriptorOffset(2 * kFrames + 3);
+    dev_->CreateUnorderedAccessView(photonBuf_.Get(), nullptr, &uavd, uh);
+
+  }
+
   tlog("cb/rtv ok");
   // Root signature: CBV b0 + SRV t1 (sand grid) + SRV t2 (instances) + SRV t3 (atlas)
   // + SRV t5 (scene triangles) + SRV t6 (scene BVH) + static sampler
-  D3D12_ROOT_PARAMETER rp[6]{};
+  D3D12_ROOT_PARAMETER rp[7]{};
   rp[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
   rp[0].Descriptor.ShaderRegister = 0; rp[0].Descriptor.RegisterSpace = 0;
   rp[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
@@ -158,6 +179,13 @@ bool Dx12Renderer::init(HWND hwnd, uint32_t w, uint32_t h) {
   rp[5].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
   rp[5].DescriptorTable.NumDescriptorRanges = 1; rp[5].DescriptorTable.pDescriptorRanges = &brg;
   rp[5].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+  D3D12_DESCRIPTOR_RANGE urg{};
+  urg.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV; urg.NumDescriptors = 1;
+  urg.BaseShaderRegister = 7; urg.RegisterSpace = 0;
+  urg.OffsetInDescriptorsFromTableStart = 0;
+  rp[6].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+  rp[6].DescriptorTable.NumDescriptorRanges = 1; rp[6].DescriptorTable.pDescriptorRanges = &urg;
+  rp[6].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
   D3D12_STATIC_SAMPLER_DESC samp{};
   samp.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
   samp.AddressU = samp.AddressV = samp.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
@@ -168,7 +196,7 @@ bool Dx12Renderer::init(HWND hwnd, uint32_t w, uint32_t h) {
   samp.ShaderRegister = 4; samp.RegisterSpace = 0; // matches SandSamp register(s4) in HLSL
   samp.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
   D3D12_ROOT_SIGNATURE_DESC rsd{};
-  rsd.NumParameters = 6; rsd.pParameters = rp;
+  rsd.NumParameters = 7; rsd.pParameters = rp;
   rsd.pStaticSamplers = &samp; rsd.NumStaticSamplers = 1;
   ComPtr<ID3DBlob> rsBlob, rsErr;
   if (FAILED(D3D12SerializeRootSignature(&rsd, D3D_ROOT_SIGNATURE_VERSION_1, &rsBlob, &rsErr))) return false;
@@ -296,6 +324,53 @@ bool Dx12Renderer::setSplatShaders(const std::vector<uint8_t>& vs, const std::ve
   return true;
 }
 
+bool Dx12Renderer::setPhotonShaders(const std::vector<uint8_t>& vs, const std::vector<uint8_t>& ps) {
+  waitGpuIdle();
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
+  pd.pRootSignature = rootSig_.Get();
+  pd.VS = {vs.data(), vs.size()}; pd.PS = {ps.data(), ps.size()};
+  pd.SampleMask = UINT_MAX;
+  pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+  pd.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+  pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+  pd.RasterizerState.FrontCounterClockwise = FALSE;
+  pd.RasterizerState.DepthClipEnable = TRUE;
+  for (int i = 0; i < 8; ++i) {
+    pd.BlendState.RenderTarget[i].BlendEnable = FALSE;
+    pd.BlendState.RenderTarget[i].SrcBlend = D3D12_BLEND_ONE;
+    pd.BlendState.RenderTarget[i].DestBlend = D3D12_BLEND_ZERO;
+    pd.BlendState.RenderTarget[i].BlendOp = D3D12_BLEND_OP_ADD;
+    pd.BlendState.RenderTarget[i].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+  }
+  pd.DepthStencilState.DepthEnable = FALSE;
+  pd.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+  pd.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+  pd.NumRenderTargets = 1; pd.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+  pd.SampleDesc.Count = 1;
+  ComPtr<ID3D12PipelineState> newPso;
+  HRESULT hr = dev_->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&newPso));
+  if (FAILED(hr)) {
+    char buf[128]; sprintf_s(buf, "photon pso hr=0x%08lX", (unsigned long)hr); tlog(buf);
+    ComPtr<ID3D12InfoQueue> iq;
+    if (SUCCEEDED(dev_.As(&iq))) {
+      UINT64 n = iq->GetNumStoredMessages();
+      for (UINT64 i = 0; i < n && i < 8; ++i) {
+        SIZE_T sz = 0; iq->GetMessage(i, nullptr, &sz);
+        if (!sz) continue;
+        std::vector<BYTE> mbuf(sz);
+        auto* msg = (D3D12_MESSAGE*)mbuf.data();
+        iq->GetMessage(i, msg, &sz);
+        tlog(msg->pDescription);
+      }
+      iq->ClearStoredMessages();
+    }
+    throwHr("CreatePhotonPipelineState", hr); return false;
+  }
+  photonPso_ = newPso;
+  tlog("photon pso ok");
+  return true;
+}
+
 void Dx12Renderer::resize(uint32_t w, uint32_t h) {
   if (w == 0 || h == 0 || (w == w_ && h == h_)) return;
   // wait for GPU
@@ -338,6 +413,7 @@ void Dx12Renderer::draw(const Uniforms& u) {
     tbl = cbvHeap_->GetGPUDescriptorHandleForHeapStart();
     tbl.ptr += descriptorOffset(2 * kFrames + 2);
     cmd->SetGraphicsRootDescriptorTable(5, tbl); // scene BVH
+
   }
   cmd->SetPipelineState(pso_.Get());
   UINT idx = swap_->GetCurrentBackBufferIndex();
@@ -355,6 +431,37 @@ void Dx12Renderer::draw(const Uniforms& u) {
   D3D12_RECT sc{0, 0, (LONG)w_, (LONG)h_};
   cmd->RSSetViewports(1, &vp); cmd->RSSetScissorRects(1, &sc);
   cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  if (photonPso_) {
+    // Trace photons into the grid, then hand it to the main pass as an SRV.
+    if (photonState_ != D3D12_RESOURCE_STATE_UNORDERED_ACCESS) {
+      D3D12_RESOURCE_BARRIER pb{};
+      pb.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+      pb.Transition.pResource = photonBuf_.Get();
+      pb.Transition.StateBefore = photonState_;
+      pb.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+      pb.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+      cmd->ResourceBarrier(1, &pb);
+      photonState_ = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    }
+    D3D12_CPU_DESCRIPTOR_HANDLE uavCpu = cbvHeap_->GetCPUDescriptorHandleForHeapStart();
+    uavCpu.ptr += descriptorOffset(2 * kFrames + 3);
+    D3D12_GPU_DESCRIPTOR_HANDLE uavGpu = cbvHeap_->GetGPUDescriptorHandleForHeapStart();
+    uavGpu.ptr += descriptorOffset(2 * kFrames + 3);
+    const UINT zeros[4] = {0, 0, 0, 0};
+    cmd->ClearUnorderedAccessViewUint(uavGpu, uavCpu, photonBuf_.Get(), zeros, 0, nullptr);
+    cmd->SetPipelineState(photonPso_.Get());
+    cmd->SetGraphicsRootDescriptorTable(6, uavGpu);
+    cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    cmd->DrawInstanced(3, 1, 0, 0);
+    D3D12_RESOURCE_BARRIER ub{};
+    ub.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+    ub.UAV.pResource = photonBuf_.Get();
+    cmd->ResourceBarrier(1, &ub);
+    // The grid stays in the UAV state: the main pass reads it through the
+    // same UAV descriptor (RWStructuredBuffer reads are legal in a PS).
+    cmd->SetPipelineState(pso_.Get());
+    cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  }
   cmd->DrawInstanced(3, 1, 0, 0);
   if (splatPso_ && instCount_ > 0) {
     cmd->SetPipelineState(splatPso_.Get());

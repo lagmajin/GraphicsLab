@@ -1,4 +1,4 @@
-#include "vulkan_backend.h"
+﻿#include "vulkan_backend.h"
 #include "pngsave.h"
 #include <cstdio>
 #include <cstring>
@@ -128,7 +128,7 @@ bool VulkanRenderer::init(HWND hwnd, uint32_t w, uint32_t h) {
   // descriptors; a combined sampler at binding 3 left the sampler bound to
   // the UBO at binding 0 in SPIR-V and the atlas sampled near-black),
   // 5=scene triangles, 6=scene BVH.
-  VkDescriptorSetLayoutBinding db[7]{};
+  VkDescriptorSetLayoutBinding db[8]{};
   db[0].binding = 0; db[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; db[0].descriptorCount = 1;
   db[0].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_VERTEX_BIT;
   db[1].binding = 1; db[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; db[1].descriptorCount = 1;
@@ -143,13 +143,15 @@ bool VulkanRenderer::init(HWND hwnd, uint32_t w, uint32_t h) {
   db[5].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT; // scene triangles (t5)
   db[6].binding = 6; db[6].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; db[6].descriptorCount = 1;
   db[6].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT; // scene BVH (t6)
+  db[7].binding = 7; db[7].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; db[7].descriptorCount = 1;
+  db[7].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT; // photon grid u0/t7
   VkDescriptorSetLayoutCreateInfo dsl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  dsl.bindingCount = 7; dsl.pBindings = db;
+  dsl.bindingCount = 8; dsl.pBindings = db;
   VK_CHECK(vkCreateDescriptorSetLayout(dev_, &dsl, nullptr, &dsl_));
 
   VkDescriptorPoolSize dps[4]{
     {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFrames},
-    {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 * kFrames},
+    {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5 * kFrames},
     {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kFrames},
     {VK_DESCRIPTOR_TYPE_SAMPLER, kFrames}};
   VkDescriptorPoolCreateInfo dpc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
@@ -177,6 +179,29 @@ bool VulkanRenderer::init(HWND hwnd, uint32_t w, uint32_t h) {
     vkUpdateDescriptorSets(dev_, 3, wds, 0, nullptr);
   }
   if (!setSceneGeometry(nullptr, 0, nullptr, 0)) return false;
+
+  // Caustic photon grid (u7 shared by the photon and main passes).
+  {
+    VkBufferCreateInfo pb{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    pb.size = (VkDeviceSize)kPhotonCells * 16;
+    pb.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    pb.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    VK_CHECK(vkCreateBuffer(dev_, &pb, nullptr, &photonBuf_));
+    VkMemoryRequirements pmr{};
+    vkGetBufferMemoryRequirements(dev_, photonBuf_, &pmr);
+    VkMemoryAllocateInfo pmai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    pmai.allocationSize = pmr.size;
+    pmai.memoryTypeIndex = findMemory(pmr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    VK_CHECK(vkAllocateMemory(dev_, &pmai, nullptr, &photonMem_));
+    vkBindBufferMemory(dev_, photonBuf_, photonMem_, 0);
+    for (int i = 0; i < kFrames; ++i) {
+      VkDescriptorBufferInfo pdbi{photonBuf_, 0, pb.size};
+      VkWriteDescriptorSet pw{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+      pw.dstSet = descSets_[i]; pw.dstBinding = 7; pw.descriptorCount = 1;
+      pw.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; pw.pBufferInfo = &pdbi;
+      vkUpdateDescriptorSets(dev_, 1, &pw, 0, nullptr);
+    }
+  }
 
   VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
   pli.setLayoutCount = 1; pli.pSetLayouts = &dsl_;
@@ -386,6 +411,52 @@ bool VulkanRenderer::setSplatShaders(const std::vector<uint8_t>& vs, const std::
   return true;
 }
 
+bool VulkanRenderer::setPhotonShaders(const std::vector<uint8_t>& vs, const std::vector<uint8_t>& ps) {
+  vkDeviceWaitIdle(dev_);
+  VkShaderModuleCreateInfo smi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+  smi.codeSize = vs.size(); smi.pCode = reinterpret_cast<const uint32_t*>(vs.data());
+  VkShaderModule vsm = VK_NULL_HANDLE, psm = VK_NULL_HANDLE;
+  if (vkCreateShaderModule(dev_, &smi, nullptr, &vsm) != VK_SUCCESS) return false;
+  smi.codeSize = ps.size(); smi.pCode = reinterpret_cast<const uint32_t*>(ps.data());
+  if (vkCreateShaderModule(dev_, &smi, nullptr, &psm) != VK_SUCCESS) { vkDestroyShaderModule(dev_, vsm, nullptr); return false; }
+  VkPipelineShaderStageCreateInfo stages[2]{};
+  stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+  stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT; stages[0].module = vsm; stages[0].pName = "VSMain";
+  stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+  stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT; stages[1].module = psm; stages[1].pName = "PSPhoton";
+  VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+  VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+  ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+  VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+  vp.viewportCount = 1; vp.scissorCount = 1;
+  VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+  rs.polygonMode = VK_POLYGON_MODE_FILL; rs.cullMode = VK_CULL_MODE_NONE;
+  rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE; rs.lineWidth = 1.0f;
+  VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+  ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+  VkPipelineColorBlendAttachmentState cb{};
+  cb.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+  VkPipelineColorBlendStateCreateInfo cbs{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+  cbs.attachmentCount = 1; cbs.pAttachments = &cb;
+  VkDynamicState dynStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+  VkPipelineDynamicStateCreateInfo dyn{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+  dyn.dynamicStateCount = 2; dyn.pDynamicStates = dynStates;
+  VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+  gp.stageCount = 2; gp.pStages = stages;
+  gp.pVertexInputState = &vi; gp.pInputAssemblyState = &ia;
+  gp.pViewportState = &vp; gp.pRasterizationState = &rs; gp.pMultisampleState = &ms;
+  gp.pColorBlendState = &cbs; gp.pDynamicState = &dyn;
+  gp.layout = pipeLayout_; gp.renderPass = renderPass_; gp.subpass = 0;
+  VkPipeline pipe = VK_NULL_HANDLE;
+  VkResult r = vkCreateGraphicsPipelines(dev_, VK_NULL_HANDLE, 1, &gp, nullptr, &pipe);
+  vkDestroyShaderModule(dev_, vsm, nullptr);
+  vkDestroyShaderModule(dev_, psm, nullptr);
+  if (r != VK_SUCCESS) return false;
+  if (photonPipeline_) vkDestroyPipeline(dev_, photonPipeline_, nullptr);
+  photonPipeline_ = pipe;
+  return true;
+}
+
 void VulkanRenderer::resize(uint32_t w, uint32_t h) {
   if (w == 0 || h == 0 || (w == w_ && h == h_)) return;
   destroySwapchain();
@@ -428,11 +499,37 @@ void VulkanRenderer::draw(const Uniforms& u) {
   VkRenderPassBeginInfo rpbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
   rpbi.renderPass = renderPass_; rpbi.framebuffer = framebuffers_[imgIdx];
   rpbi.renderArea = {{0, 0}, {w_, h_}}; rpbi.clearValueCount = 1; rpbi.pClearValues = &clear;
+  if (photonPipeline_) {
+    // Clear the caustic photon grid, then make it writable by the photon pass.
+    vkCmdFillBuffer(cb, photonBuf_, 0, VK_WHOLE_SIZE, 0);
+    VkBufferMemoryBarrier fb{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+    fb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    fb.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    fb.srcQueueFamilyIndex = fb.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    fb.buffer = photonBuf_; fb.offset = 0; fb.size = VK_WHOLE_SIZE;
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                         0, 0, nullptr, 1, &fb, 0, nullptr);
+  }
   vkCmdBeginRenderPass(cb, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
-  vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
-  vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout_, 0, 1, &descSets_[slot], 0, nullptr);
   VkViewport vp2{0, (float)h_, (float)w_, -(float)h_, 0, 1};
   VkRect2D sc{{0, 0}, {w_, h_}};
+  if (photonPipeline_) {
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, photonPipeline_);
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout_, 0, 1, &descSets_[slot], 0, nullptr);
+    vkCmdSetViewport(cb, 0, 1, &vp2);
+    vkCmdSetScissor(cb, 0, 1, &sc);
+    vkCmdDraw(cb, 3, 1, 0, 0);
+    VkBufferMemoryBarrier rb{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+    rb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    rb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    rb.srcQueueFamilyIndex = rb.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    rb.buffer = photonBuf_; rb.offset = 0; rb.size = VK_WHOLE_SIZE;
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                         0, 0, nullptr, 1, &rb, 0, nullptr);
+  }
+  vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
+  vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout_, 0, 1, &descSets_[slot], 0, nullptr);
   vkCmdSetViewport(cb, 0, 1, &vp2);
   vkCmdSetScissor(cb, 0, 1, &sc);
   vkCmdDraw(cb, 3, 1, 0, 0);
@@ -739,6 +836,8 @@ void VulkanRenderer::shutdown() {
   if (atlasSampler_) vkDestroySampler(dev_, atlasSampler_, nullptr);
   if (atlasImg_) vkDestroyImage(dev_, atlasImg_, nullptr);
   if (atlasMem_) vkFreeMemory(dev_, atlasMem_, nullptr);
+  if (photonBuf_) vkDestroyBuffer(dev_, photonBuf_, nullptr);
+  if (photonMem_) vkFreeMemory(dev_, photonMem_, nullptr);
   if (sceneTriBuf_) vkDestroyBuffer(dev_, sceneTriBuf_, nullptr);
   if (sceneTriMem_) vkFreeMemory(dev_, sceneTriMem_, nullptr);
   if (sceneBvhBuf_) vkDestroyBuffer(dev_, sceneBvhBuf_, nullptr);
