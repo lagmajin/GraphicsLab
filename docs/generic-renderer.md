@@ -179,6 +179,14 @@ JSON の例。実装ではメッシュは外部アセット（glTF/OBJ/自前バ
   三角形で確認）。
   例: `scenes/gltf_still_life.json` は `still_life.json` の柱 box を
   `scenes/assets/cube.gltf`（TRS 付き立方体メッシュ）に置き換えたもの。
+- 複雑な検証シーンは `scenes/complex_showcase.json`。`tools/make_complex_scene.ps1`
+  がプロシージャルな glTF メッシュ（トーラス 2304 三角形、トーラスノット 4096、
+  UV 球 32x64 × 4、シリンダー × 2）と配置違いの `.gltf`（同一 `.bin` を共有し
+  TRS だけ変える）を `scenes/assets/` に生成し、15 オブジェクト・27,264 三角形
+  （BVH 16,383 節点、`scene_generated.bin` 約 3.8 MB）のシーンを作る。金属
+  （金/銅）、MaterialX の gem/stone/ground、セラミック、発光球、太陽 + 色付き
+  点光 2 つ + ambient、高さフォグ、薄レンズ DOF を含む。DX12/Vulkan の両方で
+  480x300・128 spp が 10 秒前後で完走し、画像も一致する。
 - 未対応: `.glb`、スパースアクセサ、スキニング、アニメーション、UV/テクスチャ、
   glTF マテリアルの自動取り込み（材質はシーン JSON 側で指定）、BVH の SAH
   構築やインスタンシング、GPU 上での構築。

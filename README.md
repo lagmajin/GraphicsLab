@@ -114,6 +114,14 @@ cbuffer Params : register(b0) {
 .\tools\gen_scene.ps1 -Scene scenes\gltf_still_life.json -Out shaders\examples\scene_generated.hlsl
 ```
 
+複雑なテストシーンは `scenes/complex_showcase.json`（15 オブジェクト、約 2.7 万三角形）です。`tools/make_complex_scene.ps1` がトーラス・トーラスノット・球・シリンダーの glTF を `scenes/assets/` に生成し、金属/セラミック/発光/MaterialX の材質、3 灯（太陽 + 色付き点光 2 つ）+ ambient、高さフォグ、DOF 付きカメラで構成しています。BVH・StructuredBuffer・大規模メッシュ経路の回帰確認に使えます。
+
+```powershell
+.\tools\make_complex_scene.ps1
+.\tools\validate_scene.ps1 -Path scenes\complex_showcase.json
+.\tools\gen_scene.ps1 -Scene scenes\complex_showcase.json -Out shaders\examples\scene_generated.hlsl
+```
+
 ## 共通シェーダーライブラリ (`shaders/lib/`)
 
 物理カメラ（薄レンズ被写界深度・EV100露出）、Rayleigh/Mie大気散乱、ボリューメトリック光条とスクリーンスペースのゴッドレイ、ブルーム、ACESトーンマップなどのポスト処理を、DXIL/SPIR-V両対応の再利用可能な `.hlsli` としてまとめています。関数一覧と組み込み手順は [shaders/lib/README.md](shaders/lib/README.md)、C++側の対応定数は `include/shaderlab/render_settings.h` を参照してください。

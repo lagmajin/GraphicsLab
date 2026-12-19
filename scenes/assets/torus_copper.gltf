@@ -1,0 +1,97 @@
+﻿{
+    "nodes":  [
+                  {
+                      "scale":  [
+                                    0.56,
+                                    0.56,
+                                    0.56
+                                ],
+                      "translation":  [
+                                          1.12,
+                                          1.26,
+                                          0.42
+                                      ],
+                      "rotation":  [
+                                       0.530126949177487,
+                                       0.1872291417220357,
+                                       0.12133300175010675,
+                                       0.81803971109727214
+                                   ],
+                      "name":  "torus_copper",
+                      "mesh":  0
+                  }
+              ],
+    "bufferViews":  [
+                        {
+                            "byteLength":  13824,
+                            "byteOffset":  0,
+                            "target":  34962,
+                            "buffer":  0
+                        },
+                        {
+                            "byteLength":  13824,
+                            "byteOffset":  13824,
+                            "target":  34962,
+                            "buffer":  0
+                        },
+                        {
+                            "byteLength":  27648,
+                            "byteOffset":  27648,
+                            "target":  34963,
+                            "buffer":  0
+                        }
+                    ],
+    "meshes":  [
+                   {
+                       "name":  "torus",
+                       "primitives":  [
+                                          {
+                                              "attributes":  {
+                                                                 "NORMAL":  1,
+                                                                 "POSITION":  0
+                                                             },
+                                              "indices":  2,
+                                              "mode":  4
+                                          }
+                                      ]
+                   }
+               ],
+    "asset":  {
+                  "version":  "2.0",
+                  "generator":  "ShaderLab tools/make_complex_scene.ps1"
+              },
+    "accessors":  [
+                      {
+                          "type":  "VEC3",
+                          "bufferView":  0,
+                          "count":  1152,
+                          "componentType":  5126
+                      },
+                      {
+                          "type":  "VEC3",
+                          "bufferView":  1,
+                          "count":  1152,
+                          "componentType":  5126
+                      },
+                      {
+                          "type":  "SCALAR",
+                          "bufferView":  2,
+                          "count":  6912,
+                          "componentType":  5125
+                      }
+                  ],
+    "scenes":  [
+                   {
+                       "nodes":  [
+                                     0
+                                 ]
+                   }
+               ],
+    "buffers":  [
+                    {
+                        "uri":  "torus.bin",
+                        "byteLength":  55296
+                    }
+                ],
+    "scene":  0
+}

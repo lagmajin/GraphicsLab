@@ -1,0 +1,97 @@
+﻿{
+    "nodes":  [
+                  {
+                      "scale":  [
+                                    0.5,
+                                    0.5,
+                                    0.5
+                                ],
+                      "translation":  [
+                                          0.18,
+                                          1.02,
+                                          0.78
+                                      ],
+                      "rotation":  [
+                                       0,
+                                       0,
+                                       0,
+                                       1
+                                   ],
+                      "name":  "sphere_gem",
+                      "mesh":  0
+                  }
+              ],
+    "bufferViews":  [
+                        {
+                            "byteLength":  25740,
+                            "byteOffset":  0,
+                            "target":  34962,
+                            "buffer":  0
+                        },
+                        {
+                            "byteLength":  25740,
+                            "byteOffset":  25740,
+                            "target":  34962,
+                            "buffer":  0
+                        },
+                        {
+                            "byteLength":  49152,
+                            "byteOffset":  51480,
+                            "target":  34963,
+                            "buffer":  0
+                        }
+                    ],
+    "meshes":  [
+                   {
+                       "name":  "uvsphere",
+                       "primitives":  [
+                                          {
+                                              "attributes":  {
+                                                                 "NORMAL":  1,
+                                                                 "POSITION":  0
+                                                             },
+                                              "indices":  2,
+                                              "mode":  4
+                                          }
+                                      ]
+                   }
+               ],
+    "asset":  {
+                  "version":  "2.0",
+                  "generator":  "ShaderLab tools/make_complex_scene.ps1"
+              },
+    "accessors":  [
+                      {
+                          "type":  "VEC3",
+                          "bufferView":  0,
+                          "count":  2145,
+                          "componentType":  5126
+                      },
+                      {
+                          "type":  "VEC3",
+                          "bufferView":  1,
+                          "count":  2145,
+                          "componentType":  5126
+                      },
+                      {
+                          "type":  "SCALAR",
+                          "bufferView":  2,
+                          "count":  12288,
+                          "componentType":  5125
+                      }
+                  ],
+    "scenes":  [
+                   {
+                       "nodes":  [
+                                     0
+                                 ]
+                   }
+               ],
+    "buffers":  [
+                    {
+                        "uri":  "uvsphere.bin",
+                        "byteLength":  100632
+                    }
+                ],
+    "scene":  0
+}

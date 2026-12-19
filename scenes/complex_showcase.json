@@ -1,0 +1,375 @@
+﻿{
+    "version":  1,
+    "units":  "meter",
+    "up":  [
+               0,
+               1,
+               0
+           ],
+    "camera":  {
+                   "position":  [
+                                    0,
+                                    1.55,
+                                    -6.3
+                                ],
+                   "target":  [
+                                  0,
+                                  1.25,
+                                  0.75
+                              ],
+                   "up":  [
+                              0,
+                              1,
+                              0
+                          ],
+                   "focalLengthMm":  42,
+                   "sensorHeightMm":  24,
+                   "fNumber":  2.4,
+                   "focusDistance":  6.9,
+                   "exposureEV100":  3.3,
+                   "exposureComp":  0,
+                   "shutterAngle":  180
+               },
+    "environment":  {
+                        "type":  "atmosphere",
+                        "rayleighScattering":  [
+                                                   5.8E-06,
+                                                   1.35E-05,
+                                                   3.31E-05
+                                               ],
+                        "mieScattering":  3.2E-06,
+                        "mieExtinction":  3.6E-06,
+                        "mieAnisotropy":  0.76,
+                        "sunDirection":  [
+                                             0.42,
+                                             0.3,
+                                             -0.82
+                                         ],
+                        "sunIntensity":  65,
+                        "steps":  24
+                    },
+    "materials":  {
+                      "gold":  {
+                                   "albedo":  [
+                                                  1,
+                                                  0.72,
+                                                  0.28
+                                              ],
+                                   "metal":  0.82,
+                                   "rough":  0.24,
+                                   "emission":  [
+                                                    0,
+                                                    0,
+                                                    0
+                                                ],
+                                   "emissionStrength":  0
+                               },
+                      "copper":  {
+                                     "albedo":  [
+                                                    0.95,
+                                                    0.42,
+                                                    0.17
+                                                ],
+                                     "metal":  0.6,
+                                     "rough":  0.26,
+                                     "emission":  [
+                                                      0,
+                                                      0,
+                                                      0
+                                                  ],
+                                     "emissionStrength":  0
+                                 },
+                      "gem":  {
+                                  "materialx":  "materials/gem.mtlx"
+                              },
+                      "stone":  {
+                                    "materialx":  "materials/stone.mtlx"
+                                },
+                      "ceramic":  {
+                                      "albedo":  [
+                                                     0.72,
+                                                     0.7,
+                                                     0.66
+                                                 ],
+                                      "metal":  0,
+                                      "rough":  0.28,
+                                      "emission":  [
+                                                       0,
+                                                       0,
+                                                       0
+                                                   ],
+                                      "emissionStrength":  0
+                                  },
+                      "backdrop":  {
+                                       "albedo":  [
+                                                      0.2,
+                                                      0.23,
+                                                      0.28
+                                                  ],
+                                       "metal":  0,
+                                       "rough":  0.65,
+                                       "emission":  [
+                                                        0,
+                                                        0,
+                                                        0
+                                                    ],
+                                       "emissionStrength":  0
+                                   },
+                      "ground":  {
+                                     "materialx":  "materials/ground.mtlx"
+                                 },
+                      "emissive_cyan":  {
+                                            "albedo":  [
+                                                           0,
+                                                           0,
+                                                           0
+                                                       ],
+                                            "metal":  0,
+                                            "rough":  1,
+                                            "emission":  [
+                                                             0.25,
+                                                             0.85,
+                                                             1
+                                                         ],
+                                            "emissionStrength":  14
+                                        },
+                      "emissive_amber":  {
+                                             "albedo":  [
+                                                            0,
+                                                            0,
+                                                            0
+                                                        ],
+                                             "metal":  0,
+                                             "rough":  1,
+                                             "emission":  [
+                                                              1,
+                                                              0.45,
+                                                              0.12
+                                                          ],
+                                             "emissionStrength":  12
+                                         }
+                  },
+    "objects":  [
+                    {
+                        "name":  "knot_gold",
+                        "type":  "mesh",
+                        "asset":  "assets/knot_gold.gltf",
+                        "material":  "gold"
+                    },
+                    {
+                        "name":  "torus_copper",
+                        "type":  "mesh",
+                        "asset":  "assets/torus_copper.gltf",
+                        "material":  "copper"
+                    },
+                    {
+                        "name":  "sphere_gem",
+                        "type":  "mesh",
+                        "asset":  "assets/sphere_gem.gltf",
+                        "material":  "gem"
+                    },
+                    {
+                        "name":  "sphere_stone",
+                        "type":  "mesh",
+                        "asset":  "assets/sphere_stone.gltf",
+                        "material":  "stone"
+                    },
+                    {
+                        "name":  "column_left",
+                        "type":  "mesh",
+                        "asset":  "assets/column_left.gltf",
+                        "material":  "ceramic"
+                    },
+                    {
+                        "name":  "column_right",
+                        "type":  "mesh",
+                        "asset":  "assets/column_right.gltf",
+                        "material":  "ceramic"
+                    },
+                    {
+                        "name":  "lamp_cyan",
+                        "type":  "mesh",
+                        "asset":  "assets/lamp_cyan.gltf",
+                        "material":  "emissive_cyan"
+                    },
+                    {
+                        "name":  "lamp_amber",
+                        "type":  "mesh",
+                        "asset":  "assets/lamp_amber.gltf",
+                        "material":  "emissive_amber"
+                    },
+                    {
+                        "name":  "orb_emissive",
+                        "type":  "mesh",
+                        "asset":  "assets/orb_emissive.gltf",
+                        "material":  "emissive_cyan"
+                    },
+                    {
+                        "name":  "pedestal",
+                        "type":  "box",
+                        "center":  [
+                                       0,
+                                       0.25,
+                                       0.55
+                                   ],
+                        "size":  [
+                                     3.9,
+                                     0.5,
+                                     2.1
+                                 ],
+                        "material":  "stone"
+                    },
+                    {
+                        "name":  "bench_left",
+                        "type":  "box",
+                        "center":  [
+                                       -3.35,
+                                       0.35,
+                                       1.95
+                                   ],
+                        "size":  [
+                                     1.15,
+                                     0.7,
+                                     1.05
+                                 ],
+                        "material":  "backdrop"
+                    },
+                    {
+                        "name":  "plinth_right",
+                        "type":  "box",
+                        "center":  [
+                                       3.2,
+                                       0.6,
+                                       2.15
+                                   ],
+                        "size":  [
+                                     0.85,
+                                     1.2,
+                                     0.85
+                                 ],
+                        "material":  "backdrop"
+                    },
+                    {
+                        "name":  "key_sphere",
+                        "type":  "sphere",
+                        "center":  [
+                                       -0.35,
+                                       0.84,
+                                       0.02
+                                   ],
+                        "radius":  0.34,
+                        "material":  "copper"
+                    },
+                    {
+                        "name":  "floor",
+                        "type":  "plane",
+                        "center":  [
+                                       0,
+                                       0,
+                                       0
+                                   ],
+                        "normal":  [
+                                       0,
+                                       1,
+                                       0
+                                   ],
+                        "size":  [
+                                     100,
+                                     100
+                                 ],
+                        "material":  "ground"
+                    },
+                    {
+                        "name":  "backdrop",
+                        "type":  "plane",
+                        "center":  [
+                                       0,
+                                       5,
+                                       3.6
+                                   ],
+                        "normal":  [
+                                       0,
+                                       0,
+                                       -1
+                                   ],
+                        "size":  [
+                                     30,
+                                     12
+                                 ],
+                        "material":  "backdrop"
+                    }
+                ],
+    "lights":  [
+                   {
+                       "type":  "sun",
+                       "direction":  [
+                                         0.42,
+                                         0.3,
+                                         -0.82
+                                     ],
+                       "color":  [
+                                     1,
+                                     0.96,
+                                     0.9
+                                 ],
+                       "intensity":  55,
+                       "angularRadius":  0.006
+                   },
+                   {
+                       "type":  "point",
+                       "position":  [
+                                        -1.75,
+                                        2.35,
+                                        0.15
+                                    ],
+                       "color":  [
+                                     0.3,
+                                     0.7,
+                                     1
+                                 ],
+                       "intensity":  28,
+                       "radius":  0
+                   },
+                   {
+                       "type":  "point",
+                       "position":  [
+                                        1.85,
+                                        1.95,
+                                        0.05
+                                    ],
+                       "color":  [
+                                     1,
+                                     0.52,
+                                     0.22
+                                 ],
+                       "intensity":  22,
+                       "radius":  0
+                   },
+                   {
+                       "type":  "ambient",
+                       "color":  [
+                                     0.05,
+                                     0.07,
+                                     0.12
+                                 ],
+                       "intensity":  1
+                   }
+               ],
+    "volume":  {
+                   "type":  "height_fog",
+                   "density":  0.01,
+                   "extinctionScale":  1.3,
+                   "heightScale":  2.4,
+                   "anisotropy":  0.58,
+                   "color":  [
+                                 1,
+                                 1,
+                                 1
+                             ]
+               },
+    "animation":  {
+                      "fps":  24,
+                      "duration":  0.0,
+                      "time":  0.0
+                  }
+}
