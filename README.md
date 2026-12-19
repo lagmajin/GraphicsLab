@@ -100,6 +100,13 @@ cbuffer Params : register(b0) {
 
 31 は PBR 材質、太陽の円盤 NEE（4 標本）、点光（inverse-square + 影）、ambient、大気の空、高さフォグ（カメラ in-scatter + 光/バウンスの解析 transmittance）、128 spp/8 バウンス。メッシュ/UV/テクスチャ、面積ライト、光経路のボリューム in-scatter/多重散乱、デノイズ/時間蓄積は未実装。生成物は再生成が必要なので、JSON を編集したら `gen_scene.ps1` を再実行してください。
 
+材質は JSON のインライン値のほか、`"materialx": "materials/copper.mtlx"` で MaterialX の `standard_surface` / `open_pbr_surface` / `gltf_pbr` を参照できます（パスはシーン JSON からの相対。定数と `constant`/`multiply`/`add`/`mix`/`clamp`/`convert` のノードグラフに対応、未対応入力は警告）。例は `scenes/mtlx_still_life.json`、変換ツールは `tools/mtlx_material.ps1`、MaterialX と Filament の参照整理は [docs/materialx-filament.md](docs/materialx-filament.md) を参照してください。
+
+```powershell
+.\tools\validate_scene.ps1 -Path scenes\mtlx_still_life.json
+.\tools\gen_scene.ps1 -Scene scenes\mtlx_still_life.json -Out shaders\examples\scene_generated.hlsl
+```
+
 ## 共通シェーダーライブラリ (`shaders/lib/`)
 
 物理カメラ（薄レンズ被写界深度・EV100露出）、Rayleigh/Mie大気散乱、ボリューメトリック光条とスクリーンスペースのゴッドレイ、ブルーム、ACESトーンマップなどのポスト処理を、DXIL/SPIR-V両対応の再利用可能な `.hlsli` としてまとめています。関数一覧と組み込み手順は [shaders/lib/README.md](shaders/lib/README.md)、C++側の対応定数は `include/shaderlab/render_settings.h` を参照してください。

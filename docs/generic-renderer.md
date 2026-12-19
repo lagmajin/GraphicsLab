@@ -155,6 +155,23 @@ JSON の例。実装ではメッシュは外部アセット（glTF/OBJ/自前バ
 範囲/強度）、`area`（矩形/球、将来）、`ambient`/環境。ボリュームは
 `height_fog`、`uniform`、`texture`（VDB/3D texture、将来）。
 
+## 材質入力（MaterialX）と Filament の参照
+
+- 材質はインライン JSON に加えて `"materialx": "materials/xxx.mtlx"` を受け付ける。
+  パスはシーン JSON からの相対。`tools/mtlx_material.ps1` が `standard_surface` /
+  `open_pbr_surface` / `gltf_pbr` と、定数・`multiply`/`add`/`mix`/`clamp`/`convert`
+  のノードグラフを評価して `albedo`/`metal`/`rough`/`emission`/`emissionStrength` に
+  変換する。現行スキーマで表せない入力（IOR、transmission、coat、sheen など）は
+  無視してバリデータが WARN を出す。JSON 側の値は MaterialX の値を上書きできる。
+- 例: `scenes/mtlx_still_life.json` と `scenes/materials/*.mtlx`。
+  検証は `tools/validate_scene.ps1`、生成は `tools/gen_scene.ps1`。
+- MaterialX は材質データ/シェーディングモデルの参照、Filament はリアルタイム
+  描画（PBR パラメータ、マテリアルバリアント、フレーム構成、トーンマップ）の
+  参照として使う。どちらも中核のパストレース/ボリューム/物理カメラの参照では
+  ない。詳細と対応表は `docs/materialx-filament.md`。
+- その他の参照・流用候補（cgltf、pbrt-v4、Mitsuba 3、tinybvh、FidelityFX、OpenVDB、
+  Falcor など）とライセンス/優先度は `docs/reference-libraries.md`。
+
 ## 実装の段階（4本柱を優先）
 
 スキーマ/バリデータは済。ローダと汎用パストレースを並行で進め、以下は

@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<materialx version="1.38" colorspace="lin_rec709">
+  <!-- Copper: standard_surface reading a constant from a nodegraph. -->
+  <nodegraph name="NG_copper">
+    <constant name="base_rgb" type="color3">
+      <input name="value" type="color3" value="0.95, 0.42, 0.17" />
+    </constant>
+    <output name="out_base" type="color3" nodename="base_rgb" />
+  </nodegraph>
+  <standard_surface name="SR_copper" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="NG_copper" output="out_base" />
+    <input name="metalness" type="float" value="0.9" />
+    <input name="specular_roughness" type="float" value="0.045" />
+  </standard_surface>
+  <surfacematerial name="copper" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_copper" />
+  </surfacematerial>
+</materialx>

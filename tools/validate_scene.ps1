@@ -54,17 +54,45 @@ if ($null -eq $env) { Add-Error "missing environment" } else {
   if (-not (Assert-Vec3 $env.sunDirection "environment.sunDirection")) { }
 }
 
+$sceneDir = Split-Path -Parent (Resolve-Path -LiteralPath $Path).Path
+$mtlxTool = Join-Path $PSScriptRoot "mtlx_material.ps1"
+
+function Resolve-ValidatedMaterial($m, [string]$label) {
+  $fields = @{}
+  if ($null -ne $m.materialx) {
+    $rel = [string]$m.materialx
+    $mxPath = Join-Path $sceneDir $rel
+    if (-not (Test-Path -LiteralPath $mxPath)) {
+      Add-Error "${label}.materialx: file not found: $rel"
+    } else {
+      try {
+        $mx = & $mtlxTool -Path $mxPath -Object
+        foreach ($w in @($mx.warnings)) { if ($w) { Add-Warning "${label}.materialx ($rel): $w" } }
+        foreach ($f in @("albedo","metal","rough","emission","emissionStrength")) { $fields[$f] = $mx.$f }
+      } catch {
+        Add-Error "${label}.materialx: $($_.Exception.Message)"
+      }
+    }
+  }
+  foreach ($f in @("albedo","metal","rough","emission","emissionStrength")) {
+    $prop = $m.PSObject.Properties[$f]
+    if ($null -ne $prop -and $null -ne $prop.Value) { $fields[$f] = $prop.Value }
+  }
+  return $fields
+}
+
 if ($null -eq $scene.materials) { Add-Error "missing materials" } else {
   foreach ($prop in $scene.materials.PSObject.Properties) {
     $m = $prop.Value
     $label = "material.$($prop.Name)"
+    $fields = Resolve-ValidatedMaterial $m $label
     foreach ($f in @("albedo","metal","rough","emission","emissionStrength")) {
-      if ($null -eq $m.$f) { Add-Error "${label}.${f}: missing" }
+      if (-not $fields.ContainsKey($f) -or $null -eq $fields[$f]) { Add-Error "${label}.${f}: missing" }
     }
-    if (-not (Assert-Vec3 $m.albedo "$label.albedo")) { }
-    if (-not (Assert-Vec3 $m.emission "$label.emission")) { }
-    if ($null -ne $m.metal -and ([double]$m.metal -lt 0 -or [double]$m.metal -gt 1)) { Add-Error "$label.metal must be 0..1" }
-    if ($null -ne $m.rough -and ([double]$m.rough -lt 0 -or [double]$m.rough -gt 1)) { Add-Error "$label.rough must be 0..1" }
+    if ($null -ne $fields.albedo) { if (-not (Assert-Vec3 $fields.albedo "$label.albedo")) { } }
+    if ($null -ne $fields.emission) { if (-not (Assert-Vec3 $fields.emission "$label.emission")) { } }
+    if ($null -ne $fields.metal -and ([double]$fields.metal -lt 0 -or [double]$fields.metal -gt 1)) { Add-Error "$label.metal must be 0..1" }
+    if ($null -ne $fields.rough -and ([double]$fields.rough -lt 0 -or [double]$fields.rough -gt 1)) { Add-Error "$label.rough must be 0..1" }
   }
 }
 

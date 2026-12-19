@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709">
+  <!-- Glossy ground: OpenPBR surface with default emission. -->
+  <open_pbr_surface name="SR_ground" type="surfaceshader">
+    <input name="base_color" type="color3" value="0.038, 0.033, 0.028" />
+    <input name="base_metalness" type="float" value="0.0" />
+    <input name="specular_roughness" type="float" value="0.055" />
+  </open_pbr_surface>
+  <surfacematerial name="ground" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_ground" />
+  </surfacematerial>
+</materialx>

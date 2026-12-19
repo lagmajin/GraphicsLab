@@ -22,6 +22,38 @@ function F1($v) { return (Num $v) }
 
 if (-not (Test-Path -LiteralPath $Scene)) { throw "scene not found: $Scene" }
 $root = Get-Content -LiteralPath $Scene -Raw | ConvertFrom-Json
+$sceneDir = Split-Path -Parent (Resolve-Path -LiteralPath $Scene).Path
+$mtlxTool = Join-Path $PSScriptRoot "mtlx_material.ps1"
+
+function Get-MaterialValue($m, [string]$name) {
+  $prop = $m.PSObject.Properties[$name]
+  if ($null -eq $prop) { return $null }
+  return $prop.Value
+}
+
+function Resolve-SceneMaterial($m, [string]$name) {
+  $resolved = @{}
+  if ($null -ne (Get-MaterialValue $m "materialx")) {
+    $rel = [string](Get-MaterialValue $m "materialx")
+    $mxPath = Join-Path $sceneDir $rel
+    if (-not (Test-Path -LiteralPath $mxPath)) { throw "material '$name': materialx file not found: $rel (resolved to $mxPath)" }
+    $mx = & $mtlxTool -Path $mxPath -Object
+    foreach ($w in @($mx.warnings)) { if ($w) { Write-Host "WARN  material.$name ($rel): $w" } }
+    foreach ($f in @("albedo", "metal", "rough", "emission", "emissionStrength")) {
+      $resolved[$f] = $mx.$f
+    }
+  }
+  foreach ($f in @("albedo", "metal", "rough", "emission", "emissionStrength")) {
+    $v = Get-MaterialValue $m $f
+    if ($null -ne $v) { $resolved[$f] = $v }
+  }
+  foreach ($f in @("albedo", "metal", "rough", "emission", "emissionStrength")) {
+    if (-not $resolved.ContainsKey($f) -or $null -eq $resolved[$f]) {
+      throw "material '$name': missing '$f' (set it inline or provide a materialx surfaceshader)"
+    }
+  }
+  return $resolved
+}
 
 $objectTypeMap = @{ "sphere" = 0; "box" = 1; "plane" = 2 }
 $lightTypeMap = @{ "sun" = 0; "point" = 1; "ambient" = 2 }
@@ -48,7 +80,7 @@ foreach ($o in @($root.objects)) {
 
 $materialLines = New-Object System.Collections.Generic.List[string]
 foreach ($p in $root.materials.PSObject.Properties) {
-  $m = $p.Value
+  $m = Resolve-SceneMaterial $p.Value $p.Name
   $materialLines.Add("  { $(F3 $m.albedo), $(Num $m.metal), $(Num $m.rough), $(F3 $m.emission), $(Num $m.emissionStrength) }")
 }
 
