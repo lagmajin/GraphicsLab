@@ -21,17 +21,17 @@ function Get-GltfBuffer([int]$index) {
   if ($uri.StartsWith("data:")) {
     $comma = $uri.IndexOf(',')
     if ($comma -lt 0) { throw "invalid data URI in glTF buffer $index" }
-    return [Convert]::FromBase64String($uri.Substring($comma + 1))
+    return , ([Convert]::FromBase64String($uri.Substring($comma + 1)))
   }
   $p = Join-Path $dir $uri
   if (-not (Test-Path -LiteralPath $p)) { throw "glTF buffer file not found: $uri" }
-  return [IO.File]::ReadAllBytes($p)
+  return , ([IO.File]::ReadAllBytes($p))
 }
 
 $script:Buffers = @{}
 function Get-BufferBytes([int]$index) {
   if (-not $script:Buffers.ContainsKey($index)) { $script:Buffers[$index] = Get-GltfBuffer $index }
-  return $script:Buffers[$index]
+  return , $script:Buffers[$index]
 }
 
 function Read-GltfAccessor([int]$index) {
@@ -72,7 +72,7 @@ function Read-GltfAccessor([int]$index) {
     }
     if ($comps -eq 1) { $result.Add([double]$compsOut[0]) } else { $result.Add([double[]]$compsOut) }
   }
-  return $result.ToArray()
+  return , $result.ToArray()
 }
 
 function New-Identity4 {

@@ -14,6 +14,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <memory>
 #include <set>
 #include <utility>
@@ -377,6 +378,9 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     for (auto& c : cands) if (fs::exists(c)) { splatPath = c.lexically_normal().string(); break; }
   }
 
+  // Generated geometry binary sits next to scene_generated.hlsl (shader dir).
+  const std::string sceneBinPath = (fs::path(shaderPath).parent_path() / "scene_generated.bin").string();
+
   // Watch the shader, splat pass and their recursively included files, even
   // when a previous compile failed. Resolving timestamps independently also
   // catches edits to an include that predates the primary shader.
@@ -396,6 +400,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
   };
   auto tryCompileAndSet = [&]() -> bool {
     watch(shaderPath);
+    watch(sceneBinPath);
     if (!splatPath.empty()) watch(splatPath);
     traceLog("compile start");
     fs::remove(vsOut); fs::remove(psOut);
@@ -432,6 +437,26 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     if (!renderer->setShaders(vs, ps)) {
       SetWindowTextA(g_hwnd, "ShaderLab pipeline create failed (check log)");
       return false;
+    }
+    {
+      // scene_generated.bin: "SLM1" magic, u32 version=1, triangleCount, bvhNodeCount,
+      // then triangleCount * 112-byte records and bvhNodeCount * 48-byte records.
+      auto bin = readFile(sceneBinPath);
+      bool applied = false;
+      if (bin.size() >= 16 && memcmp(bin.data(), "SLM1", 4) == 0) {
+        uint32_t ver = 0, triCount = 0, bvhCount = 0;
+        memcpy(&ver, bin.data() + 4, 4);
+        memcpy(&triCount, bin.data() + 8, 4);
+        memcpy(&bvhCount, bin.data() + 12, 4);
+        const uint64_t need = 16ull + (uint64_t)triCount * kSceneTriangleStride +
+                              (uint64_t)bvhCount * kSceneBvhNodeStride;
+        if (ver == 1 && bin.size() >= need) {
+          applied = renderer->setSceneGeometry(
+              bin.data() + 16, triCount,
+              bin.data() + 16 + (size_t)triCount * kSceneTriangleStride, bvhCount);
+        }
+      }
+      if (!applied) { std::string m = "scene geometry not applied: " + sceneBinPath; traceLog(m.c_str()); }
     }
     frameDirty = true;
     if (splats && !renderer->setSplatShaders(readFile(svs), readFile(sps), SandSim::W * SandSim::H)) {

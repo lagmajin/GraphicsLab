@@ -160,6 +160,7 @@ float hitAabb(float3 ro, float3 invRd, float3 bmin, float3 bmax) {
 }
 
 // Iterative BVH traversal (stack depth is bounded by the balanced build in gen_scene.ps1).
+// Children are visited near-to-far so the closest hit shrinks the active interval early.
 float hitBvh(float3 ro, float3 rd, float3 invRd, float maxT, out int triIndex, out float3 tn) {
   triIndex = -1;
   tn = float3(0, 1, 0);
@@ -167,16 +168,20 @@ float hitBvh(float3 ro, float3 rd, float3 invRd, float maxT, out int triIndex, o
   return -1.0;
 #else
   float best = maxT;
-  int stack[64];
+  GenBvhNode root = loadGenBvhNode(0);
+  float rootT = hitAabb(ro, invRd, root.bmin, root.bmax);
+  if (rootT > best) return -1.0;
+  int stackNode[64];
+  float stackT[64];
   int sp = 0;
-  stack[sp++] = 0;
+  stackNode[sp] = 0; stackT[sp] = rootT; sp++;
   [loop] while (sp > 0) {
-    int ni = stack[--sp];
-    GenBvhNode node = g_bvh[ni];
-    if (hitAabb(ro, invRd, node.bmin, node.bmax) > best) continue;
+    sp--;
+    if (stackT[sp] > best) continue;
+    GenBvhNode node = loadGenBvhNode(stackNode[sp]);
     if (node.count > 0) {
       [loop] for (int i = 0; i < node.count; ++i) {
-        GenTriangle tri = g_triangles[node.first + i];
+        GenTriangle tri = loadGenTriangle(node.first + i);
         float3 n;
         float t = hitTriangle(ro, rd, tri, n);
         if (t > 0.0 && t < best) {
@@ -184,8 +189,23 @@ float hitBvh(float3 ro, float3 rd, float3 invRd, float maxT, out int triIndex, o
         }
       }
     } else {
-      if (node.left >= 0) stack[sp++] = node.left;
-      if (node.right >= 0) stack[sp++] = node.right;
+      float tl = 1e30;
+      float tr = 1e30;
+      if (node.left >= 0) {
+        GenBvhNode ln = loadGenBvhNode(node.left);
+        tl = hitAabb(ro, invRd, ln.bmin, ln.bmax);
+      }
+      if (node.right >= 0) {
+        GenBvhNode rn = loadGenBvhNode(node.right);
+        tr = hitAabb(ro, invRd, rn.bmin, rn.bmax);
+      }
+      if (tl <= tr) {
+        if (tr < best) { stackNode[sp] = node.right; stackT[sp] = tr; sp++; }
+        if (tl < best) { stackNode[sp] = node.left; stackT[sp] = tl; sp++; }
+      } else {
+        if (tl < best) { stackNode[sp] = node.left; stackT[sp] = tl; sp++; }
+        if (tr < best) { stackNode[sp] = node.right; stackT[sp] = tr; sp++; }
+      }
     }
   }
   return triIndex >= 0 ? best : -1.0;
@@ -219,7 +239,7 @@ Hit traceScene(float3 ro, float3 rd, float time) {
   float3 tn;
   float tt = hitBvh(ro, rd, invRd, h.t, triIndex, tn);
   if (triIndex >= 0 && tt > 0.0 && tt < h.t) {
-    GenTriangle tri = g_triangles[triIndex];
+    GenTriangle tri = loadGenTriangle(triIndex);
     h.t = tt; h.object = GEN_OBJECT_COUNT + triIndex; h.material = tri.material; h.p = ro + rd * tt; h.n = tn;
   }
   return h;

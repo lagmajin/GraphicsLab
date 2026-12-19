@@ -57,6 +57,6 @@ ShaderLab の 4 本柱（シェーディング / ボリューム / レイトレ�
 1. `cgltf` で glTF シーンを取り込み、`scenes/` の sphere/box/plane を
    メッシュ/UV/テクスチャへ拡張する。
 2. 31 のヘッドレス出力に OpenEXR 保存を足し、OIDN か自前デノイザで比較する。
-3. 三角形/BVH を StructuredBuffer に移し、~64 KB 定数上限を外して大規模メッシュと tinybvh 由来の構築最適化を扱う。
+3. 三角形/BVH は StructuredBuffer（`scene_generated.bin`、t5/t6）化済み。次に tinybvh 由来の SAH/HLBVH 構築と大規模メッシュのメモリ/走査性能を扱う。
 4. FidelityFX Denoiser を HLSL のまま 31 の低 spp 出力へ適用し、
    DX12/Vulkan パリティを確認する。

@@ -32,7 +32,7 @@
 3. **レイトレーシング**: パストレース（NEE/MIS/RR/バウンス）と DXR/ソフトウェア、BVH/BLAS/TLAS、適応サンプリング/デノイズ/時間蓄積。指標: spp 収束、DX12/Vulkan パリティ、決定性、性能/メモリ。
 4. **物理カメラ**: 薄レンズ/DOF、焦点距離/センサ/FOV、F値/焦点距離、EV100/露出補正、シャッター/モーションブラー、画素/アスペクト/フォーマット。指標: 被写界深度/ボケの形状、露出/EV100 の変換、FOV/アスペクト、シャッター/モーションの再現。
 
-現在の状態: 28/30 は物理カメラ + 大気/フォグ + パストレースの参照、27 は DXR のオフライン経路追跡の参照。30 は高さフォグのカメラ in-scatter/光・バウンス transmittance まで。未着手/弱いのは、メッシュ/UV/テクスチャ、面積ライト、光経路のボリューム in-scatter/多重散乱、デノイズ/時間蓄積、リアルタイムの低 spp、汎用ローダ/BVH の実装。
+現在の状態: 28/30 は物理カメラ + 大気/フォグ + パストレースの参照、27 は DXR のオフライン経路追跡の参照。30 は高さフォグのカメラ in-scatter/光・バウンス transmittance まで。未着手/弱いのは、メッシュ/UV/テクスチャ（取り込みは簡易プロトタイプ）、面積ライト、光経路のボリューム in-scatter/多重散乱、デノイズ/時間蓄積、リアルタイムの低 spp、汎用ローダ/BVH（BVH は簡易プロトタイプ）の実装。
 
 ## レイヤ
 
@@ -162,20 +162,26 @@ JSON の例。実装ではメッシュは外部アセット（glTF/OBJ/自前バ
   ノード階層（matrix または TRS）、`TRIANGLES` プリミティブ、
   POSITION/NORMAL/indices を読み、ワールド座標の三角形へ展開する。
   法線は逆転置行列で変換し、NORMAL が無ければ面法線を生成する。
-- `tools/gen_scene.ps1` は三角形を `GenTriangle g_triangles[]` として生成し、
-  重心ソートの median split で BVH（`GenBvhNode g_bvh[]`、葉は最大4三角形、
-  各節点の bbox は union）を構築する。`31_generic_path.hlsl` は AABB スラブ
-  テスト + 固定長スタック（64）の反復 BVH 走査で Möller–Trumbore 交差と
-  重心補間法線を行う。BVH と総当たりの出力はピクセル一致する。
+- `tools/gen_scene.ps1` は重心ソートの median split で BVH（葉は最大4三角形、
+  各節点の bbox は union）を構築し、三角形を葉順に並べ替える。生成物は
+  `scene_generated.hlsl`（オブジェクト/材質/ライトの定数とバッファ宣言）と
+  同じ場所の `scene_generated.bin` の2つ。バイナリは `SLM1` ヘッダ +
+  三角形（112 バイト）+ BVH 節点（48 バイト）で、レコード内は `float4`/`int4`
+  のみにして DXIL と SPIR-V のレイアウトを一致させている。64 KB の静的
+  グローバル定数データ上限はなく、数千三角形でも扱える。
+- アプリ（`src/main.cpp`）はシェーダー横の `scene_generated.bin` を読み、
+  `IRenderer::setSceneGeometry` で GPU バッファへアップロードする。DX12 は
+  ルートシグネチャの SRV `t5`（三角形）/`t6`（BVH）、Vulkan はバインディング
+  5/6 の storage buffer に割り当てる（未ロード時はダミー 1 要素をバインド）。
+  `31_generic_path.hlsl` は AABB スラブテスト + 固定長スタック（64）の反復
+  BVH 走査（子は near-to-far）で Möller–Trumbore 交差と重心補間法線を行う。
+  BVH と総当たりの出力はピクセル一致する（DX12/Vulkan とも 1280・5120
+  三角形で確認）。
   例: `scenes/gltf_still_life.json` は `still_life.json` の柱 box を
   `scenes/assets/cube.gltf`（TRS 付き立方体メッシュ）に置き換えたもの。
-- 注意: 三角形・BVH はシェーダー内の静的グローバル配列として埋め込むため、
-  DXIL のグローバル定数データ上限（約 64 KB）に当たる。現在のレイアウトでは
-  合計およそ 480 三角形まで（`validate_scene.ps1` / `gen_scene.ps1` が超過を
-  エラーにする）。それを超えるメッシュは StructuredBuffer への移行が必要。
 - 未対応: `.glb`、スパースアクセサ、スキニング、アニメーション、UV/テクスチャ、
-  glTF マテリアルの自動取り込み（材質はシーン JSON 側で指定）、大規模メッシュ
-  向けの GPU バッファ化。
+  glTF マテリアルの自動取り込み（材質はシーン JSON 側で指定）、BVH の SAH
+  構築やインスタンシング、GPU 上での構築。
 
 ## 材質入力（MaterialX）と Filament の参照
 

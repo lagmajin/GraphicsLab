@@ -126,8 +126,9 @@ bool VulkanRenderer::init(HWND hwnd, uint32_t w, uint32_t h) {
   // descriptor layout: 0=UBO, 1=sand grid, 2=grain instances, 3=atlas sampled
   // image, 4=atlas sampler (dxc SPIR-V emits texture/sampler as separate
   // descriptors; a combined sampler at binding 3 left the sampler bound to
-  // the UBO at binding 0 in SPIR-V and the atlas sampled near-black).
-  VkDescriptorSetLayoutBinding db[5]{};
+  // the UBO at binding 0 in SPIR-V and the atlas sampled near-black),
+  // 5=scene triangles, 6=scene BVH.
+  VkDescriptorSetLayoutBinding db[7]{};
   db[0].binding = 0; db[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; db[0].descriptorCount = 1;
   db[0].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_VERTEX_BIT;
   db[1].binding = 1; db[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; db[1].descriptorCount = 1;
@@ -138,13 +139,17 @@ bool VulkanRenderer::init(HWND hwnd, uint32_t w, uint32_t h) {
   db[3].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT; // grain atlas sampled in PS
   db[4].binding = 4; db[4].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER; db[4].descriptorCount = 1;
   db[4].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT; // SandSamp register(s4)
+  db[5].binding = 5; db[5].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; db[5].descriptorCount = 1;
+  db[5].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT; // scene triangles (t5)
+  db[6].binding = 6; db[6].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; db[6].descriptorCount = 1;
+  db[6].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT; // scene BVH (t6)
   VkDescriptorSetLayoutCreateInfo dsl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  dsl.bindingCount = 5; dsl.pBindings = db;
+  dsl.bindingCount = 7; dsl.pBindings = db;
   VK_CHECK(vkCreateDescriptorSetLayout(dev_, &dsl, nullptr, &dsl_));
 
   VkDescriptorPoolSize dps[4]{
     {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFrames},
-    {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * kFrames},
+    {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 * kFrames},
     {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kFrames},
     {VK_DESCRIPTOR_TYPE_SAMPLER, kFrames}};
   VkDescriptorPoolCreateInfo dpc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
@@ -171,6 +176,7 @@ bool VulkanRenderer::init(HWND hwnd, uint32_t w, uint32_t h) {
     wds[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; wds[2].pBufferInfo = &idbi;
     vkUpdateDescriptorSets(dev_, 3, wds, 0, nullptr);
   }
+  if (!setSceneGeometry(nullptr, 0, nullptr, 0)) return false;
 
   VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
   pli.setLayoutCount = 1; pli.pSetLayouts = &dsl_;
@@ -641,6 +647,72 @@ bool VulkanRenderer::setAtlasTexture(const uint8_t* data, int w, int h, int mips
   return true;
 }
 
+bool VulkanRenderer::setSceneGeometry(const uint8_t* triangles, uint32_t triangleCount,
+                                      const uint8_t* bvh, uint32_t bvhNodeCount) {
+  if (!dev_) return false;
+  vkDeviceWaitIdle(dev_);
+  auto makeBuf = [&](const void* data, uint32_t count, uint32_t stride,
+                     VkBuffer& outBuf, VkDeviceMemory& outMem) -> bool {
+    const uint32_t elems = count > 0 ? count : 1;
+    const VkDeviceSize bytes = (VkDeviceSize)elems * stride;
+    VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bci.size = bytes; bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    VkBuffer buf = VK_NULL_HANDLE;
+    if (vkCreateBuffer(dev_, &bci, nullptr, &buf) != VK_SUCCESS) return false;
+    VkMemoryRequirements mr{};
+    vkGetBufferMemoryRequirements(dev_, buf, &mr);
+    VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    mai.allocationSize = mr.size;
+    mai.memoryTypeIndex = findMemory(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    VkDeviceMemory mem = VK_NULL_HANDLE;
+    if (mai.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(dev_, &mai, nullptr, &mem) != VK_SUCCESS) {
+      vkDestroyBuffer(dev_, buf, nullptr);
+      return false;
+    }
+    if (vkBindBufferMemory(dev_, buf, mem, 0) != VK_SUCCESS) {
+      vkFreeMemory(dev_, mem, nullptr); vkDestroyBuffer(dev_, buf, nullptr); return false;
+    }
+    void* mapped = nullptr;
+    if (vkMapMemory(dev_, mem, 0, bytes, 0, &mapped) != VK_SUCCESS) {
+      vkFreeMemory(dev_, mem, nullptr); vkDestroyBuffer(dev_, buf, nullptr); return false;
+    }
+    if (count > 0 && data) memcpy(mapped, data, (size_t)bytes);
+    else memset(mapped, 0, (size_t)bytes);
+    vkUnmapMemory(dev_, mem);
+    outBuf = buf; outMem = mem;
+    return true;
+  };
+  VkBuffer triBuf = VK_NULL_HANDLE, bvhBuf = VK_NULL_HANDLE;
+  VkDeviceMemory triMem = VK_NULL_HANDLE, bvhMem = VK_NULL_HANDLE;
+  if (!makeBuf(triangles, triangleCount, kSceneTriangleStride, triBuf, triMem)) return false;
+  if (!makeBuf(bvh, bvhNodeCount, kSceneBvhNodeStride, bvhBuf, bvhMem)) {
+    vkDestroyBuffer(dev_, triBuf, nullptr); vkFreeMemory(dev_, triMem, nullptr); return false;
+  }
+  VkDescriptorBufferInfo tbi[kFrames], bbi[kFrames];
+  for (int i = 0; i < kFrames; ++i) {
+    tbi[i] = {triBuf, 0, VK_WHOLE_SIZE};
+    bbi[i] = {bvhBuf, 0, VK_WHOLE_SIZE};
+  }
+  VkWriteDescriptorSet wds[2 * kFrames]{};
+  for (int i = 0; i < kFrames; ++i) {
+    wds[2 * i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    wds[2 * i].dstSet = descSets_[i]; wds[2 * i].dstBinding = 5; wds[2 * i].descriptorCount = 1;
+    wds[2 * i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; wds[2 * i].pBufferInfo = &tbi[i];
+    wds[2 * i + 1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    wds[2 * i + 1].dstSet = descSets_[i]; wds[2 * i + 1].dstBinding = 6; wds[2 * i + 1].descriptorCount = 1;
+    wds[2 * i + 1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; wds[2 * i + 1].pBufferInfo = &bbi[i];
+  }
+  vkUpdateDescriptorSets(dev_, 2 * kFrames, wds, 0, nullptr);
+  if (sceneTriBuf_) vkDestroyBuffer(dev_, sceneTriBuf_, nullptr);
+  if (sceneTriMem_) vkFreeMemory(dev_, sceneTriMem_, nullptr);
+  if (sceneBvhBuf_) vkDestroyBuffer(dev_, sceneBvhBuf_, nullptr);
+  if (sceneBvhMem_) vkFreeMemory(dev_, sceneBvhMem_, nullptr);
+  sceneTriBuf_ = triBuf; sceneTriMem_ = triMem;
+  sceneBvhBuf_ = bvhBuf; sceneBvhMem_ = bvhMem;
+  return true;
+}
+
 void VulkanRenderer::setSplatInstances(const uint32_t* data, int count) {
   const int slot = frameSlot_; // buffer used by the next draw()
   if (!instData_[slot] || !data || count <= 0) { instCount_ = 0; return; }
@@ -667,6 +739,10 @@ void VulkanRenderer::shutdown() {
   if (atlasSampler_) vkDestroySampler(dev_, atlasSampler_, nullptr);
   if (atlasImg_) vkDestroyImage(dev_, atlasImg_, nullptr);
   if (atlasMem_) vkFreeMemory(dev_, atlasMem_, nullptr);
+  if (sceneTriBuf_) vkDestroyBuffer(dev_, sceneTriBuf_, nullptr);
+  if (sceneTriMem_) vkFreeMemory(dev_, sceneTriMem_, nullptr);
+  if (sceneBvhBuf_) vkDestroyBuffer(dev_, sceneBvhBuf_, nullptr);
+  if (sceneBvhMem_) vkFreeMemory(dev_, sceneBvhMem_, nullptr);
   for (int i = 0; i < kFrames; ++i) {
     if (instBuf_[i]) vkDestroyBuffer(dev_, instBuf_[i], nullptr);
     if (instMem_[i]) { if (instData_[i]) vkUnmapMemory(dev_, instMem_[i]); vkFreeMemory(dev_, instMem_[i], nullptr); }

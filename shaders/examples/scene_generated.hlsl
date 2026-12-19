@@ -25,14 +25,40 @@ struct GenTriangle {
   float3 n0; float3 n1; float3 n2;
   int material;
 };
-static GenTriangle g_triangles[1] = { { float3(0,0,0), float3(0,0,0), float3(0,0,0), float3(0,1,0), float3(0,1,0), float3(0,1,0), 0 } };
-
 #define GEN_BVH_NODE_COUNT 0
 struct GenBvhNode {
   float3 bmin; float3 bmax;
   int left; int right; int first; int count; // count > 0: leaf
 };
-static GenBvhNode g_bvh[1] = { { float3(0,0,0), float3(0,0,0), -1, -1, -1, 0 } };
+
+// Geometry lives in StructuredBuffers (scene_generated.bin, loaded by the harness).
+// float4/int4 members keep DXIL and SPIR-V layouts identical (112 / 48 bytes).
+struct GenTriangleData {
+  float4 p0; float4 p1; float4 p2;
+  float4 n0; float4 n1; float4 n2;
+  int4 material; // x = material index
+};
+struct GenBvhNodeData {
+  float4 bmin; float4 bmax;
+  int4 links; // left, right, first, count
+};
+StructuredBuffer<GenTriangleData> g_sceneTriangles : register(t5);
+StructuredBuffer<GenBvhNodeData> g_sceneBvh : register(t6);
+GenTriangle loadGenTriangle(int i) {
+  GenTriangleData d = g_sceneTriangles[i];
+  GenTriangle t;
+  t.p0 = d.p0.xyz; t.p1 = d.p1.xyz; t.p2 = d.p2.xyz;
+  t.n0 = d.n0.xyz; t.n1 = d.n1.xyz; t.n2 = d.n2.xyz;
+  t.material = d.material.x;
+  return t;
+}
+GenBvhNode loadGenBvhNode(int i) {
+  GenBvhNodeData d = g_sceneBvh[i];
+  GenBvhNode n;
+  n.bmin = d.bmin.xyz; n.bmax = d.bmax.xyz;
+  n.left = d.links.x; n.right = d.links.y; n.first = d.links.z; n.count = d.links.w;
+  return n;
+}
 
 #define GEN_MATERIAL_COUNT 4
 struct GenMaterial { float3 albedo; float metal; float rough; float3 emission; float emissionStrength; };

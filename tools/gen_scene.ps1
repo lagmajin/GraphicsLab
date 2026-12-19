@@ -1,6 +1,7 @@
 ﻿param(
   [string]$Scene = "scenes\still_life.json",
-  [string]$Out = "shaders\examples\scene_generated.hlsl"
+  [string]$Out = "shaders\examples\scene_generated.hlsl",
+  [string]$MeshOut = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -71,16 +72,14 @@ function Build-BvhNode([int[]]$indices) {
   $maxX = [double]::NegativeInfinity; $maxY = [double]::NegativeInfinity; $maxZ = [double]::NegativeInfinity
   $cminX = [double]::PositiveInfinity; $cminY = [double]::PositiveInfinity; $cminZ = [double]::PositiveInfinity
   $cmaxX = [double]::NegativeInfinity; $cmaxY = [double]::NegativeInfinity; $cmaxZ = [double]::NegativeInfinity
-  foreach ($ti in $indices) {
-    $t = $script:AllTris[$ti]
-    foreach ($p in @($t.p0, $t.p1, $t.p2)) {
-      if ($p[0] -lt $minX) { $minX = $p[0] }; if ($p[0] -gt $maxX) { $maxX = $p[0] }
-      if ($p[1] -lt $minY) { $minY = $p[1] }; if ($p[1] -gt $maxY) { $maxY = $p[1] }
-      if ($p[2] -lt $minZ) { $minZ = $p[2] }; if ($p[2] -gt $maxZ) { $maxZ = $p[2] }
-    }
-    $cx = ($t.p0[0] + $t.p1[0] + $t.p2[0]) / 3.0
-    $cy = ($t.p0[1] + $t.p1[1] + $t.p2[1]) / 3.0
-    $cz = ($t.p0[2] + $t.p1[2] + $t.p2[2]) / 3.0
+  for ($k = 0; $k -lt $count; ++$k) {
+    $ti = $indices[$k]
+    $tminX = $script:TriMinX[$ti]; $tminY = $script:TriMinY[$ti]; $tminZ = $script:TriMinZ[$ti]
+    $tmaxX = $script:TriMaxX[$ti]; $tmaxY = $script:TriMaxY[$ti]; $tmaxZ = $script:TriMaxZ[$ti]
+    if ($tminX -lt $minX) { $minX = $tminX }; if ($tmaxX -gt $maxX) { $maxX = $tmaxX }
+    if ($tminY -lt $minY) { $minY = $tminY }; if ($tmaxY -gt $maxY) { $maxY = $tmaxY }
+    if ($tminZ -lt $minZ) { $minZ = $tminZ }; if ($tmaxZ -gt $maxZ) { $maxZ = $tmaxZ }
+    $cx = $script:CenX[$ti]; $cy = $script:CenY[$ti]; $cz = $script:CenZ[$ti]
     if ($cx -lt $cminX) { $cminX = $cx }; if ($cx -gt $cmaxX) { $cmaxX = $cx }
     if ($cy -lt $cminY) { $cminY = $cy }; if ($cy -gt $cmaxY) { $cmaxY = $cy }
     if ($cz -lt $cminZ) { $cminZ = $cz }; if ($cz -gt $cmaxZ) { $cmaxZ = $cz }
@@ -95,19 +94,27 @@ function Build-BvhNode([int[]]$indices) {
   if ($count -le 4) {
     $node.count = $count
     $node.first = $script:OrderedTris.Count
-    foreach ($ti in $indices) { $script:OrderedTris.Add($script:AllTris[$ti]) }
+    for ($k = 0; $k -lt $count; ++$k) { $script:OrderedTris.Add($script:AllTris[$indices[$k]]) }
     return $nodeIndex
   }
   $ex = $cmaxX - $cminX; $ey = $cmaxY - $cminY; $ez = $cmaxZ - $cminZ
   $axis = 0
   if ($ey -gt $ex -and $ey -ge $ez) { $axis = 1 } elseif ($ez -gt $ex -and $ez -gt $ey) { $axis = 2 }
-  $sorted = @($indices | Sort-Object {
-      $t = $script:AllTris[$_]
-      (($t.p0[$axis] + $t.p1[$axis] + $t.p2[$axis]) / 3.0)
-    })
-  $mid = [int]($sorted.Count / 2)
-  $left = Build-BvhNode ([int[]]@($sorted[0..($mid - 1)]))
-  $right = Build-BvhNode ([int[]]@($sorted[$mid..($sorted.Count - 1)]))
+  $keys = [double[]]::new($count)
+  $order = [int[]]::new($count)
+  for ($k = 0; $k -lt $count; ++$k) {
+    $ti = $indices[$k]
+    $order[$k] = $ti
+    $keys[$k] = if ($axis -eq 0) { $script:CenX[$ti] } elseif ($axis -eq 1) { $script:CenY[$ti] } else { $script:CenZ[$ti] }
+  }
+  [Array]::Sort($keys, $order)
+  $mid = [int]($count / 2)
+  $leftIdx = [int[]]::new($mid)
+  [Array]::Copy($order, 0, $leftIdx, 0, $mid)
+  $rightIdx = [int[]]::new($count - $mid)
+  [Array]::Copy($order, $mid, $rightIdx, 0, $count - $mid)
+  $left = Build-BvhNode $leftIdx
+  $right = Build-BvhNode $rightIdx
   $node.left = $left
   $node.right = $right
   return $nodeIndex
@@ -141,21 +148,55 @@ foreach ($o in @($root.objects)) {
   }
 }
 
-$triangleLines = New-Object System.Collections.Generic.List[string]
-if ($script:AllTris.Count -gt 0) {
-  $allIdx = [int[]]@(0..($script:AllTris.Count - 1))
+$triTotal = $script:AllTris.Count
+$script:TriMinX = [double[]]::new($triTotal); $script:TriMinY = [double[]]::new($triTotal); $script:TriMinZ = [double[]]::new($triTotal)
+$script:TriMaxX = [double[]]::new($triTotal); $script:TriMaxY = [double[]]::new($triTotal); $script:TriMaxZ = [double[]]::new($triTotal)
+$script:CenX = [double[]]::new($triTotal); $script:CenY = [double[]]::new($triTotal); $script:CenZ = [double[]]::new($triTotal)
+for ($i = 0; $i -lt $triTotal; ++$i) {
+  $t = $script:AllTris[$i]
+  $x0 = [double]$t.p0[0]; $y0 = [double]$t.p0[1]; $z0 = [double]$t.p0[2]
+  $x1 = [double]$t.p1[0]; $y1 = [double]$t.p1[1]; $z1 = [double]$t.p1[2]
+  $x2 = [double]$t.p2[0]; $y2 = [double]$t.p2[1]; $z2 = [double]$t.p2[2]
+  $script:TriMinX[$i] = [Math]::Min($x0, [Math]::Min($x1, $x2)); $script:TriMaxX[$i] = [Math]::Max($x0, [Math]::Max($x1, $x2))
+  $script:TriMinY[$i] = [Math]::Min($y0, [Math]::Min($y1, $y2)); $script:TriMaxY[$i] = [Math]::Max($y0, [Math]::Max($y1, $y2))
+  $script:TriMinZ[$i] = [Math]::Min($z0, [Math]::Min($z1, $z2)); $script:TriMaxZ[$i] = [Math]::Max($z0, [Math]::Max($z1, $z2))
+  $script:CenX[$i] = ($x0 + $x1 + $x2) / 3.0
+  $script:CenY[$i] = ($y0 + $y1 + $y2) / 3.0
+  $script:CenZ[$i] = ($z0 + $z1 + $z2) / 3.0
+}
+if ($triTotal -gt 0) {
+  $allIdx = [int[]]@(0..($triTotal - 1))
   $null = Build-BvhNode $allIdx
+}
+$triangleCount = $script:OrderedTris.Count
+$bvhNodeCount = $script:BvhNodes.Count
+
+# GPU geometry binary (StructuredBuffers t5/t6). Layout matches GenTriangleData
+# (6 x float4 + int4 = 112 bytes) and GenBvhNodeData (2 x float4 + int4 = 48 bytes).
+if ([string]::IsNullOrWhiteSpace($MeshOut)) { $MeshOut = [IO.Path]::ChangeExtension($Out, ".bin") }
+$meshFs = [IO.File]::Open($MeshOut, [IO.FileMode]::Create)
+$bw = New-Object IO.BinaryWriter($meshFs)
+try {
+  $bw.Write([byte[]](0x53, 0x4C, 0x4D, 0x31)) # "SLM1"
+  $bw.Write([uint32]1)
+  $bw.Write([uint32]$triangleCount)
+  $bw.Write([uint32]$bvhNodeCount)
   foreach ($t in $script:OrderedTris) {
-    $triangleLines.Add("  { $(F3 $t.p0), $(F3 $t.p1), $(F3 $t.p2), $(F3 $t.n0), $(F3 $t.n1), $(F3 $t.n2), $($t.material) }")
+    foreach ($p in @($t.p0, $t.p1, $t.p2, $t.n0, $t.n1, $t.n2)) {
+      $a = @($p)
+      $bw.Write([single]$a[0]); $bw.Write([single]$a[1]); $bw.Write([single]$a[2]); $bw.Write([single]0)
+    }
+    $bw.Write([int32]$t.material); $bw.Write([int32]0); $bw.Write([int32]0); $bw.Write([int32]0)
   }
-}
-$staticBytes = $triangleLines.Count * 80 + $script:BvhNodes.Count * 48
-if ($staticBytes + 2048 -gt 65536) {
-  throw "mesh data is too large for static shader globals (triangles=$($triangleLines.Count), bvhNodes=$($script:BvhNodes.Count), approx $staticBytes bytes; DXIL global constant data is limited to ~64 KB). Reduce triangles to about 480 or move mesh/BVH data to a StructuredBuffer."
-}
-$bvhLines = New-Object System.Collections.Generic.List[string]
-foreach ($n in $script:BvhNodes) {
-  $bvhLines.Add("  { $(F3 $n.bmin), $(F3 $n.bmax), $($n.left), $($n.right), $($n.first), $($n.count) }")
+  foreach ($n in $script:BvhNodes) {
+    foreach ($p in @($n.bmin, $n.bmax)) {
+      $a = @($p)
+      $bw.Write([single]$a[0]); $bw.Write([single]$a[1]); $bw.Write([single]$a[2]); $bw.Write([single]0)
+    }
+    $bw.Write([int32]$n.left); $bw.Write([int32]$n.right); $bw.Write([int32]$n.first); $bw.Write([int32]$n.count)
+  }
+} finally {
+  $bw.Dispose()
 }
 
 $materialLines = New-Object System.Collections.Generic.List[string]
@@ -201,32 +242,46 @@ if ($objectLines.Count -gt 0) {
   [void]$sb.AppendLine("static GenObject g_objects[1] = { { 0, float3(0,0,0), float3(0,0,0), 0, float3(0,1,0), 0 } };")
 }
 [void]$sb.AppendLine("")
-[void]$sb.AppendLine("#define GEN_TRIANGLE_COUNT $($triangleLines.Count)")
+[void]$sb.AppendLine("#define GEN_TRIANGLE_COUNT $triangleCount")
 [void]$sb.AppendLine("struct GenTriangle {")
 [void]$sb.AppendLine("  float3 p0; float3 p1; float3 p2;")
 [void]$sb.AppendLine("  float3 n0; float3 n1; float3 n2;")
 [void]$sb.AppendLine("  int material;")
 [void]$sb.AppendLine("};")
-if ($triangleLines.Count -gt 0) {
-  [void]$sb.AppendLine("static GenTriangle g_triangles[GEN_TRIANGLE_COUNT] = {")
-  [void]$sb.AppendLine(($triangleLines -join ",`n"))
-  [void]$sb.AppendLine("};")
-} else {
-  [void]$sb.AppendLine("static GenTriangle g_triangles[1] = { { float3(0,0,0), float3(0,0,0), float3(0,0,0), float3(0,1,0), float3(0,1,0), float3(0,1,0), 0 } };")
-}
-[void]$sb.AppendLine("")
-[void]$sb.AppendLine("#define GEN_BVH_NODE_COUNT $($script:BvhNodes.Count)")
+[void]$sb.AppendLine("#define GEN_BVH_NODE_COUNT $bvhNodeCount")
 [void]$sb.AppendLine("struct GenBvhNode {")
 [void]$sb.AppendLine("  float3 bmin; float3 bmax;")
 [void]$sb.AppendLine("  int left; int right; int first; int count; // count > 0: leaf")
 [void]$sb.AppendLine("};")
-if ($bvhLines.Count -gt 0) {
-  [void]$sb.AppendLine("static GenBvhNode g_bvh[GEN_BVH_NODE_COUNT] = {")
-  [void]$sb.AppendLine(($bvhLines -join ",`n"))
-  [void]$sb.AppendLine("};")
-} else {
-  [void]$sb.AppendLine("static GenBvhNode g_bvh[1] = { { float3(0,0,0), float3(0,0,0), -1, -1, -1, 0 } };")
-}
+[void]$sb.AppendLine("")
+[void]$sb.AppendLine("// Geometry lives in StructuredBuffers (scene_generated.bin, loaded by the harness).")
+[void]$sb.AppendLine("// float4/int4 members keep DXIL and SPIR-V layouts identical (112 / 48 bytes).")
+[void]$sb.AppendLine("struct GenTriangleData {")
+[void]$sb.AppendLine("  float4 p0; float4 p1; float4 p2;")
+[void]$sb.AppendLine("  float4 n0; float4 n1; float4 n2;")
+[void]$sb.AppendLine("  int4 material; // x = material index")
+[void]$sb.AppendLine("};")
+[void]$sb.AppendLine("struct GenBvhNodeData {")
+[void]$sb.AppendLine("  float4 bmin; float4 bmax;")
+[void]$sb.AppendLine("  int4 links; // left, right, first, count")
+[void]$sb.AppendLine("};")
+[void]$sb.AppendLine("StructuredBuffer<GenTriangleData> g_sceneTriangles : register(t5);")
+[void]$sb.AppendLine("StructuredBuffer<GenBvhNodeData> g_sceneBvh : register(t6);")
+[void]$sb.AppendLine("GenTriangle loadGenTriangle(int i) {")
+[void]$sb.AppendLine("  GenTriangleData d = g_sceneTriangles[i];")
+[void]$sb.AppendLine("  GenTriangle t;")
+[void]$sb.AppendLine("  t.p0 = d.p0.xyz; t.p1 = d.p1.xyz; t.p2 = d.p2.xyz;")
+[void]$sb.AppendLine("  t.n0 = d.n0.xyz; t.n1 = d.n1.xyz; t.n2 = d.n2.xyz;")
+[void]$sb.AppendLine("  t.material = d.material.x;")
+[void]$sb.AppendLine("  return t;")
+[void]$sb.AppendLine("}")
+[void]$sb.AppendLine("GenBvhNode loadGenBvhNode(int i) {")
+[void]$sb.AppendLine("  GenBvhNodeData d = g_sceneBvh[i];")
+[void]$sb.AppendLine("  GenBvhNode n;")
+[void]$sb.AppendLine("  n.bmin = d.bmin.xyz; n.bmax = d.bmax.xyz;")
+[void]$sb.AppendLine("  n.left = d.links.x; n.right = d.links.y; n.first = d.links.z; n.count = d.links.w;")
+[void]$sb.AppendLine("  return n;")
+[void]$sb.AppendLine("}")
 [void]$sb.AppendLine("")
 [void]$sb.AppendLine("#define GEN_MATERIAL_COUNT $(@($root.materials.PSObject.Properties).Count)")
 [void]$sb.AppendLine("struct GenMaterial { float3 albedo; float metal; float rough; float3 emission; float emissionStrength; };")
@@ -279,3 +334,4 @@ if ($bvhLines.Count -gt 0) {
 
 Set-Content -LiteralPath $Out -Value $sb.ToString() -Encoding UTF8
 Write-Host "wrote $Out ($($root.objects.Count) objects, $($root.lights.Count) lights, volume '$($vol.type)')"
+Write-Host "wrote $MeshOut ($triangleCount triangles, $bvhNodeCount BVH nodes)"

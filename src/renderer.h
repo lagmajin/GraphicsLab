@@ -7,6 +7,11 @@
 // Keep in sync with the packet radius normalization in splat.hlsl.
 inline constexpr unsigned studioGrains = 36;
 
+// Generated scene geometry (scene_generated.bin, StructuredBuffers t5/t6).
+// Records use only float4/int4 so DXIL and SPIR-V layouts are identical.
+inline constexpr uint32_t kSceneTriangleStride = 112; // GenTriangleData
+inline constexpr uint32_t kSceneBvhNodeStride = 48;   // GenBvhNodeData
+
 // Shared uniform block. Layout is float4-only so HLSL cbuffer packing
 // matches in both DXIL and SPIR-V:
 //   cbuffer Params : register(b0) { float4 iTime; float4 iResolution; float4 iMouse; float4 iTweakA; float4 iTweakB; float4 iSandGrid; };
@@ -40,6 +45,9 @@ struct IRenderer {
   // Baked grain atlas texture (pitched mip chain). Default: no-op.
   virtual bool setAtlasTexture(const uint8_t* /*data*/, int /*w*/, int /*h*/, int /*mips*/,
                                const uint32_t* /*offsets*/, const uint32_t* /*pitches*/, int /*totalBytes*/) { return false; }
+  // Optional scene geometry upload (triangles in BVH leaf order + BVH nodes). Default: no-op.
+  virtual bool setSceneGeometry(const uint8_t* /*triangles*/, uint32_t /*triangleCount*/,
+                                const uint8_t* /*bvh*/, uint32_t /*bvhNodeCount*/) { return false; }
   virtual void draw(const Uniforms& u) = 0;
   virtual void shutdown() = 0;
 };

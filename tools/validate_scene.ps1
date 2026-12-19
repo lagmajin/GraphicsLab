@@ -99,7 +99,6 @@ if ($null -eq $scene.materials) { Add-Error "missing materials" } else {
 
 if ($null -eq $scene.objects) { Add-Error "missing objects" } else {
   $i = 0
-  $totalMeshTris = 0
   foreach ($o in @($scene.objects)) {
     $label = "objects[$i]"
     if ($null -eq $o.name) { Add-Error "$label.name: missing" } else { $label = "$($o.name)" }
@@ -132,7 +131,6 @@ if ($null -eq $scene.objects) { Add-Error "missing objects" } else {
             try {
               $tris = @(& $gltfTool -Path $assetPath)
               if ($tris.Count -eq 0) { Add-Error "${label}.asset: no triangles in $($o.asset)" }
-              $totalMeshTris += $tris.Count
             } catch {
               Add-Error "${label}.asset: $($_.Exception.Message)"
             }
@@ -147,10 +145,6 @@ if ($null -eq $scene.objects) { Add-Error "missing objects" } else {
       Add-Error "$label.material: '$($o.material)' is not defined"
     }
     $i++
-  }
-  # The generated scene is embedded as static shader globals (DXIL global constant data, ~64 KB limit).
-  if ($totalMeshTris -gt 0 -and ($totalMeshTris * 128 + 2048) -gt 65536) {
-    Add-Error "mesh triangles total $totalMeshTris exceeds the ~64 KB static shader constant budget (about 480 triangles with the current BVH layout)"
   }
 }
 

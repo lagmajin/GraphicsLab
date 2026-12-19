@@ -17,6 +17,8 @@ public:
   void setSplatInstances(const uint32_t* data, int count) override;
   bool setAtlasTexture(const uint8_t* data, int w, int h, int mips,
                        const uint32_t* offsets, const uint32_t* pitches, int totalBytes) override;
+  bool setSceneGeometry(const uint8_t* triangles, uint32_t triangleCount,
+                        const uint8_t* bvh, uint32_t bvhNodeCount) override;
   void draw(const Uniforms& u) override;
   void shutdown() override;
 private:
@@ -59,6 +61,8 @@ private:
   VkDeviceMemory atlasMem_ = VK_NULL_HANDLE;
   VkImageView atlasView_ = VK_NULL_HANDLE;
   VkSampler atlasSampler_ = VK_NULL_HANDLE;
+  VkBuffer sceneTriBuf_ = VK_NULL_HANDLE, sceneBvhBuf_ = VK_NULL_HANDLE;
+  VkDeviceMemory sceneTriMem_ = VK_NULL_HANDLE, sceneBvhMem_ = VK_NULL_HANDLE;
   int lastImgIdx_ = -1;
   VkBuffer ubo_[kFrames] = {};
   VkDeviceMemory uboMem_[kFrames] = {};

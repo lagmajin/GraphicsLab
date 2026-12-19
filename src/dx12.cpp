@@ -52,9 +52,10 @@ bool Dx12Renderer::init(HWND hwnd, uint32_t w, uint32_t h) {
   createRtvs();
 
   // Single shader-visible heap: [0..kFrames-1] = sand SRVs, [kFrames..2*kFrames-1] = instance SRVs,
-  // [2*kFrames] = atlas SRV. (Two-heap SetDescriptorHeaps broke draws on this driver; one heap avoids it.)
+  // [2*kFrames] = atlas SRV, [2*kFrames+1] = scene triangles SRV, [2*kFrames+2] = BVH SRV.
+  // (Two-heap SetDescriptorHeaps broke draws on this driver; one heap avoids it.)
   D3D12_DESCRIPTOR_HEAP_DESC cbv{};
-  cbv.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV; cbv.NumDescriptors = 2 * kFrames + 1;
+  cbv.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV; cbv.NumDescriptors = 2 * kFrames + 3;
   cbv.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
   if (FAILED(dev_->CreateDescriptorHeap(&cbv, IID_PPV_ARGS(&cbvHeap_)))) return false;
 
@@ -112,9 +113,13 @@ bool Dx12Renderer::init(HWND hwnd, uint32_t w, uint32_t h) {
     dev_->CreateShaderResourceView(instBuf_[i].Get(), &isvd, ih);
   }
 
+  if (!uploadSceneBuffer(sceneTriBuf_, nullptr, 0, kSceneTriangleStride, 2 * kFrames + 1)) return false;
+  if (!uploadSceneBuffer(sceneBvhBuf_, nullptr, 0, kSceneBvhNodeStride, 2 * kFrames + 2)) return false;
+
   tlog("cb/rtv ok");
-  // Root signature: CBV b0 + SRV t1 (sand grid) + SRV t2 (instances) + SRV t3 (atlas) + static sampler
-  D3D12_ROOT_PARAMETER rp[4]{};
+  // Root signature: CBV b0 + SRV t1 (sand grid) + SRV t2 (instances) + SRV t3 (atlas)
+  // + SRV t5 (scene triangles) + SRV t6 (scene BVH) + static sampler
+  D3D12_ROOT_PARAMETER rp[6]{};
   rp[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
   rp[0].Descriptor.ShaderRegister = 0; rp[0].Descriptor.RegisterSpace = 0;
   rp[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
@@ -139,6 +144,20 @@ bool Dx12Renderer::init(HWND hwnd, uint32_t w, uint32_t h) {
   rp[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
   rp[3].DescriptorTable.NumDescriptorRanges = 1; rp[3].DescriptorTable.pDescriptorRanges = &arg;
   rp[3].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+  D3D12_DESCRIPTOR_RANGE trg{};
+  trg.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; trg.NumDescriptors = 1;
+  trg.BaseShaderRegister = 5; trg.RegisterSpace = 0;
+  trg.OffsetInDescriptorsFromTableStart = 0;
+  rp[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+  rp[4].DescriptorTable.NumDescriptorRanges = 1; rp[4].DescriptorTable.pDescriptorRanges = &trg;
+  rp[4].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+  D3D12_DESCRIPTOR_RANGE brg{};
+  brg.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; brg.NumDescriptors = 1;
+  brg.BaseShaderRegister = 6; brg.RegisterSpace = 0;
+  brg.OffsetInDescriptorsFromTableStart = 0;
+  rp[5].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+  rp[5].DescriptorTable.NumDescriptorRanges = 1; rp[5].DescriptorTable.pDescriptorRanges = &brg;
+  rp[5].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
   D3D12_STATIC_SAMPLER_DESC samp{};
   samp.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
   samp.AddressU = samp.AddressV = samp.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
@@ -149,7 +168,7 @@ bool Dx12Renderer::init(HWND hwnd, uint32_t w, uint32_t h) {
   samp.ShaderRegister = 4; samp.RegisterSpace = 0; // matches SandSamp register(s4) in HLSL
   samp.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
   D3D12_ROOT_SIGNATURE_DESC rsd{};
-  rsd.NumParameters = 4; rsd.pParameters = rp;
+  rsd.NumParameters = 6; rsd.pParameters = rp;
   rsd.pStaticSamplers = &samp; rsd.NumStaticSamplers = 1;
   ComPtr<ID3DBlob> rsBlob, rsErr;
   if (FAILED(D3D12SerializeRootSignature(&rsd, D3D_ROOT_SIGNATURE_VERSION_1, &rsBlob, &rsErr))) return false;
@@ -313,6 +332,12 @@ void Dx12Renderer::draw(const Uniforms& u) {
     tbl = cbvHeap_->GetGPUDescriptorHandleForHeapStart();
     tbl.ptr += descriptorOffset(2 * kFrames);
     cmd->SetGraphicsRootDescriptorTable(3, tbl); // atlas texture
+    tbl = cbvHeap_->GetGPUDescriptorHandleForHeapStart();
+    tbl.ptr += descriptorOffset(2 * kFrames + 1);
+    cmd->SetGraphicsRootDescriptorTable(4, tbl); // scene triangles
+    tbl = cbvHeap_->GetGPUDescriptorHandleForHeapStart();
+    tbl.ptr += descriptorOffset(2 * kFrames + 2);
+    cmd->SetGraphicsRootDescriptorTable(5, tbl); // scene BVH
   }
   cmd->SetPipelineState(pso_.Get());
   UINT idx = swap_->GetCurrentBackBufferIndex();
@@ -509,6 +534,48 @@ bool Dx12Renderer::setAtlasTexture(const uint8_t* data, int w, int h, int mips,
   atlasTex_ = tex;
   tlog("atlas texture applied");
   return true;
+}
+
+bool Dx12Renderer::uploadSceneBuffer(ComPtr<ID3D12Resource>& buffer, const void* data, uint32_t count,
+                                     uint32_t stride, UINT descriptorIndex) {
+  if (!dev_ || !cbvHeap_) return false;
+  waitGpuIdle();
+  const UINT elems = count > 0 ? count : 1;
+  const UINT64 bytes = (UINT64)elems * stride;
+  D3D12_HEAP_PROPERTIES hp{};
+  hp.Type = D3D12_HEAP_TYPE_UPLOAD;
+  D3D12_RESOURCE_DESC rd{};
+  rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; rd.Width = bytes;
+  rd.Height = 1; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
+  rd.Format = DXGI_FORMAT_UNKNOWN; rd.SampleDesc.Count = 1;
+  rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  ComPtr<ID3D12Resource> res;
+  if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd,
+      D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&res)))) return false;
+  uint8_t* mapped = nullptr;
+  D3D12_RANGE range{0, 0};
+  if (FAILED(res->Map(0, &range, (void**)&mapped))) return false;
+  if (count > 0 && data) memcpy(mapped, data, (size_t)bytes);
+  else memset(mapped, 0, (size_t)bytes);
+  D3D12_RANGE written{0, (SIZE_T)bytes};
+  res->Unmap(0, &written);
+  D3D12_SHADER_RESOURCE_VIEW_DESC svd{};
+  svd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+  svd.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+  svd.Buffer.FirstElement = 0; svd.Buffer.NumElements = elems;
+  svd.Buffer.StructureByteStride = stride;
+  D3D12_CPU_DESCRIPTOR_HANDLE h = cbvHeap_->GetCPUDescriptorHandleForHeapStart();
+  h.ptr += descriptorOffset(descriptorIndex);
+  dev_->CreateShaderResourceView(res.Get(), &svd, h);
+  buffer = res;
+  return true;
+}
+
+bool Dx12Renderer::setSceneGeometry(const uint8_t* triangles, uint32_t triangleCount,
+                                    const uint8_t* bvh, uint32_t bvhNodeCount) {
+  bool okTri = uploadSceneBuffer(sceneTriBuf_, triangles, triangleCount, kSceneTriangleStride, 2 * kFrames + 1);
+  bool okBvh = uploadSceneBuffer(sceneBvhBuf_, bvh, bvhNodeCount, kSceneBvhNodeStride, 2 * kFrames + 2);
+  return okTri && okBvh;
 }
 
 void Dx12Renderer::setSplatInstances(const uint32_t* data, int count) {
