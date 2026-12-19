@@ -1294,6 +1294,10 @@ float4 PSPhoton(float4 pos : SV_POSITION) : SV_TARGET {
   float3 rd = -Ls;
   float3 power = 1;
   float3 mediumExt = 0; // extinction of the medium the photon is currently in
+  // Only photons that went through a specular (glass/water) surface are
+  // caustics. Photons that reach the floor directly carry the plain sun and
+  // would fill the shadow with an unshadowed background (and blur the ring).
+  bool sawSpec = false;
   [loop] for (int b = 0; b < 10; ++b) {
     Hit h = traceScene(ro, rd, g_time, false);
     if (h.object < 0) break;
@@ -1315,9 +1319,10 @@ float4 PSPhoton(float4 pos : SV_POSITION) : SV_TARGET {
       }
       ro = h.p + normalize(wi) * 0.0015;
       rd = normalize(wi);
+      sawSpec = true;
       continue;
     }
-    photonDeposit(h.p, power * m.albedo * PHOTON_SCALE);
+    if (sawSpec) photonDeposit(h.p, power * m.albedo * PHOTON_SCALE);
     break;
   }
   }
