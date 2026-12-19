@@ -39,6 +39,7 @@ struct Mat {
   float ior;
   float3 absorption;  // Beer-Lambert sigma_a in 1/m inside the medium
   float3 scatter;     // sigma_s in 1/m inside the medium (in-scattering)
+  float3 subsurface;  // sigma_t in 1/m for random-walk subsurface scattering
   int pattern;        // 0 none, 1 wood, 2 sand, 3 stone (procedural albedo detail)
   float texScale;     // > 0: multiply albedo by the bound atlas sampled at uv * texScale
   int textureMaps;    // bit 0 color, bit 1 normal, bit 2 roughness
@@ -108,6 +109,7 @@ Mat getMaterial(int materialIndex) {
   mat.ior = max(m.ior, 1.0001);
   mat.absorption = m.absorption;
   mat.scatter = m.scatter;
+  mat.subsurface = m.subsurface;
   mat.pattern = m.pattern;
   mat.texScale = m.textureScale;
   mat.textureMaps = m.textureMaps;
@@ -211,7 +213,11 @@ float hitSphere(float3 ro, float3 rd, float3 ce, float r) {
   float c = dot(oc, oc) - r * r;
   float h = b * b - c;
   if (h < 0.0) return -1.0;
-  float t = -b - sqrt(h);
+  float sq = sqrt(h);
+  float t = -b - sq;
+  if (t > 0.002) return t;
+  // Ray starts inside: return the far intersection so medium walks can exit.
+  t = -b + sq;
   return t > 0.002 ? t : -1.0;
 }
 
@@ -701,6 +707,54 @@ float3 pathTrace(float3 ro, float3 rd, SlAtmosphere a, float3 envSunDir, float t
     if (bounce == 0) firstT = h.t;
     Mat m = getMaterial(h.material);
     radiance += throughput * m.emission * m.emissionStrength;
+
+    if (m.transmission <= 0.01 && any(m.subsurface > 0.0)) {
+      // Subsurface random walk: enter without refraction, scatter a few times
+      // inside the closed mesh, then exit through its own boundary.
+      // A soft diffuse surface response anchors the shape; the walk below
+      // adds the light that travels through the object.
+      radiance += throughput * directLighting(h, m, -rd, a, time, seed, 1.0) * 0.55;
+      float3 sssDir = rd;
+      float3 sssPos = h.p + rd * 0.001;
+      float3 att = 1;
+      float sigmaBar = max(m.subsurface.x, max(m.subsurface.y, m.subsurface.z));
+      bool exited = false;
+      [loop] for (int k = 0; k < 6; ++k) {
+        float t = -log(max(1.0 - uniform01(seed), 1e-4)) / sigmaBar;
+        Hit sh = traceScene(sssPos, sssDir, time, false);
+        float tHit = sh.object < 0 ? 1e9 : sh.t;
+        if (tHit < t) {
+          float3 nOut = dot(sssDir, sh.n) > 0.0 ? sh.n : -sh.n;
+          sssPos = sh.p + nOut * 0.0015;
+          exited = true;
+          break;
+        }
+        float3 sp = sssPos + sssDir * t;
+        att *= exp(-m.subsurface * t);
+        float3 Lenv = slAtmosphereSky(a, sp, float3(0, 1, 0), envSunDir);
+        if (sunIdx >= 0) {
+          GenLight sun = g_lights[sunIdx];
+          float3 sd = normalize(sun.direction);
+          // Thickness toward the sun: thin parts transmit more light, which
+          // gives the classic glowing rim of marble/wax/jade.
+          Hit eh = traceScene(sp, sd, time, false);
+          float tSun = eh.object < 0 ? 1e9 : eh.t;
+          float3 sunTr = exp(-m.subsurface * tSun);
+          Lenv += sun.color * sun.intensity * slAtmosphereSunTransmittance(a, sp, sd) * sunTr * 0.18;
+        }
+        radiance += throughput * att * m.albedo * Lenv * 1.1;
+        float z = 2.0 * uniform01(seed) - 1.0;
+        float phi = 2.0 * PI_F * uniform01(seed);
+        float rr = sqrt(max(0.0, 1.0 - z * z));
+        sssDir = normalize(float3(rr * cos(phi), z, rr * sin(phi)));
+        sssPos = sp + sssDir * 0.001;
+      }
+      if (!exited) break;
+      throughput *= att;
+      ro = sssPos;
+      rd = sssDir;
+      continue;
+    }
 
     if (m.transmission > 0.01) {
       // Smooth dielectric: stochastic Fresnel reflection vs. refraction.

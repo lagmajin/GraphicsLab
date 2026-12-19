@@ -124,7 +124,7 @@ cbuffer Params : register(b0) {
 .\tools\gen_scene.ps1 -Scene scenes\complex_showcase.json -Out shaders\examples\scene_generated.hlsl
 ```
 
-水のテストシーンは `scenes/water_showcase.json` です。`tools/make_water_scene.ps1` がガラスコップと水の閉じたメッシュ（glTF、512/1664 三角形、水面は壁際で数 mm 立ち上がるメニスカス付き）を `scenes/assets/` に生成し、`ocean` プリミティブ（解析的な方向波の法線で水面を撹拌）、海底、低い太陽の大気散乱（オゾン吸収 + 簡易多重散乱）、手続き型の雲層、高さフォグ、DOF 付きカメラで構成します。材質の任意フィールド `transmission`（0..1）、`ior`、`absorption`（1/m、内部での Beer-Lambert 吸収）でガラス/水を誘電体としてパストレースし（影レイは誘電体を透過扱い、コースティクスは Voronoi エッジの近似のみ）、水中の気泡、`pattern`（wood/sand/stone）でテクスチャなしプリミティブに手続き型の表面ディテールを足せます。メッシュの `TEXCOORD_0` と、`-Atlas` で渡す画像テクスチャ（`textureScale`/`textureMaps` 付き材質、カラー/法線/ラフネスをレイヤー化）にも対応しています。
+水のテストシーンは `scenes/water_showcase.json` です。`tools/make_water_scene.ps1` がガラスコップと水の閉じたメッシュ（glTF、512/1664 三角形、水面は壁際で数 mm 立ち上がるメニスカス付き）を `scenes/assets/` に生成し、`ocean` プリミティブ（解析的な方向波の法線で水面を撹拌）、海底、低い太陽の大気散乱（オゾン吸収 + 簡易多重散乱）、手続き型の雲層、高さフォグ、DOF 付きカメラで構成します。材質の任意フィールド `transmission`（0..1）、`ior`、`absorption`（1/m、内部での Beer-Lambert 吸収）でガラス/水を誘電体としてパストレースし（影レイは誘電体を透過扱い、コースティクスは Voronoi エッジの近似のみ）、水中の気泡、`pattern`（wood/sand/stone）でテクスチャなしプリミティブに手続き型の表面ディテールを足せます。メッシュの `TEXCOORD_0` と、`-Atlas` で渡す画像テクスチャ（`textureScale`/`textureMaps` 付き材質、カラー/法線/ラフネスをレイヤー化）にも対応しています。材質の `subsurface`（1/m）は不透明材質をランダムウォークの内部散乱として扱い、`scenes/sss_demo.json`（ワックス/翡翠/大理石球）で確認できます。
 
 ```powershell
 .\tools\make_water_scene.ps1

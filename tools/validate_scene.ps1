@@ -75,7 +75,7 @@ function Resolve-ValidatedMaterial($m, [string]$label) {
       }
     }
   }
-  foreach ($f in @("albedo","metal","rough","emission","emissionStrength","transmission","ior","absorption","scatter","pattern","textureScale","textureMaps")) {
+  foreach ($f in @("albedo","metal","rough","emission","emissionStrength","transmission","ior","absorption","scatter","subsurface","pattern","textureScale","textureMaps")) {
     $prop = $m.PSObject.Properties[$f]
     if ($null -ne $prop -and $null -ne $prop.Value) { $fields[$f] = $prop.Value }
   }
@@ -103,6 +103,10 @@ if ($null -eq $scene.materials) { Add-Error "missing materials" } else {
     if ($null -ne $fields.scatter) {
       $a = @($fields.scatter)
       if ($a.Count -ne 3) { Add-Error "$label.scatter: expected 3" } else { foreach ($vv in $a) { if ([double]$vv -lt 0) { Add-Error "$label.scatter values must be >= 0" } } }
+    }
+    if ($null -ne $fields.subsurface) {
+      $a = @($fields.subsurface)
+      if ($a.Count -ne 3) { Add-Error "$label.subsurface: expected 3" } else { foreach ($vv in $a) { if ([double]$vv -lt 0) { Add-Error "$label.subsurface values must be >= 0" } } }
     }
     if ($null -ne $fields.textureScale -and [double]$fields.textureScale -lt 0) { Add-Error "$label.textureScale must be >= 0" }
     if ($null -ne $fields.textureMaps) {
