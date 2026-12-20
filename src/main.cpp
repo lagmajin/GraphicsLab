@@ -1,8 +1,11 @@
-﻿#include "renderer.h"
+#include "renderer.h"
+#include <cstdio>
 #include "dx12.h"
+#include "exr_publisher.h"
 #include "vulkan_backend.h"
 #include "../include/shaderlab/render_settings.h"
 #include "sand_frame.h"
+#include "normal_mips.h"
 #include "mpm_clip.h"
 #include "sand_showcase.h"
 #include "../liquid/sand_cache.h"
@@ -68,7 +71,7 @@ bool compileShader(const std::string& dxcPath, bool vulkan,
                    const std::string& hlslPath,
                    const std::string& vsOut, const std::string& psOut,
                    std::string& logOut,
-                   const std::string& photonPsOut) {
+                   const std::string& photonPsOut, bool inlineRays, bool waveQueues) {
   if (dxcPath.empty()) { logOut = "dxc.exe not found. Install Vulkan SDK or put dxc on PATH.\n"; return false; }
   // DXC starts in the shader directory. Resolve relative paths before
   // changing directory, including scripts launched from the repository root.
@@ -76,7 +79,7 @@ bool compileShader(const std::string& dxcPath, bool vulkan,
   std::string dir = source.parent_path().string();
   auto runOne = [&](const char* entry, const char* stage, const std::string& out) -> int {
     std::string spirv = vulkan ? " -spirv" : "";
-    std::string cmd = quote(dxcPath) + " -T " + stage + " -E " + entry + spirv +
+    std::string cmd = quote(dxcPath) + " -T " + stage + " -E " + entry + spirv + (inlineRays ? " -D USE_INLINE_DXR=1" : "") +
       " -Fo " + quote(out) + " " + quote(source.string());
     // Launch dxc directly (no shell): std::system() from this GUI app proved unreliable.
     SECURITY_ATTRIBUTES sa{}; sa.nLength = sizeof(sa); sa.bInheritHandle = TRUE;
@@ -105,15 +108,23 @@ bool compileShader(const std::string& dxcPath, bool vulkan,
     { std::ofstream f(".shaderlab_trace.txt", std::ios::app); f << "dxc rc=" << rc << " cmd=" << cmd << "\n"; }
     return (int)rc;
   };
-  int rcVs = runOne("VSMain", "vs_6_0", vsOut);
-  int rcPs = runOne("PSMain", "ps_6_0", psOut);
+  int rcVs = runOne("VSMain", inlineRays ? "vs_6_5" : "vs_6_0", vsOut);
+  int rcPs = runOne("PSMain", inlineRays ? "ps_6_5" : "ps_6_0", psOut);
   logOut = readText(vsOut + ".log") + readText(psOut + ".log");
   // Optional photon entry in the same file (caustic photon pass). The photon
   // pass is a fullscreen pixel shader at FL11.0, so it reuses VSMain.
   if (!photonPsOut.empty() && readText(source.string()).find("PSPhoton") != std::string::npos) {
-    int rcPp = runOne("PSPhoton", "ps_6_0", photonPsOut);
+    int rcPp = runOne("PSPhoton", inlineRays ? "ps_6_5" : "ps_6_0", photonPsOut);
     logOut += readText(photonPsOut + ".log");
     if (rcPp != 0) logOut += "photon compile failed\n";
+  }
+  if (waveQueues) {
+    for (const char* entry : {"PSWaveTrace","PSWaveResolve"}) {
+      const std::string output = psOut + "." + entry;
+      const int rc = runOne(entry,inlineRays ? "ps_6_5" : "ps_6_0",output);
+      logOut += readText(output + ".log");
+      if (rc != 0) return false;
+    }
   }
   // std::system return is implementation defined; success = output file exists & non-empty
   // and dxc log contains no "error". Prefer file check (robust on MSVC).
@@ -200,6 +211,12 @@ static void collectShaderDeps(const fs::path& root, std::vector<fs::path>& out) 
 }
 
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
+  if (lpCmdLine && std::strcmp(lpCmdLine,"--wave-device")==0) {
+    const auto key = Dx12Renderer::waveAdapterKey();
+    DWORD written = 0;
+    return !key.empty() && WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), key.data(),
+            DWORD(key.size()), &written, nullptr) && written==key.size() ? 0 : 1;
+  }
   // Physical pixels for window sizing (sand captures must fit the screen).
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   traceLog("== start ==");
@@ -221,7 +238,30 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
   bool heightfieldMode = false; // 05_heightfield3d: 3D surface pass replaces splats entirely
   bool headless = false;
   bool noSplat = false;
+  bool inlineRays = false, restirDI = false, restirGI = false, pathGuiding = false;
+  bool adaptiveProduct = false, gpuTiming = false, skipPhotonClear = false, ghostTemporal = false;
+  bool ghostVariable = false;
+  uint32_t tileSize = 0, tileCells = 0, ghostHistoryCells = 0, ghostGridScale = 0;
+  bool waveProposals = false;
+  bool runtimeSeed = false;
+  uint32_t waveSeed = 0;
+  uint32_t waveCapacity = 0, waveCells = 0, waveStride = 3, waveRows = 0;
+  bool streamHalf = false, streamVariance = false, dedicatedCopy = false;
+  bool verifyCopy = false, pipeline = false, noPresent = false;
+  unsigned streamSlots = 1;
+  bool syncMapped = false;
+  std::string streamName;
+  bool gpuReplay = false, gpuProbe = false;
+  bool wavePrepare = false, wavePrepared = false;
+  std::vector<Uniforms> replayFrames;
+  std::ofstream gpuTimes;
+  int gpuWarmupMs = 0, probeGapMs = 0;
+  bool ptFilter = false, rgbGuiding = false, restirPT = false, refineGuide = false, indirectBudget = false;
+  bool normalMips = false;
   int headlessFrames = 3;
+  int sequenceCount = 0, sequenceStart = 0, sequenceIndex = 0;
+  double sequenceFps = 24.0;
+  bool linearOutput = false, pathGuide = false, splitGuide = false, branchStats = false, branchHistory = false, adaptivePixels = false, temporalPixels = false, oidnGuides = false;
   std::string headlessOut = "captures\\headless.png";
   std::string shaderPath, coastFile;
   std::string widthArg, heightArg, ssArg, atlasArg, atlasWArg, atlasHArg, aovArg, dumpPhotonsArg, samplesArg;
@@ -232,7 +272,71 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     std::transform(cmd.begin(), cmd.end(), cmd.begin(), ::tolower);
     useVulkan = cmd.find("--vulkan") != std::string::npos;
     sandMode = cmd.find("--sand") != std::string::npos;
-      pathMode = cmd.find("--path") != std::string::npos;
+    // Match the cinematic example switch separately from path guiding.
+    std::istringstream options(cmd);
+    for (std::string arg; options >> arg;) {
+      if (arg == "--path") pathMode = true;
+      if (arg == "--path-guiding") pathGuiding = true;
+      if (arg == "--pt-filter") ptFilter = true;
+      if (arg == "--rgb-guiding") rgbGuiding = true;
+      if (arg == "--restir-pt") restirPT = true;
+      if (arg == "--refine-guide") refineGuide = true;
+      if (arg=="--ghost-variable") ghostVariable=true;
+      if (arg.rfind("--ghost-grid-scale=",0)==0) {
+        ghostGridScale = uint32_t(strtoul(arg.c_str()+19,nullptr,10));
+        if (!ghostGridScale || ghostGridScale>65535) return 1;
+      }
+      if (arg == "--skip-photon-clear") skipPhotonClear = true;
+      if (arg.rfind("--gpu-warmup-ms=",0)==0)
+        gpuWarmupMs = std::clamp(atoi(arg.c_str()+16),0,5000);
+      if (arg == "--wave-proposals") waveProposals = true;
+      if (arg.rfind("--wave-seed=",0)==0) {
+        runtimeSeed = true;
+        waveSeed = uint32_t(std::strtoul(arg.c_str()+12,nullptr,10));
+      }
+      if (arg.rfind("--wave-rows=",0)==0) {
+        waveRows=uint32_t(atoi(arg.c_str()+12));
+        if (!waveRows || waveRows>8192) return 1;
+      }
+      if (arg.rfind("--wave-capacity=",0)==0) {
+        waveCapacity=uint32_t(atoi(arg.c_str()+16));
+        if (!waveCapacity || waveCapacity>8388608) return 1;
+      }
+      if (arg.rfind("--wave-stride=",0)==0) {
+        waveStride=uint32_t(atoi(arg.c_str()+14));
+        if (waveStride!=3 && waveStride!=4 && waveStride!=5 && waveStride!=8) return 1;
+      }
+      if (arg == "--gpu-timing") gpuTiming = true;
+      if (arg == "--sync-mapped") syncMapped=true;
+      if (arg == "--exr-pipeline") pipeline = true;
+      if (arg == "--exr-no-present") noPresent = true;
+      if (arg == "--verify-exr-copy") verifyCopy = true;
+      if (arg == "--exr-copy-queue") dedicatedCopy = true;
+      if (arg == "--exr-pair") streamSlots = 2;
+      if (arg == "--exr-triple") streamSlots = 3;
+      if (arg == "--exr-half") streamHalf = true;
+      if (arg == "--exr-variance") streamVariance = true;
+      if (arg.rfind("--exr-stream=",0)==0) streamName = arg.substr(13);
+      if (arg == "--gpu-replay") gpuReplay = true;
+      if (arg == "--gpu-probe") gpuProbe = true;
+      if (arg.rfind("--probe-gap-ms=",0)==0) probeGapMs = std::clamp(atoi(arg.c_str()+15),0,5000);
+      if (arg == "--wave-prepare") wavePrepare = true;
+      if (arg == "--wave-prepared") wavePrepared = true;
+      if (arg.rfind("--product-tile=",0)==0) {
+        tileSize = uint32_t(atoi(arg.c_str()+15));
+        if (tileSize!=4 && tileSize!=8 && tileSize!=16) return 1;
+        adaptiveProduct = true;
+      }
+      if (arg == "--ghost-temporal") ghostTemporal = true;
+      if (arg.rfind("--ghost-history-cells=",0)==0) {
+        const auto cells = strtoull(arg.c_str()+22,nullptr,10);
+        if (!cells || cells>16121856ull) return 1;
+        ghostHistoryCells = uint32_t(cells);
+        ghostTemporal = true;
+      }
+      if (arg == "--adaptive-product") adaptiveProduct = true;
+      if (arg == "--indirect-budget") indirectBudget = true;
+    }
     startPaused = cmd.find("--pause") != std::string::npos;
     pourMode = cmd.find("--pour") != std::string::npos;
     mpm = cmd.find("--mpm") != std::string::npos;
@@ -241,12 +345,18 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     showcase = sandMode && cmd.find("--showcase") != std::string::npos;
     fixedLight = cmd.find("--fixedlight") != std::string::npos;
     headless = cmd.find("--headless") != std::string::npos;
+    inlineRays = cmd.find("--dxr") != std::string::npos;
+    restirGI = cmd.find("--restir-gi") != std::string::npos;
+    restirDI = cmd.find("--restir-di") != std::string::npos;
+    normalMips = cmd.find("--normal-mips") != std::string::npos;
     noSplat = cmd.find("--nosplat") != std::string::npos;
     {
       auto getArg = [&](const char* key) -> std::string {
         size_t p = cmd.find(key);
         if (p == std::string::npos) return "";
-        size_t s = p + strlen(key), e = cmd.find(' ', s);
+        size_t s = p + strlen(key);
+        const bool quoted = p > 0 && cmd[p - 1] == '"';
+        size_t e = cmd.find(quoted ? '"' : ' ', s);
         return cmd.substr(s, e == std::string::npos ? cmd.size() - s : e - s);
       };
       std::string name = getArg("--clip=");
@@ -270,6 +380,25 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
       aovArg = getArg("--aov=");
       if (!aovArg.empty()) aov = atoi(aovArg.c_str());
       dumpPhotonsArg = getArg("--dumpphotons=");
+      auto count = getArg("--sequence=");
+      if (!count.empty()) {
+        sequenceCount = atoi(count.c_str());
+        linearOutput = cmd.find("--linear-output") != std::string::npos;
+        pathGuide = linearOutput && cmd.find("--specular-guide") != std::string::npos;
+        splitGuide = pathGuide && cmd.find("--split-dielectric") != std::string::npos;
+        branchStats = splitGuide && cmd.find("--branch-stats") != std::string::npos;
+        branchHistory = branchStats && cmd.find("--branch-history") != std::string::npos;
+        oidnGuides = linearOutput && cmd.find("--oidn-guides") != std::string::npos;
+        temporalPixels = cmd.find("--temporal-pixels") != std::string::npos;
+        adaptivePixels = linearOutput && cmd.find("--adaptive-pixels") != std::string::npos;
+        auto fps = getArg("--fps=");
+        auto start = getArg("--start-frame=");
+        if (!fps.empty()) sequenceFps = atof(fps.c_str());
+        if (!start.empty()) sequenceStart = atoi(start.c_str());
+        if (!headless || sequenceCount < 1 || sequenceStart < 0 ||
+            !(sequenceFps > 0 && sequenceFps <= 1000)) return 1;
+        headlessFrames = 2; // warm up once, then capture frame zero
+      }
       samplesArg = getArg("--samples=");
       if (!samplesArg.empty()) samplesOverride = atoi(samplesArg.c_str());
     }
@@ -298,6 +427,20 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
 
   shaderPath=fs::absolute(shaderPath).string();
   if (pathMode) shaderPath = (fs::current_path() / "shaders/examples/30_path_cinematic.hlsl").string();
+  // The tuner compiles each candidate into its own temporary directory.
+  // No DX12 device is created until all CPU compilation jobs have ended.
+  if (wavePrepare || wavePrepared) {
+    if (!headless || !noSplat || useVulkan || !tileSize || !linearOutput ||
+        !sequenceCount || pathMode || wavePrepare==wavePrepared) return 1;
+    if (wavePrepare) {
+      fs::path out = shaderPath + ".compiled";
+      if (!fs::create_directory(out)) return 1;
+      std::string log;
+      const bool ok = compileShader(dxc,false,shaderPath,(out/"vs.dxil").string(),
+          (out/"ps.dxil").string(),log,(out/"pps.dxil").string(),inlineRays,waveCapacity!=0);
+      return ok && fs::exists(out/"pps.dxil") ? 0 : 1;
+    }
+  }
   using Coast=liquid::CoastCache<uint32_t,320*240*12+1280*720>;
   std::unique_ptr<Coast> coast;
   if(fs::path(shaderPath).filename()=="27_headland.hlsl"){
@@ -312,9 +455,11 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
   int winW = sandMode ? 1450 : 1000, winH = sandMode ? 830 : 800; // DIP; 125% scaling -> ~1810x1040 physical
   if (!widthArg.empty()) winW = std::max(1, atoi(widthArg.c_str()));
   if (!heightArg.empty()) winH = std::max(1, atoi(heightArg.c_str()));
+  if (sequenceCount && widthArg.empty()) winW = 640;
+  if (sequenceCount && heightArg.empty()) winH = 360;
   g_hwnd = CreateWindowA("ShaderLab", useVulkan ? "ShaderLab [Vulkan] - editing shader auto-reloads"
                                                  : "ShaderLab [DX12] - editing shader auto-reloads",
-                         WS_OVERLAPPEDWINDOW, winX, winY, winW, winH,
+                         sequenceCount ? WS_POPUP : WS_OVERLAPPEDWINDOW, winX, winY, winW, winH,
                          nullptr, nullptr, hInst, nullptr);
   if(coast){
     RECT rect{0,0,1280,720};
@@ -330,23 +475,173 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
   }
 
   std::unique_ptr<IRenderer> renderer;
+  if (gpuProbe && (gpuReplay || !headless || !gpuTiming || (!tileSize && !ghostGridScale) || useVulkan ||
+                   !linearOutput || !sequenceCount)) return 1;
+  if (gpuReplay && (!gpuTiming || !tileSize || adaptivePixels || pathGuiding ||
+                    restirDI || restirGI || branchHistory || temporalPixels)) return 1;
+  if (waveProposals && useVulkan) return 1;
+  if (waveCapacity && (useVulkan || !linearOutput || !sequenceCount)) return 1;
   if (useVulkan) renderer = std::make_unique<VulkanRenderer>();
   else renderer = std::make_unique<Dx12Renderer>();
 
+  const uint32_t guideCells = 32768u * (restirPT ? 3u : 2u) * ((refineGuide ? 14u : 9u) + (rgbGuiding ? 2u : 0u));
+  if (ptFilter && (!restirGI || !pathGuiding)) return 1;
+  if (restirPT && restirGI) return 1;
+  if ((indirectBudget || refineGuide || restirPT || rgbGuiding) && !pathGuiding) return 1;
+  if (indirectBudget && (samplesOverride < 2 || samplesOverride >= 128)) return 1;
+  if ((inlineRays && (useVulkan || !headless)) || ((restirDI || restirGI || pathGuiding) && !linearOutput) || ((restirGI || pathGuiding) && adaptivePixels)) return 1;
+  renderer->inlineRays = inlineRays;
   float dpiScale = dpiScaleFor(g_hwnd);
   float ssFactor = headless ? (ssArg.empty() ? 2.0f : std::max(1.0f, (float)atof(ssArg.c_str()))) : 1.0f; // headless captures render at 2x backbuffer (supersampled)
   RECT rc{}; GetClientRect(g_hwnd, &rc);
   uint32_t W = (uint32_t)std::max<LONG>(rc.right, 1), H = (uint32_t)std::max<LONG>(rc.bottom, 1);
   W = (uint32_t)std::lround(W * dpiScale * ssFactor); H = (uint32_t)std::lround(H * dpiScale * ssFactor); // physical (xSS headless) pixels
+  if (sequenceCount) {
+    // Offline frame dimensions are physical pixels, independent of window DPI.
+    W = widthArg.empty() ? 640 : std::max(1, atoi(widthArg.c_str()));
+    H = heightArg.empty() ? 360 : std::max(1, atoi(heightArg.c_str()));
+  }
   bool explicitSize = !widthArg.empty() || !heightArg.empty();
   if(coast && headless && !explicitSize){W=1280;H=720;}
+  if (!useVulkan) static_cast<Dx12Renderer*>(renderer.get())->requireWaveOps = waveProposals || waveCapacity;
+  if (linearOutput) {
+    if (ghostGridScale) {
+      if (useVulkan || !ghostHistoryCells || adaptivePixels) return 1;
+      static_cast<Dx12Renderer*>(renderer.get())->ghostGridScale = ghostGridScale;
+      static_cast<Dx12Renderer*>(renderer.get())->ghostVariable = ghostVariable;
+    }
+    if (!useVulkan && skipPhotonClear)
+      static_cast<Dx12Renderer*>(renderer.get())->skipPhotonClear = true;
+    if (uint64_t(W) * H > 8192ull * 8192ull) return 1;
+    // Each additional float4 plane shares the existing linear UAV and readback.
+    if (adaptivePixels && (samplesOverride < 4 || samplesOverride >= 128)) return 1;
+    if (temporalPixels && !adaptivePixels) return 1;
+    renderer->adaptivePixels = adaptivePixels;
+    const uint32_t planes = branchHistory ? 6 : branchStats ? 5 : splitGuide ? 4 : pathGuide ? 2 : 1;
+    const uint64_t elements = uint64_t(W) * H * (planes + uint32_t(adaptivePixels || indirectBudget) + 2 * uint32_t(oidnGuides));
+    renderer->historyCells = uint32_t(W) * H * ((branchHistory ? 2 : 0) + uint32_t(adaptivePixels) + uint32_t(temporalPixels) + (restirDI ? 4 : 0) + (ptFilter ? 4 : 0) + (restirGI ? 8 : 0) + (restirPT ? 6 : 0));
+    // One sensor history or two ping-pong banks per reflection pair.
+    if (ghostTemporal) renderer->historyCells += ghostHistoryCells ? ghostHistoryCells : uint32_t(W) * H;
+    if (indirectBudget) renderer->historyCells += 2u * uint32_t(W) * H;
+    if (pathGuiding) renderer->historyCells += guideCells;
+    // Last plane is GPU-only and follows all path-guide records.
+    if (adaptiveProduct) renderer->historyCells += uint32_t(W) * H;
+    if (tileSize) {
+      tileCells = ((W+tileSize-1)/tileSize)*((H+tileSize-1)/tileSize);
+      renderer->historyCells += tileCells;
+    }
+    if (waveCapacity) {
+      if (!waveRows || waveRows>uint32_t(H)) return 1;
+      static_cast<Dx12Renderer*>(renderer.get())->waveRows = waveRows;
+      // Two bounded queues, a uint4 counter and one list head per band pixel.
+      // At most one continuation per sample. When both lists fit in
+      // one pool they can grow in opposite directions without collisions.
+      const bool packedPaths = waveStride!=3 && samplesOverride>0 &&
+          uint64_t(W)*waveRows*samplesOverride <= waveCapacity;
+      waveCells = 1u + uint32_t(W)*waveRows + (packedPaths ? 1u : 2u)*waveStride*waveCapacity;
+      renderer->historyCells += waveCells;
+    }
+    if (elements + renderer->historyCells > 8192ull * 8192ull) return 1;
+    renderer->linearPixels = static_cast<uint32_t>(elements);
+  }
   traceLog("before init");
   traceLog("init: calling");
   if (!renderer->init(g_hwnd, W, H)) {
+    if (gpuProbe) return 1;
     MessageBoxA(g_hwnd, useVulkan ? "Vulkan init failed (driver/SDK?). See README." : "DX12 init failed (GPU/driver?).", "ShaderLab", MB_ICONERROR);
     return 1;
   }
 
+  Dx12Renderer* stream = nullptr;
+  std::unique_ptr<void,decltype(&UnmapViewOfFile)> streamView(nullptr,UnmapViewOfFile);
+  if (noPresent && (!pipeline || !headless)) return 1;
+  if (pipeline && (!dedicatedCopy || streamName.empty())) return 1;
+  DWORD mappedBytes=0;
+  if (syncMapped) {
+    if (streamName.empty() || useVulkan || !headless || !linearOutput || !sequenceCount ||
+        pipeline || streamHalf || dedicatedCopy || gpuProbe || gpuReplay || streamSlots!=1) return 1;
+    mappedBytes = renderer->linearPixels*16u;
+    HANDLE mapping = OpenFileMappingA(FILE_MAP_WRITE,FALSE,streamName.c_str());
+    if (!mapping) return 1;
+    streamView.reset(MapViewOfFile(mapping,FILE_MAP_WRITE,0,0,mappedBytes));
+    CloseHandle(mapping);
+    if (!streamView) return 1;
+    static_cast<Dx12Renderer*>(renderer.get())->syncTarget=streamView.get();
+  } else if (!streamName.empty()) {
+    if (useVulkan || !linearOutput || !sequenceCount || gpuProbe) return 1;
+    stream = static_cast<Dx12Renderer*>(renderer.get());
+    stream->skipCapturePresent = noPresent;
+    stream->verifyCopy = verifyCopy;
+    stream->streamDepth = pipeline ? 3 : 2;
+    if (!stream->beginStream(streamHalf,streamVariance,dedicatedCopy,gpuTiming)) { traceLog("EXR stream allocation failed"); return 1; }
+    HANDLE mapping = OpenFileMappingA(FILE_MAP_WRITE,FALSE,streamName.c_str());
+    if (!mapping) { traceLog("EXR stream could not open shared mapping"); return 1; }
+    streamView.reset(MapViewOfFile(mapping,FILE_MAP_WRITE,0,0,SIZE_T(stream->streamBytes())*streamSlots));
+    CloseHandle(mapping);
+    if (!streamView) { traceLog("EXR stream allocation failed"); return 1; }
+  }
+  const int replayWarmupMs = gpuWarmupMs;
+  const bool reportPages = ghostGridScale && !stream && !gpuReplay && !gpuProbe;
+  const bool reportSync = !stream && linearOutput && !gpuProbe && !gpuReplay;
+  double receiverWaitMs=0;
+  auto beginTiming = [&](const std::string& path) {
+    gpuTimes.open(path);
+    gpuTimes << "frame,setup_ms,main_ms,total_ms,trace_ms,resolve_ms" << (reportPages ? (ghostVariable ? ",ghost_active_pages,ghost_coarse_pages" : ",ghost_active_pages") : "")
+             << (reportSync ? ",draw_wait_ms,readback_ms,handoff_ms,receiver_wait_ms" : "") << '\n';
+    return bool(gpuTimes);
+  };
+  auto recordTiming = [&](int frame, int slot = -1) {
+    double setupMs, mainMs, traceMs, resolveMs;
+    if (!static_cast<Dx12Renderer*>(renderer.get())->readGpuTiming(setupMs,mainMs,traceMs,resolveMs,slot)) return false;
+    gpuTimes << frame << ',' << setupMs << ',' << mainMs << ',' << setupMs+mainMs
+             << ',' << traceMs << ',' << resolveMs;
+    if (reportPages) gpuTimes << ',' << static_cast<Dx12Renderer*>(renderer.get())->ghostActivePages;
+    if (reportPages && ghostVariable) gpuTimes << ',' << static_cast<Dx12Renderer*>(renderer.get())->ghostCoarsePages;
+    if (reportSync) {
+      auto* dx=static_cast<Dx12Renderer*>(renderer.get());
+      gpuTimes << ',' << dx->drawWaitMs << ',' << dx->readbackMs << ',' << dx->handoffMs << ',' << receiverWaitMs;
+    }
+    gpuTimes << '\n';
+    return bool(gpuTimes);
+  };
+  if (gpuTiming) {
+    if (useVulkan || !linearOutput || !sequenceCount ||
+        !static_cast<Dx12Renderer*>(renderer.get())->enableGpuTiming()) return 1;
+    if (!beginTiming(headlessOut + (gpuReplay ? "_capture_gpu.csv" : "_gpu.csv"))) return 1;
+  }
+  std::ofstream transferTimes;
+  if (stream && stream->copyTiming()) {
+    transferTimes.open(headlessOut + "_transfer_gpu.csv");
+    transferTimes.precision(12);
+    transferTimes << "frame,draw_start_ms,copy_start_ms,copy_end_ms,copy_ms\n";
+    if (!transferTimes) return 1;
+  }
+  std::vector<Dx12Renderer::StreamSample> handoff;
+  if (stream && dedicatedCopy && gpuTiming) handoff.resize(sequenceCount);
+  // Python owns the mapping. Acknowledge consumption before overwriting it.
+  auto publish = [&](int index) {
+    DWORD n = 0;
+    char token = 0;
+    auto* sample = handoff.empty() ? nullptr : &handoff[index];
+    using Clock = std::chrono::steady_clock;
+    const auto beforeAck = sample ? Clock::now() : Clock::time_point{};
+    if (unsigned(index)>=streamSlots && (!ReadFile(GetStdHandle(STD_INPUT_HANDLE),&token,1,&n,nullptr) ||
+                  n != 1 || token != 'A')) return false;
+    if (sample && unsigned(index)>=streamSlots)
+      sample->receiverMs = std::chrono::duration<double,std::milli>(Clock::now()-beforeAck).count();
+    auto* target = static_cast<uint8_t*>(streamView.get()) + SIZE_T(index%streamSlots)*stream->streamBytes();
+    if (!stream->readStream(index,target,sample)) return false;
+    if (gpuTiming && !recordTiming(sequenceStart+index,stream->streamSlot(index))) return false;
+    if (stream->copyTiming()) {
+      transferTimes << sequenceStart+index << ',' << stream->drawStartMs << ','
+                    << stream->copyStartMs << ',' << stream->copyEndMs << ','
+                    << stream->copyEndMs-stream->copyStartMs << '\n';
+      if (!transferTimes) return false;
+    }
+    const uint32_t packet[] = {uint32_t(index), uint32_t(sequenceStart+index),
+                               stream->streamBytes(), uint32_t(sequenceCount)};
+    return WriteFile(GetStdHandle(STD_OUTPUT_HANDLE),packet,sizeof(packet),&n,nullptr) && n==sizeof(packet);
+  };
   studio = studio && fs::path(shaderPath).filename() == "03_sand.hlsl";
   MpmClip clip;
   bool depthLayers = true;
@@ -387,19 +682,22 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     std::vector<uint8_t> px((std::istreambuf_iterator<char>(af)), std::istreambuf_iterator<char>());
     int aw = atlasWArg.empty() ? 0 : atoi(atlasWArg.c_str());
     int ah = atlasHArg.empty() ? 0 : atoi(atlasHArg.c_str());
-    if (aw <= 0 || ah <= 0 || px.size() != (size_t)aw * (size_t)ah * 4) {
-      std::ofstream(".shader_errors.txt") << "atlas override: bad size\n";
-      traceLog("atlas override: bad size");
+    std::vector<uint32_t> offs, pits;
+    if (!normal_mips::pack(px,aw,ah,normalMips,offs,pits)) {
+      std::ofstream(".shader_errors.txt") << "atlas override: invalid size or layer count\n";
+      traceLog("atlas override: invalid size or layer count");
+      if (headless) return 1;
     } else {
-      std::vector<uint32_t> offs{0};
-      std::vector<uint32_t> pits{(uint32_t)(aw * 4)};
-      bool ok = renderer->setAtlasTexture(px.data(), aw, ah, 1, offs.data(), pits.data(), (int)px.size());
+      bool ok = renderer->setAtlasTexture(px.data(), aw, ah, (int)offs.size(), offs.data(), pits.data(), (int)px.size());
       traceLog(ok ? "atlas override applied" : "atlas override FAILED");
-      if (!ok) std::ofstream(".shader_errors.txt") << "atlas override upload failed\n";
+      if (!ok) {
+        std::ofstream(".shader_errors.txt") << "atlas override upload failed\n";
+        if (headless) return 1;
+      }
     }
   }
   traceLog("init ok");
-  std::string tmpDir = (fs::temp_directory_path() / "shaderlab").string();
+  std::string tmpDir = wavePrepared ? shaderPath + ".compiled" : (fs::temp_directory_path() / "shaderlab").string();
   { std::string m = "shader=" + shaderPath + " tmp=" + tmpDir + " exists=" + (fs::exists(shaderPath) ? "1" : "0"); traceLog(m.c_str()); }
   fs::create_directories(tmpDir);
   std::string vsOut = tmpDir + (useVulkan ? "\\vs.spv" : "\\vs.dxil");
@@ -441,11 +739,11 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     watch(sceneBinPath);
     if (!splatPath.empty()) watch(splatPath);
     traceLog("compile start");
-    fs::remove(vsOut); fs::remove(psOut);
     std::string ppsOut = tmpDir + (useVulkan ? "\\pps.spv" : "\\pps.dxil");
-    fs::remove(ppsOut);
+    if (!wavePrepared) { fs::remove(vsOut); fs::remove(psOut); fs::remove(ppsOut); }
     std::string log;
-    bool ok = compileShader(dxc, useVulkan, shaderPath, vsOut, psOut, log, ppsOut);
+    bool ok = wavePrepared ? (fs::exists(vsOut) && fs::exists(psOut) && fs::exists(ppsOut))
+                           : compileShader(dxc, useVulkan, shaderPath, vsOut, psOut, log, ppsOut, inlineRays, waveCapacity!=0);
     { std::string m = std::string("compile ok=") + (ok ? "1" : "0") + " log: " + log.substr(0, 400); traceLog(m.c_str()); }
     if (!ok) {
       OutputDebugStringA(log.c_str());
@@ -475,8 +773,13 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     auto vs = readFile(vsOut), ps = readFile(psOut);
     if (fs::exists(ppsOut)) {
       auto pps = readFile(ppsOut);
-      if (!pps.empty() && !renderer->setPhotonShaders(vs, pps)) traceLog("photon pipeline failed");
-    }
+      if (pps.empty() || !renderer->setPhotonShaders(vs, pps)) {
+        traceLog("photon pipeline failed");
+        if (restirDI || pathGuiding || tileSize || waveCapacity) return false;
+      }
+    } else if (restirDI || pathGuiding || tileSize || waveCapacity) return false;
+    if (waveCapacity && !static_cast<Dx12Renderer*>(renderer.get())->setWaveShaders(
+            vs,readFile(psOut+".PSWaveTrace"),readFile(psOut+".PSWaveResolve"))) return false;
 
     { std::string m = "setShaders blobs vs=" + std::to_string(vs.size()) + " ps=" + std::to_string(ps.size()); traceLog(m.c_str()); }
     if (!renderer->setShaders(vs, ps)) {
@@ -501,6 +804,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
               bin.data() + 16 + (size_t)triCount * kSceneTriangleStride, bvhCount);
         }
       }
+      if (inlineRays && !applied) return false;
       if (!applied) { std::string m = "scene geometry not applied: " + sceneBinPath; traceLog(m.c_str()); }
     }
     frameDirty = true;
@@ -535,6 +839,8 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
   auto previous = std::chrono::steady_clock::now();
   double simAcc = 0.0; auto simLast = std::chrono::steady_clock::now();
   bool running = true;
+  ExrPublisher publisher;
+  if (pipeline) publisher.start(publish);
   while (running) {
     MSG msg{};
     while (PeekMessageA(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -613,6 +919,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     uint32_t cw = (uint32_t)std::lround(std::max<LONG>(cur.right, 1) * dpiScale * ssFactor);
     uint32_t ch = (uint32_t)std::lround(std::max<LONG>(cur.bottom, 1) * dpiScale * ssFactor);
     if(coast && headless && !explicitSize){cw=1280;ch=720;}
+    if (sequenceCount) { cw = W; ch = H; }
     if (cw != W || ch != H) { W = cw; H = ch; renderer->resize(W, H); }
 
     if (!paused) animationTime += dt;
@@ -621,7 +928,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
       // Coast replay cycles the cached clip on active time; pausing freezes it.
       float t = float((headless ? 0LL : std::llround(animationTime * 30)) % coast->size()) / 30.f;
       try { renderer->setSandData(coast->sample(t), Coast::words, 1); }
-      catch (const std::exception& e) { traceLog(e.what()); renderer->shutdown(); return 1; }
+      catch (const std::exception& e) { traceLog(e.what()); publisher.finish(); renderer->shutdown(); return 1; }
       u.iSandGridX = 320; u.iSandGridY = 240; u.iSandGridZ = .085f; u.iSandGridW = 28;
       u.iTime = t;
     } else {
@@ -712,14 +1019,135 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int) {
     // so heavy scenes can be captured at high resolution inside the GPU
     // timeout. Only set when requested, to leave the sand path intact.
     if (samplesOverride > 0) u.viewY = (float)samplesOverride;
+    if (sequenceCount) {
+      // Generic wave calibration uses the unused grid dimensions for the
+      // seed. Two 16-bit halves are exact in float, even for 0xffffffff.
+      if (runtimeSeed) {
+        u.iSandGridX = float(waveSeed & 0xffffu);
+        u.iSandGridY = float(waveSeed >> 16);
+      }
+      // Negative iTime.w selects the generic offline clock (seconds/frame).
+      u.iTime = float((double(sequenceStart) + sequenceIndex) / sequenceFps);
+      u.mpmPlayback = -float(1.0 / sequenceFps);
+      if (adaptivePixels || indirectBudget || oidnGuides) u.iTweakAW = float(renderer->linearPixels / (uint32_t(W) * H));
+      if (pathGuiding) u.iTweakBZ = headlessFrames > 1 ? -1.0f : 0.0f;
+      const uint32_t imageCells = renderer->linearPixels + renderer->historyCells
+          - waveCells - tileCells - (pathGuiding ? guideCells : 0) - (adaptiveProduct ? uint32_t(W)*H : 0);
+      if ((adaptiveProduct || waveCapacity) && linearOutput) {
+        u.iTweakBX = float(imageCells / (uint32_t(W)*H));
+        u.iTweakBY = pathGuiding ? float(guideCells) : 0.0f;
+      }
+      if (restirDI || restirGI || pathGuiding) {
+        u.iTweakBW = float(imageCells / (uint32_t(W)*H) - (restirDI ? 4 : 0) - (ptFilter ? 4 : 0) - (restirGI ? 8 : 0) - (restirPT ? 6 : 0));
+      }
+      if (ghostTemporal) u.iTweakBW = float(renderer->linearPixels / (uint32_t(W) * H));
+      if (ghostTemporal || adaptiveProduct || branchHistory || temporalPixels || restirDI || restirGI || pathGuiding) u.sandFloor = float(sequenceIndex); // reset on each new sequence
+      if (linearOutput) u.sandDust = branchHistory ? -5.0f : branchStats ? -4.0f : splitGuide ? -3.0f : pathGuide ? -2.0f : -1.0f;
+    }
+    if (gpuTiming && gpuWarmupMs>0) {
+      // Repeat the uncaptured frame; leave sequenceIndex and shader time frozen.
+      const auto until = std::chrono::steady_clock::now()+std::chrono::milliseconds(gpuWarmupMs);
+      do { renderer->draw(u); } while (std::chrono::steady_clock::now()<until);
+      gpuWarmupMs=0;
+    }
+    if (stream && headlessFrames == 1) {
+      if (pipeline) {
+        const double previous = publisher.blockedMs;
+        if (!publisher.reserve(stream->streamDepth)) return 1;
+        if (!handoff.empty()) handoff[sequenceIndex].slotWaitMs = publisher.blockedMs-previous;
+      }
+      if (!stream->captureNext(sequenceIndex)) return 1;
+    }
     renderer->draw(u);
-    if (headless && --headlessFrames <= 0) break;
+    if (headless && --headlessFrames <= 0) {
+      if (!sequenceCount) break;
+      // Calibration uses the normal sequence and per-frame fences,
+      // but never allocates a readback buffer for the image or writes pixels.
+      if (gpuProbe) {
+        if (!recordTiming(sequenceStart+sequenceIndex)) return 1;
+        if (++sequenceIndex == sequenceCount) break;
+        if (probeGapMs) Sleep(DWORD(probeGapMs));
+        headlessFrames = 1;
+        continue;
+      }
+      if (stream) {
+        if (pipeline) publisher.submit();
+        else if (sequenceIndex && !publish(sequenceIndex-1)) return 1;
+        if (gpuReplay) replayFrames.push_back(u);
+        if (++sequenceIndex == sequenceCount) {
+          if (!pipeline && !publish(sequenceIndex-1)) return 1;
+          break;
+        }
+        headlessFrames = 1;
+        continue;
+      }
+      char suffix[48];
+      std::snprintf(suffix, sizeof(suffix), "_%06lld.bmp", (long long)sequenceStart + sequenceIndex);
+      if (linearOutput) std::snprintf(suffix, sizeof(suffix), "_%06lld.rgba32f", (long long)sequenceStart + sequenceIndex);
+      bool ok = linearOutput ? renderer->dumpPhotonGrid(headlessOut + suffix, true)
+                             : renderer->capturePNG(headlessOut + suffix);
+      if (!ok) {
+        traceLog("sequence capture failed");
+        renderer->shutdown();
+        return 1;
+      }
+      if (syncMapped) {
+        // The consumer releases the shared frame after copying it and
+        // withholds the last ACK of each batch until saving completes.
+        const uint32_t packet[]={uint32_t(sequenceIndex),uint32_t(sequenceStart+sequenceIndex),
+                                 mappedBytes,uint32_t(sequenceCount)};
+        DWORD n=0;
+        char ack=0;
+        const auto start=std::chrono::steady_clock::now();
+        if (!WriteFile(GetStdHandle(STD_OUTPUT_HANDLE),packet,sizeof(packet),&n,nullptr) ||
+            n!=sizeof(packet) || !ReadFile(GetStdHandle(STD_INPUT_HANDLE),&ack,1,&n,nullptr) ||
+            n!=1 || ack!='A') return 1;
+        receiverWaitMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+      }
+      if (gpuTiming && !recordTiming(sequenceStart+sequenceIndex)) return 1;
+      if (gpuReplay) replayFrames.push_back(u);
+      if (++sequenceIndex == sequenceCount) break;
+      headlessFrames = 1;
+    }
+  }
+  if (!publisher.finish()) return 1;
+  if (!handoff.empty()) {
+    std::ofstream stats(headlessOut + "_handoff.csv");
+    stats << "frame,slot_wait_ms,receiver_wait_ms,fence_wait_ms,host_copy_ms\n";
+    for (int i=0; i<sequenceIndex; ++i) {
+      const auto& s = handoff[i];
+      stats << sequenceStart+i << ',' << s.slotWaitMs << ',' << s.receiverMs << ','
+            << s.fenceMs << ',' << s.hostCopyMs << '\n';
+    }
+    stats.close();
+    if (!stats) return 1;
+  }
+  if (pipeline) {
+    std::ofstream stats(headlessOut + "_publisher.csv");
+    stats << "frames,slots,stalls,blocked_ms,skipped_presents\n" << sequenceIndex << ',' << stream->streamDepth
+          << ',' << publisher.stalls << ',' << publisher.blockedMs << ',' << stream->skippedCapturePresents << '\n';
+    stats.close();
+    if (!stats) return 1;
+  }
+  if (gpuReplay) {
+    // Frame zero resets the adaptive tile history. Replay captured uniforms
+    // exactly, without staging copies, host file IO or camera updates.
+    if (int(replayFrames.size())!=sequenceCount || replayFrames.empty()) return 1;
+    gpuTimes.close();
+    if (!gpuTimes || !beginTiming(headlessOut + "_gpu.csv")) return 1;
+    const auto until = std::chrono::steady_clock::now()+std::chrono::milliseconds(replayWarmupMs);
+    do { renderer->draw(replayFrames.front()); } while (std::chrono::steady_clock::now()<until);
+    for (int i=0; i<sequenceCount; ++i) {
+      renderer->draw(replayFrames[i]);
+      if (!recordTiming(sequenceStart+i)) return 1;
+    }
   }
   if (!dumpPhotonsArg.empty()) {
     bool okp = renderer->dumpPhotonGrid(dumpPhotonsArg);
     traceLog(okp ? "photon grid dump ok" : "photon grid dump FAILED");
   }
-  if (headless) {
+  if (sequenceCount && sequenceIndex != sequenceCount) { renderer->shutdown(); return 1; }
+  if (headless && !sequenceCount) {
     bool okc = renderer->capturePNG(headlessOut);
     traceLog(okc ? "headless capture ok" : "headless capture FAILED");
     if (!okc) { std::ofstream(".shader_errors.txt") << "headless capturePNG failed backend=" << (useVulkan ? "vulkan" : "dx12") << "\n"; }

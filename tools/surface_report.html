@@ -1,0 +1,57 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ShaderLab · デノイズ比較</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101615;color:#eff2ee;font:15px/1.65 system-ui,sans-serif}
+main{max-width:970px;margin:auto;padding:26px 18px}header,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between}
+h1{font-size:25px;margin:4px 0 14px}small,footer,#info{color:#a4b8b3}small{font-weight:600;letter-spacing:.18em;color:#82e3c1}
+button,select{font:inherit;border:1px solid #40544e;background:#192723;color:inherit;padding:7px 12px;border-radius:7px}button{cursor:pointer}
+#view{position:relative;overflow:hidden;background:#080c0b;margin:14px 0 12px}img,#wipe{position:absolute;inset:0;width:100%;height:100%;margin:0}
+#wipe{opacity:0;cursor:ew-resize;touch-action:none}#view:focus-within{outline:2px solid #82e3c1}
+#edge{position:absolute;top:0;bottom:0;border-left:2px solid white;pointer-events:none;filter:drop-shadow(0 0 3px black)}
+#edge:after{content:'◀ ▶';position:absolute;top:48%;left:-21px;width:42px;padding:5px 0;background:white;text-align:center;color:#10221b;border-radius:20px;font-size:12px}
+#frame{flex:1;min-width:80px;accent-color:#82e3c1}#number{font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;margin:20px 0 12px;font-variant-numeric:tabular-nums}td,th{padding:8px;text-align:right;border-bottom:1px solid #30443f}td:first-child,th:first-child{text-align:left}
+tr:last-child{color:#82e3c1}footer{font-size:13px}#right{margin-left:auto}#info{margin-bottom:12px}
+@media(max-width:600px){body{font-size:13px}td,th{padding:4px}select{max-width:44%;padding:6px}h1{font-size:20px}}
+</style><main>
+<header><div><small>SHADERLAB　 /　 HDR</small><h1>デノイズと動き補正の比較</h1></div><select id="scene" aria-label="シーン"></select></header>
+<div id="info"></div><div class="row"><select id="left" aria-label="左の方式"></select><select id="right" aria-label="右の方式"></select></div>
+<div id="view"><img id="b" alt="右の方式"><img id="a" alt="左の方式"><div id="edge"></div><input type="range" id="wipe" aria-label="境界位置" value="50"></div>
+<div class="row"><button id="play">▶ 再生</button><input type="range" min="0" id="frame" aria-label="フレーム"><span id="number"></span><select id="rate" aria-label="速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1">1×</option></select></div>
+<table><thead><tr><th>全フレーム平均</th><th>平均絶対誤差</th><th>フレーム間誤差</th></tr></thead><tbody id="rows"></tbody></table>
+<footer>境界を左右にドラッグして比較できます。通常は色のみ、ガイドはアルベドと世界座標の法線を使います。混合は両者を等分し、時間方向に処理します。動き補正を選ぶと光学フローをカメラと深度からの再投影に切り替えます。<br>表示には同じ露出とトーンマップを適用しています。数値は表示変換前の線形 RGB で計算し、参照平均からの残差とそのフレーム間差分の絶対値を平均しています。低いほど良好です。削減率は左の方式が基準です。</footer>
+</main><script>
+const studies=/*DATA*/[], el=id=>document.getElementById(id);
+const names={color:'通常',surface:'ガイド',blend:'混合',primary:'混合 ＋ 動き補正'};
+let s,timer;
+studies.forEach((d,i)=>el('scene').add(new Option(d.title,i)));
+function paint(){
+ const i=+el('frame').value, l=el('left').value,r=el('right').value;
+ el('a').src=s.video[l][i];el('b').src=s.video[r][i];el('number').textContent=(i+1)+' / '+s.frames;
+}
+function update(){
+ const l=el('left').value,r=el('right').value,tbody=el('rows');tbody.replaceChildren();
+ for(const k of [l,r,null]){
+  const tr=tbody.insertRow();tr.insertCell().textContent=k?names[k]:'削減率';
+  for(const m of ['mae','delta_mae']){
+   const v=s.metrics[l][m];
+   tr.insertCell().textContent=k?s.metrics[k][m].toFixed(6):v?(100*(1-s.metrics[r][m]/v)).toFixed(2)+'%':'—';
+  }
+ }
+ paint();
+}
+function stop(){clearInterval(timer);timer=null;el('play').textContent='▶ 再生'}
+function load(){
+ stop();s=studies[+el('scene').value];el('view').style.aspectRatio=s.width+'/'+s.height;
+ el('info').textContent=s.width+' × '+s.height+'　 /　 '+s.samples[0]+' spp　 /　 参照 '+s.samples[1]+' spp × 2　 /　 seed '+s.seed;
+ for(const id of ['left','right']){
+  const menu=el(id);menu.replaceChildren();Object.keys(s.video).forEach(k=>menu.add(new Option(names[k],k)));
+ }
+ el('right').value=s.video.primary?'primary':'blend';el('frame').max=s.frames-1;el('frame').value=0;update();
+}
+el('wipe').oninput=()=>{const p=el('wipe').value;el('edge').style.left=p+'%';el('a').style.clipPath='inset(0 '+(100-p)+'% 0 0)'};
+el('play').onclick=()=>{if(timer)return stop();el('play').textContent='Ⅱ 停止';timer=setInterval(()=>{el('frame').value=(+el('frame').value+1)%s.frames;paint()},1000/(s.fps*el('rate').value))};
+el('rate').onchange=()=>{if(timer){stop();el('play').click()}};
+el('scene').onchange=load;el('frame').oninput=paint;el('left').onchange=el('right').onchange=update;
+load();el('wipe').oninput();
+</script></html>

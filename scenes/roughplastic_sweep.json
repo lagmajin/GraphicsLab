@@ -1,0 +1,348 @@
+{
+  "version": 1,
+  "units": "meter",
+  "up": [
+    0,
+    1,
+    0
+  ],
+  "camera": {
+    "position": [
+      0,
+      1.52,
+      -7
+    ],
+    "target": [
+      0,
+      1.52,
+      0
+    ],
+    "up": [
+      0,
+      1,
+      0
+    ],
+    "focalLengthMm": 42,
+    "sensorHeightMm": 24.0,
+    "fNumber": 1000,
+    "focusDistance": 4,
+    "exposureEV100": 2,
+    "exposureComp": 0.0,
+    "shutterAngle": 0,
+    "velocity": [
+      0,
+      0,
+      0
+    ]
+  },
+  "environment": {
+    "type": "atmosphere",
+    "rayleighScattering": [
+      5.8e-06,
+      1.35e-05,
+      3.31e-05
+    ],
+    "mieScattering": 3.2e-06,
+    "mieExtinction": 3.6e-06,
+    "mieAnisotropy": 0.76,
+    "sunDirection": [
+      -0.16,
+      0.1,
+      1.0
+    ],
+    "sunIntensity": 0,
+    "steps": 24
+  },
+  "materials": {
+    "paint0": {
+      "albedo": [
+        0.65,
+        0.35,
+        0.1
+      ],
+      "rough": 0.25,
+      "clearcoat": 1,
+      "clearcoatRoughness": 0.25,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    },
+    "ivory0": {
+      "albedo": [
+        0.94,
+        0.94,
+        0.94
+      ],
+      "rough": 0.25,
+      "clearcoat": 1,
+      "clearcoatRoughness": 0.25,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    },
+    "paint1": {
+      "albedo": [
+        0.65,
+        0.35,
+        0.1
+      ],
+      "rough": 0.5,
+      "clearcoat": 1,
+      "clearcoatRoughness": 0.5,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    },
+    "ivory1": {
+      "albedo": [
+        0.94,
+        0.94,
+        0.94
+      ],
+      "rough": 0.5,
+      "clearcoat": 1,
+      "clearcoatRoughness": 0.5,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    },
+    "paint2": {
+      "albedo": [
+        0.65,
+        0.35,
+        0.1
+      ],
+      "rough": 0.65,
+      "clearcoat": 1,
+      "clearcoatRoughness": 0.65,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    },
+    "ivory2": {
+      "albedo": [
+        0.94,
+        0.94,
+        0.94
+      ],
+      "rough": 0.65,
+      "clearcoat": 1,
+      "clearcoatRoughness": 0.65,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    },
+    "paint3": {
+      "albedo": [
+        0.65,
+        0.35,
+        0.1
+      ],
+      "rough": 1,
+      "clearcoat": 1,
+      "clearcoatRoughness": 1,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    },
+    "ivory3": {
+      "albedo": [
+        0.94,
+        0.94,
+        0.94
+      ],
+      "rough": 1,
+      "clearcoat": 1,
+      "clearcoatRoughness": 1,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    }
+  },
+  "objects": [
+    {
+      "name": "paint0",
+      "type": "sphere",
+      "center": [
+        -2.43,
+        0.73,
+        0
+      ],
+      "radius": 0.72,
+      "material": "paint0"
+    },
+    {
+      "name": "ivory0",
+      "type": "sphere",
+      "center": [
+        -2.43,
+        2.31,
+        0
+      ],
+      "radius": 0.72,
+      "material": "ivory0"
+    },
+    {
+      "name": "paint1",
+      "type": "sphere",
+      "center": [
+        -0.81,
+        0.73,
+        0
+      ],
+      "radius": 0.72,
+      "material": "paint1"
+    },
+    {
+      "name": "ivory1",
+      "type": "sphere",
+      "center": [
+        -0.81,
+        2.31,
+        0
+      ],
+      "radius": 0.72,
+      "material": "ivory1"
+    },
+    {
+      "name": "paint2",
+      "type": "sphere",
+      "center": [
+        0.81,
+        0.73,
+        0
+      ],
+      "radius": 0.72,
+      "material": "paint2"
+    },
+    {
+      "name": "ivory2",
+      "type": "sphere",
+      "center": [
+        0.81,
+        2.31,
+        0
+      ],
+      "radius": 0.72,
+      "material": "ivory2"
+    },
+    {
+      "name": "paint3",
+      "type": "sphere",
+      "center": [
+        2.43,
+        0.73,
+        0
+      ],
+      "radius": 0.72,
+      "material": "paint3"
+    },
+    {
+      "name": "ivory3",
+      "type": "sphere",
+      "center": [
+        2.43,
+        2.31,
+        0
+      ],
+      "radius": 0.72,
+      "material": "ivory3"
+    }
+  ],
+  "volume": {
+    "type": "height_fog",
+    "density": 0,
+    "extinctionScale": 1.35,
+    "heightScale": 2.4,
+    "anisotropy": 0.58,
+    "color": [
+      1.0,
+      1.0,
+      1.0
+    ]
+  },
+  "animation": {
+    "fps": 24,
+    "duration": 1,
+    "time": 0.0
+  },
+  "lights": [
+    {
+      "type": "point",
+      "position": [
+        -3,
+        5,
+        -3
+      ],
+      "color": [
+        1,
+        0.86,
+        0.7
+      ],
+      "intensity": 24,
+      "radius": 0
+    },
+    {
+      "type": "point",
+      "position": [
+        4,
+        3,
+        -2
+      ],
+      "color": [
+        0.48,
+        0.7,
+        1
+      ],
+      "intensity": 14,
+      "radius": 0
+    },
+    {
+      "type": "point",
+      "position": [
+        0,
+        5,
+        0.9
+      ],
+      "color": [
+        1,
+        0.95,
+        0.85
+      ],
+      "intensity": 24,
+      "radius": 0
+    }
+  ]
+}

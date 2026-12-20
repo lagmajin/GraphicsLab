@@ -413,6 +413,10 @@ $sunDir = @(0.30, 0.12, 1.0)
 $scene = [ordered]@{
   version = 1
   units = "meter"
+  textureAtlas = @("textures/wood095_color.jpg", "textures/wood095_normal.jpg", "textures/wood095_rough.jpg")
+  displacedSwells = $true
+  whitecaps = $false
+  photonMap = [ordered]@{ halfExtent = @(0.21, 0.15, 0.21); emissionWidth = 0.42; gain = 0.01; maxSunFraction = 16.0 }
   up = @(0, 1, 0)
   camera = [ordered]@{
     position = @(0.0, 0.62, -0.42)
@@ -420,7 +424,7 @@ $scene = [ordered]@{
     up = @(0, 1, 0)
     focalLengthMm = 35.0
     sensorHeightMm = 24.0
-    fNumber = 4.0
+    fNumber = 16.0
     focusDistance = 0.44
     exposureEV100 = 2.4
     exposureComp = 0.0
@@ -438,14 +442,14 @@ $scene = [ordered]@{
   }
   materials = [ordered]@{
     sea = [ordered]@{ albedo = @(0.02, 0.05, 0.06); metal = 0.0; rough = 0.09; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.333; absorption = @(0.42, 0.075, 0.035); scatter = @(0.06, 0.022, 0.010) }
-    water_cup = [ordered]@{ albedo = @(0.02, 0.06, 0.07); metal = 0.0; rough = 0.008; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.333; absorption = @(10.0, 2.4, 1.2); scatter = @(3.0, 0.8, 0.45) }
+    water_cup = [ordered]@{ albedo = @(0.02, 0.06, 0.07); metal = 0.0; rough = 0.008; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.333; absorption = @(0.35, 0.06, 0.025); scatter = @(0.005, 0.005, 0.005) }
     bubble = [ordered]@{ albedo = @(0.05, 0.06, 0.06); metal = 0.0; rough = 0.0; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.2; absorption = @(0.0, 0.0, 0.0) }
     glass = [ordered]@{ albedo = @(0.04, 0.06, 0.05); metal = 0.0; rough = 0.004; emission = @(0, 0, 0); emissionStrength = 0.0; transmission = 1.0; ior = 1.52; absorption = @(0.06, 0.025, 0.035) }
     wood = [ordered]@{ albedo = @(1.0, 1.0, 1.0); metal = 0.0; rough = 0.42; emission = @(0, 0, 0); emissionStrength = 0.0; textureScale = 1.2; textureMaps = "color,normal,rough" }
     sand = [ordered]@{ albedo = @(0.52, 0.45, 0.32); metal = 0.0; rough = 0.90; emission = @(0, 0, 0); emissionStrength = 0.0; pattern = "sand" }
   }
   objects = @(
-    [ordered]@{ name = "ocean"; type = "ocean"; center = @(0, 0, 0); material = "sea" }
+    [ordered]@{ name = "ocean"; type = "ocean"; waveScale = 0.24; choppiness = 0.46; waveWarp = 0.48; rimLight = $false; center = @(0, 0, 0); material = "sea" }
     [ordered]@{ name = "seafloor"; type = "plane"; center = @(0, -4.0, 0); normal = @(0, 1, 0); size = @(400.0, 400.0); material = "sand" }
     [ordered]@{ name = "plinth"; type = "mesh"; asset = "assets/plinth.gltf"; material = "wood" }
     [ordered]@{ name = "ledge"; type = "mesh"; asset = "assets/ledge.gltf"; material = "wood" }

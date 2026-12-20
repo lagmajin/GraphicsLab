@@ -1,0 +1,225 @@
+{
+  "version": 1,
+  "units": "meter",
+  "up": [
+    0,
+    1,
+    0
+  ],
+  "camera": {
+    "position": [
+      0.23,
+      0.32,
+      0.95
+    ],
+    "target": [
+      0,
+      0.28,
+      0
+    ],
+    "up": [
+      0,
+      1,
+      0
+    ],
+    "focalLengthMm": 37,
+    "sensorHeightMm": 24.0,
+    "fNumber": 128,
+    "focusDistance": 1,
+    "exposureEV100": 2,
+    "exposureComp": 0.0,
+    "shutterAngle": 180.0,
+    "velocity": [
+      -0.45,
+      0,
+      0
+    ]
+  },
+  "environment": {
+    "type": "atmosphere",
+    "rayleighScattering": [
+      5.8e-06,
+      1.35e-05,
+      3.31e-05
+    ],
+    "mieScattering": 3.2e-06,
+    "mieExtinction": 3.6e-06,
+    "mieAnisotropy": 0.76,
+    "sunDirection": [
+      -0.16,
+      0.1,
+      1.0
+    ],
+    "sunIntensity": 0,
+    "steps": 24
+  },
+  "materials": {
+    "matte": {
+      "albedo": [
+        0.65,
+        0.62,
+        0.55
+      ],
+      "rough": 0.65,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    },
+    "copper": {
+      "albedo": [
+        0.94,
+        0.42,
+        0.14
+      ],
+      "rough": 0.24,
+      "metal": 1,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    },
+    "blue": {
+      "albedo": [
+        0.07,
+        0.21,
+        0.55
+      ],
+      "rough": 0.32,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    },
+    "key": {
+      "albedo": [
+        0,
+        0,
+        0
+      ],
+      "rough": 0.65,
+      "metal": 0,
+      "emission": [
+        1,
+        0.8,
+        0.58
+      ],
+      "emissionStrength": 230
+    },
+    "fill": {
+      "albedo": [
+        0,
+        0,
+        0
+      ],
+      "rough": 0.65,
+      "metal": 0,
+      "emission": [
+        0.52,
+        0.74,
+        1
+      ],
+      "emissionStrength": 64
+    }
+  },
+  "objects": [
+    {
+      "name": "bust",
+      "type": "mesh",
+      "asset": "assets/cc0/bust.gltf",
+      "material": "matte"
+    },
+    {
+      "name": "key",
+      "type": "sphere",
+      "center": [
+        -0.52,
+        0.68,
+        0.45
+      ],
+      "radius": 0.075,
+      "material": "key"
+    },
+    {
+      "name": "fill",
+      "type": "sphere",
+      "center": [
+        0.46,
+        0.53,
+        -0.24
+      ],
+      "radius": 0.11,
+      "material": "fill"
+    },
+    {
+      "name": "floor",
+      "type": "plane",
+      "center": [
+        0,
+        0,
+        0
+      ],
+      "normal": [
+        0,
+        1,
+        0
+      ],
+      "size": [
+        15,
+        15
+      ],
+      "material": "matte"
+    },
+    {
+      "name": "back",
+      "type": "box",
+      "center": [
+        0,
+        1,
+        -0.55
+      ],
+      "size": [
+        12,
+        5,
+        0.1
+      ],
+      "material": "blue"
+    }
+  ],
+  "lights": [
+    {
+      "type": "ambient",
+      "color": [
+        0.02,
+        0.02,
+        0.02
+      ],
+      "intensity": 1
+    }
+  ],
+  "volume": {
+    "type": "height_fog",
+    "density": 0,
+    "extinctionScale": 1.35,
+    "heightScale": 2.4,
+    "anisotropy": 0.58,
+    "color": [
+      1.0,
+      1.0,
+      1.0
+    ]
+  },
+  "animation": {
+    "fps": 24,
+    "duration": 1,
+    "time": 0.0
+  }
+}

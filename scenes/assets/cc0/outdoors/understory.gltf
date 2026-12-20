@@ -1,0 +1,119 @@
+{
+  "scene": 0,
+  "scenes": [
+    {
+      "nodes": [
+        0
+      ]
+    }
+  ],
+  "asset": {
+    "version": "2.0",
+    "generator": "https://github.com/mikedh/trimesh"
+  },
+  "accessors": [
+    {
+      "componentType": 5125,
+      "type": "SCALAR",
+      "bufferView": 0,
+      "count": 2760,
+      "max": [
+        1839
+      ],
+      "min": [
+        0
+      ]
+    },
+    {
+      "componentType": 5126,
+      "type": "VEC3",
+      "byteOffset": 0,
+      "bufferView": 1,
+      "count": 1840,
+      "max": [
+        5.235780239105225,
+        0.8911518454551697,
+        19.277389526367188
+      ],
+      "min": [
+        -5.1856865882873535,
+        -0.017999999225139618,
+        -4.241575241088867
+      ]
+    },
+    {
+      "componentType": 5126,
+      "count": 1840,
+      "type": "VEC3",
+      "byteOffset": 0,
+      "bufferView": 2,
+      "max": [
+        0.9980998039245605,
+        0.4338963031768799,
+        0.9996117949485779
+      ],
+      "min": [
+        -0.9985190033912659,
+        -0.4782554805278778,
+        -0.9990040063858032
+      ]
+    },
+    {
+      "bufferView": 3,
+      "componentType": 5126,
+      "count": 1840,
+      "type": "VEC2"
+    }
+  ],
+  "meshes": [
+    {
+      "name": "geometry_0",
+      "extras": {},
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 1,
+            "NORMAL": 2,
+            "TEXCOORD_0": 3
+          },
+          "indices": 0,
+          "mode": 4
+        }
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "name": "geometry_0",
+      "mesh": 0
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "understory.bin",
+      "byteLength": 69920
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 11040
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 11040,
+      "byteLength": 22080
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 33120,
+      "byteLength": 22080
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 55200,
+      "byteLength": 14720
+    }
+  ]
+}

@@ -1,0 +1,360 @@
+{
+  "version": 1,
+  "units": "meter",
+  "up": [
+    0,
+    1,
+    0
+  ],
+  "camera": {
+    "position": [
+      -0.45,
+      1.45,
+      -5
+    ],
+    "target": [
+      0,
+      2,
+      6
+    ],
+    "up": [
+      0,
+      1,
+      0
+    ],
+    "focalLengthMm": 27,
+    "sensorHeightMm": 24.0,
+    "fNumber": 128,
+    "focusDistance": 4,
+    "exposureEV100": 2.35,
+    "exposureComp": 0.0,
+    "shutterAngle": 180.0,
+    "velocity": [
+      0.65,
+      0,
+      2
+    ]
+  },
+  "environment": {
+    "type": "atmosphere",
+    "rayleighScattering": [
+      5.8e-06,
+      1.35e-05,
+      3.31e-05
+    ],
+    "mieScattering": 3.2e-06,
+    "mieExtinction": 3.6e-06,
+    "mieAnisotropy": 0.76,
+    "sunDirection": [
+      -0.45,
+      0.68,
+      -0.64
+    ],
+    "sunIntensity": 18,
+    "steps": 24,
+    "importanceSampling": true
+  },
+  "materials": {
+    "ground": {
+      "albedo": [
+        0.17014,
+        0.29322,
+        0.06003
+      ],
+      "rough": 0.8,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    },
+    "trail": {
+      "albedo": [
+        0.43134,
+        0.2428,
+        0.09869
+      ],
+      "rough": 0.65,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    },
+    "paint5": {
+      "albedo": [
+        0.00226,
+        0.16044,
+        0.06575
+      ],
+      "rough": 0.63,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0,
+      "leafTransmission": 0.36,
+      "windAmplitude": 0.18,
+      "windBase": 0.9,
+      "windHeight": 5.5
+    },
+    "paint6": {
+      "albedo": [
+        0.02537,
+        0.3636,
+        0.08919
+      ],
+      "rough": 0.63,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0,
+      "leafTransmission": 0.36,
+      "windAmplitude": 0.18,
+      "windBase": 0.9,
+      "windHeight": 5.5
+    },
+    "paint7": {
+      "albedo": [
+        0.37868,
+        0.12474,
+        0.05819
+      ],
+      "rough": 0.63,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    },
+    "understory": {
+      "alphaCutoff": 0.5,
+      "alphaFactor": 1,
+      "albedo": [
+        1,
+        1,
+        1
+      ],
+      "metal": 0.0,
+      "rough": 0.81,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0,
+      "clearcoat": 0,
+      "clearcoatRoughness": 0,
+      "transmission": 0,
+      "ior": 1.5,
+      "leafTransmission": 0.28,
+      "alphaMaxLod": 6,
+      "gltfMaps": [
+        0,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1
+      ],
+      "normalScale": 1,
+      "occlusionStrength": 1,
+      "windAmplitude": 0.135,
+      "windUseUV": true
+    }
+  },
+  "objects": [
+    {
+      "name": "ground",
+      "type": "plane",
+      "center": [
+        0,
+        0,
+        10
+      ],
+      "normal": [
+        0,
+        1,
+        0
+      ],
+      "size": [
+        140,
+        140
+      ],
+      "material": "ground"
+    },
+    {
+      "name": "trail",
+      "type": "box",
+      "center": [
+        0,
+        -0.045,
+        8
+      ],
+      "size": [
+        2.45,
+        0.1,
+        48
+      ],
+      "material": "trail"
+    },
+    {
+      "name": "paint5",
+      "type": "mesh",
+      "asset": "assets/cc0/outdoors/cc0_forest_5.gltf",
+      "material": "paint5"
+    },
+    {
+      "name": "paint6",
+      "type": "mesh",
+      "asset": "assets/cc0/outdoors/cc0_forest_6.gltf",
+      "material": "paint6"
+    },
+    {
+      "name": "paint7",
+      "type": "mesh",
+      "asset": "assets/cc0/outdoors/cc0_forest_7.gltf",
+      "material": "paint7"
+    },
+    {
+      "name": "understory",
+      "type": "mesh",
+      "asset": "assets/cc0/outdoors/understory.gltf",
+      "material": "understory"
+    }
+  ],
+  "lights": [
+    {
+      "type": "ambient",
+      "color": [
+        0.02,
+        0.02,
+        0.02
+      ],
+      "intensity": 1
+    },
+    {
+      "type": "sun",
+      "direction": [
+        -0.45,
+        0.68,
+        -0.64
+      ],
+      "intensity": 18,
+      "angularRadius": 0.035,
+      "color": [
+        1,
+        0.9,
+        0.75
+      ]
+    }
+  ],
+  "volume": {
+    "type": "height_fog",
+    "density": 0,
+    "extinctionScale": 1.35,
+    "heightScale": 2.4,
+    "anisotropy": 0.58,
+    "color": [
+      1.0,
+      1.0,
+      1.0
+    ]
+  },
+  "animation": {
+    "fps": 24,
+    "duration": 1,
+    "time": 0.0
+  },
+  "gltfAtlas": {
+    "file": "assets/cc0/outdoors/understory.rgba",
+    "width": 320,
+    "height": 384,
+    "textures": [
+      [
+        0,
+        9,
+        0,
+        0
+      ]
+    ],
+    "rects": [
+      [
+        0,
+        0,
+        256,
+        256
+      ],
+      [
+        0,
+        256,
+        128,
+        128
+      ],
+      [
+        128,
+        256,
+        64,
+        64
+      ],
+      [
+        192,
+        256,
+        32,
+        32
+      ],
+      [
+        224,
+        256,
+        16,
+        16
+      ],
+      [
+        240,
+        256,
+        8,
+        8
+      ],
+      [
+        248,
+        256,
+        4,
+        4
+      ],
+      [
+        252,
+        256,
+        2,
+        2
+      ],
+      [
+        254,
+        256,
+        1,
+        1
+      ]
+    ]
+  },
+  "maxAnisotropy": 8,
+  "wind": {
+    "direction": [
+      1,
+      0.34
+    ],
+    "frequency": 0.78,
+    "wavelength": 5.8
+  }
+}

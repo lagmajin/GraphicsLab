@@ -1,6 +1,15 @@
 ﻿{
     "version":  1,
     "units":  "meter",
+    "textureAtlas": ["textures/wood095_color.jpg", "textures/wood095_normal.jpg", "textures/wood095_rough.jpg"],
+    "displacedSwells": true,
+    "whitecaps": false,
+    "photonMap": {
+        "halfExtent": [0.21, 0.15, 0.21],
+        "emissionWidth": 0.42,
+        "gain": 0.01,
+        "maxSunFraction": 16.0
+    },
     "up":  [
                0,
                1,
@@ -24,7 +33,7 @@
                           ],
                    "focalLengthMm":  35,
                    "sensorHeightMm":  24,
-                   "fNumber":  4,
+                   "fNumber":  16,
                    "focusDistance":  0.44,
                    "exposureEV100":  2.4,
                    "exposureComp":  0,
@@ -93,14 +102,14 @@
                                         "transmission":  1,
                                         "ior":  1.333,
                                         "absorption":  [
-                                                           10,
-                                                           2.4,
-                                                           1.2
+                                                           0.35,
+                                                           0.06,
+                                                           0.025
                                                        ],
                                         "scatter":  [
-                                                        3,
-                                                        0.8,
-                                                        0.45
+                                                        0.005,
+                                                        0.005,
+                                                        0.005
                                                     ]
                                     },
                       "bubble":  {
@@ -185,6 +194,10 @@
                     {
                         "name":  "ocean",
                         "type":  "ocean",
+                        "waveScale": 0.24,
+                        "choppiness": 0.46,
+                        "waveWarp": 0.48,
+                        "rimLight": false,
                         "center":  [
                                        0,
                                        0,

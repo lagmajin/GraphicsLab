@@ -26,6 +26,10 @@ add_executable(shaderlab WIN32
   src/sand_frame.cpp
 )
 target_include_directories(shaderlab PRIVATE src ${VULKAN_INCLUDE_DIR})
+add_executable(normal_mips_test EXCLUDE_FROM_ALL tests/normal_mips_test.cpp)
+target_include_directories(normal_mips_test PRIVATE src)
+add_executable(exr_publisher_test EXCLUDE_FROM_ALL tests/exr_publisher_test.cpp)
+target_include_directories(exr_publisher_test PRIVATE src)
 target_link_libraries(shaderlab PRIVATE d3d12 dxgi shcore gdiplus ${VULKAN_LIB})
 target_compile_definitions(shaderlab PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(shaderlab PRIVATE /MP /W3 /permissive-)

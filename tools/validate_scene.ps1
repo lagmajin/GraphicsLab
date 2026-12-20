@@ -36,12 +36,26 @@ if ($null -eq $scene.version) { Add-Error "missing version" } elseif ($scene.ver
 if ($null -eq $scene.units) { Add-Error "missing units" } else { Write-Host "units: $($scene.units)" }
 if (-not (Assert-Vec3 $scene.up "up")) { }
 
+if ($null -ne $scene.maxAnisotropy -and ($scene.maxAnisotropy -lt 1 -or $scene.maxAnisotropy -gt 16 -or
+    [int]$scene.maxAnisotropy -ne $scene.maxAnisotropy)) { Add-Error 'maxAnisotropy must be an integer in 1..16' }
+if ($null -ne $scene.alphaFilterWidth -and ($scene.alphaFilterWidth -le 0 -or $scene.alphaFilterWidth -gt 4)) {
+  Add-Error 'alphaFilterWidth must be in (0,4]'
+}
+$windOn = $null -ne $scene.wind -and $scene.wind.enabled -ne $false
+if ($windOn) {
+  $dir = @($scene.wind.direction)
+  if ($dir.Count -ne 2 -or [Math]::Abs([double]$dir[0])+[Math]::Abs([double]$dir[1]) -lt 1e-5) {
+    Add-Error 'wind.direction requires a nonzero XZ vector'
+  }
+  if ($scene.wind.frequency -le 0 -or $scene.wind.wavelength -le 0) { Add-Error 'wind frequency and wavelength must be positive' }
+}
 $cam = $scene.camera
 if ($null -eq $cam) { Add-Error "missing camera" } else {
   foreach ($f in @("position","target","up")) { if (-not (Assert-Vec3 $cam.$f "camera.$f")) { } }
   foreach ($f in @("focalLengthMm","sensorHeightMm","fNumber","focusDistance","exposureEV100","exposureComp","shutterAngle")) {
     if ($null -eq $cam.$f) { Add-Error "camera.${f}: missing" }
   }
+  if ($null -ne $cam.velocity) { [void](Assert-Vec3 $cam.velocity "camera.velocity") }
   if ($null -ne $cam.fNumber -and [double]$cam.fNumber -le 0) { Add-Error "camera.fNumber must be > 0" }
 }
 
@@ -61,7 +75,32 @@ if ($null -eq $env) { Add-Error "missing environment" } else {
   if (-not (Assert-Vec3 $env.sunDirection "environment.sunDirection")) { }
 }
 
+if ($null -ne $scene.specularAA -and $scene.specularAA -isnot [bool]) {
+  Add-Error "specularAA must be a boolean"
+}
+if ($null -ne $scene.emissionNormalDerivatives -and $scene.emissionNormalDerivatives -isnot [bool]) {
+  Add-Error "emissionNormalDerivatives must be a boolean"
+}
+if ($null -ne $scene.emissionAnisotropy -and $scene.emissionAnisotropy -isnot [bool]) {
+  Add-Error "emissionAnisotropy must be a boolean"
+}
+if ($null -ne $scene.emissionRayCone -and $scene.emissionRayCone -isnot [bool]) {
+  Add-Error "emissionRayCone must be a boolean"
+}
+if ($null -ne $scene.emissionFilter -and $scene.emissionFilter -cnotin @("nearest","bilinear","trilinear")) {
+  Add-Error "emissionFilter must be nearest, bilinear or trilinear"
+}
 $sceneDir = Split-Path -Parent (Resolve-Path -LiteralPath $Path).Path
+if ($null -ne $env.map) {
+  if ($env.map -isnot [string] -or $env.map -notmatch '\.(hdr|exr)$') {
+    Add-Error "environment.map expects an HDR or EXR path"
+  } elseif (!(Test-Path -LiteralPath (Join-Path $sceneDir $env.map) -PathType Leaf)) {
+    Add-Error "environment.map not found: $($env.map)"
+  }
+}
+if ($null -ne $env.importanceSampling -and $env.importanceSampling -isnot [bool]) {
+  Add-Error "environment.importanceSampling expects a boolean"
+}
 $mtlxTool = Join-Path $PSScriptRoot "mtlx_material.ps1"
 $gltfTool = Join-Path $PSScriptRoot "gltf_mesh.ps1"
 
@@ -82,7 +121,7 @@ function Resolve-ValidatedMaterial($m, [string]$label) {
       }
     }
   }
-  foreach ($f in @("albedo","metal","rough","emission","emissionStrength","transmission","ior","absorption","scatter","subsurface","pattern","textureScale","textureMaps")) {
+  foreach ($f in @("albedo","metal","rough","emission","emissionStrength","transmission","ior","absorption","scatter","subsurface","leafTransmission","clearcoat","clearcoatRoughness","wetness","alphaCutoff","alphaFactor","pattern","textureScale","textureMaps")) {
     $prop = $m.PSObject.Properties[$f]
     if ($null -ne $prop -and $null -ne $prop.Value) { $fields[$f] = $prop.Value }
   }
@@ -93,13 +132,25 @@ if ($null -eq $scene.materials) { Add-Error "missing materials" } else {
   foreach ($prop in $scene.materials.PSObject.Properties) {
     $m = $prop.Value
     $label = "material.$($prop.Name)"
+    if ($null -ne $m.emissionMap -and ($m.emissionMap -isnot [string] -or
+        $m.emissionMap -notmatch '\.(hdr|exr|png|jpe?g)$' -or
+        !(Test-Path -LiteralPath (Join-Path $sceneDir $m.emissionMap) -PathType Leaf))) {
+      Add-Error "${label}.emissionMap needs an existing HDR, EXR, PNG or JPEG"
+    }
+    if ($m.windAmplitude -lt 0 -and $null -ne $m.windAmplitude) { Add-Error "$label.windAmplitude must be nonnegative" }
+    if ($null -ne $m.windHeight -and $m.windHeight -le 0) { Add-Error "$label.windHeight must be positive" }
     $fields = Resolve-ValidatedMaterial $m $label
+    if ($windOn -and $m.windAmplitude -gt 0 -and $fields.emissionStrength -gt 0) { Add-Error "$label cannot deform emissive geometry" }
     foreach ($f in @("albedo","metal","rough","emission","emissionStrength")) {
       if (-not $fields.ContainsKey($f) -or $null -eq $fields[$f]) { Add-Error "${label}.${f}: missing" }
     }
     if ($null -ne $fields.albedo) { if (-not (Assert-Vec3 $fields.albedo "$label.albedo")) { } }
     if ($null -ne $fields.emission) { if (-not (Assert-Vec3 $fields.emission "$label.emission")) { } }
     if ($null -ne $fields.metal -and ([double]$fields.metal -lt 0 -or [double]$fields.metal -gt 1)) { Add-Error "$label.metal must be 0..1" }
+    if ($null -ne $fields.alphaCutoff -and [double]$fields.alphaCutoff -lt 0) { Add-Error "$label.alphaCutoff must be nonnegative" }
+    foreach ($key in @("leafTransmission","clearcoat","clearcoatRoughness","wetness","alphaFactor")) {
+      if ($null -ne $fields[$key] -and ([double]$fields[$key] -lt 0 -or [double]$fields[$key] -gt 1)) { Add-Error "$label.$key must be 0..1" }
+    }
     if ($null -ne $fields.rough -and ([double]$fields.rough -lt 0 -or [double]$fields.rough -gt 1)) { Add-Error "$label.rough must be 0..1" }
     if ($null -ne $fields.transmission -and ([double]$fields.transmission -lt 0 -or [double]$fields.transmission -gt 1)) { Add-Error "$label.transmission must be 0..1" }
     if ($null -ne $fields.ior -and [double]$fields.ior -lt 1.0) { Add-Error "$label.ior must be >= 1.0" }
@@ -124,8 +175,8 @@ if ($null -eq $scene.materials) { Add-Error "missing materials" } else {
       }
     }
     if ($null -ne $fields.pattern) {
-      $known = @("none","wood","sand","stone")
-      if ($known -notcontains [string]$fields.pattern) { Add-Error "$label.pattern: expected one of none, wood, sand, stone" }
+      $known = @("none","wood","sand","stone","tile")
+      if ($known -notcontains [string]$fields.pattern) { Add-Error "$label.pattern: expected one of none, wood, sand, stone, tile" }
     }
   }
 }
@@ -166,6 +217,10 @@ if ($null -eq $scene.objects) { Add-Error "missing objects" } else {
           } else {
             try {
               $tris = @(& $gltfTool -Path $assetPath)
+              $wm = $scene.materials.PSObject.Properties[$o.material].Value
+              if ($windOn -and $wm.windAmplitude -gt 0 -and $wm.windUseUV -and $tris.hasUV -contains $false) {
+                Add-Error "$label windUseUV requires TEXCOORD_0"
+              }
               if ($tris.Count -eq 0) { Add-Error "${label}.asset: no triangles in $($o.asset)" }
             } catch {
               Add-Error "${label}.asset: $($_.Exception.Message)"

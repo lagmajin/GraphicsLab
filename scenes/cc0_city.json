@@ -1,0 +1,748 @@
+{
+  "version": 1,
+  "units": "meter",
+  "up": [
+    0,
+    1,
+    0
+  ],
+  "camera": {
+    "position": [
+      -1.4,
+      2.3,
+      -8
+    ],
+    "target": [
+      0.3,
+      3.2,
+      11
+    ],
+    "up": [
+      0,
+      1,
+      0
+    ],
+    "focalLengthMm": 24,
+    "sensorHeightMm": 24.0,
+    "fNumber": 128,
+    "focusDistance": 4,
+    "exposureEV100": 2.35,
+    "exposureComp": 0.0,
+    "shutterAngle": 180.0,
+    "velocity": [
+      1,
+      0,
+      1.8
+    ]
+  },
+  "environment": {
+    "type": "atmosphere",
+    "rayleighScattering": [
+      5.8e-06,
+      1.35e-05,
+      3.31e-05
+    ],
+    "mieScattering": 3.2e-06,
+    "mieExtinction": 3.6e-06,
+    "mieAnisotropy": 0.76,
+    "sunDirection": [
+      -0.45,
+      0.68,
+      -0.64
+    ],
+    "sunIntensity": 18,
+    "steps": 24,
+    "importanceSampling": true
+  },
+  "materials": {
+    "stripe": {
+      "albedo": [
+        0.91575,
+        0.78175,
+        0.50543
+      ],
+      "rough": 0.65,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    },
+    "paint0": {
+      "albedo": [
+        0.00503,
+        0.00716,
+        0.0104
+      ],
+      "rough": 0.63,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    },
+    "paint1": {
+      "albedo": [
+        0.07383,
+        0.09152,
+        0.10871
+      ],
+      "rough": 0.63,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    },
+    "paint2": {
+      "albedo": [
+        0.28012,
+        0.30213,
+        0.32038
+      ],
+      "rough": 0.63,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    },
+    "paint3": {
+      "albedo": [
+        0.71547,
+        0.67305,
+        0.5418
+      ],
+      "rough": 0.63,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    },
+    "paint4": {
+      "albedo": [
+        0.93228,
+        0.9406,
+        0.90755
+      ],
+      "rough": 0.63,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    },
+    "paint5": {
+      "albedo": [
+        0.00226,
+        0.16044,
+        0.06575
+      ],
+      "rough": 0.63,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0,
+      "leafTransmission": 0.36
+    },
+    "paint6": {
+      "albedo": [
+        0.02537,
+        0.3636,
+        0.08919
+      ],
+      "rough": 0.63,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0,
+      "leafTransmission": 0.36
+    },
+    "paint7": {
+      "albedo": [
+        0.37868,
+        0.12474,
+        0.05819
+      ],
+      "rough": 0.63,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    },
+    "paint8": {
+      "albedo": [
+        0.61869,
+        0.06772,
+        0.03155
+      ],
+      "rough": 0.63,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    },
+    "paint9": {
+      "albedo": [
+        0.11392,
+        0.35374,
+        0.7519
+      ],
+      "rough": 0.63,
+      "metal": 0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    },
+    "paint10": {
+      "albedo": [
+        0.91575,
+        0.49362,
+        0.02422
+      ],
+      "rough": 0.32,
+      "metal": 0.28,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0,
+      "clearcoat": 1,
+      "clearcoatRoughness": 0.095
+    },
+    "paint11": {
+      "albedo": [
+        0.03995,
+        0.10363,
+        0.17677
+      ],
+      "rough": 0.16,
+      "metal": 0.55,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    },
+    "paint12": {
+      "albedo": [
+        0.42051,
+        0.55423,
+        0.61207
+      ],
+      "rough": 0.16,
+      "metal": 0.55,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0
+    },
+    "asphalt": {
+      "albedo": [
+        1,
+        1,
+        1
+      ],
+      "metal": 0.0,
+      "rough": 1.0,
+      "emission": [
+        0,
+        0,
+        0
+      ],
+      "emissionStrength": 0,
+      "clearcoat": 0,
+      "clearcoatRoughness": 0,
+      "transmission": 0,
+      "ior": 1.5,
+      "leafTransmission": 0,
+      "gltfMaps": [
+        0,
+        1,
+        2,
+        -1,
+        -1,
+        -1,
+        -1,
+        -1
+      ],
+      "normalScale": 1,
+      "occlusionStrength": 1,
+      "wetness": 0.95
+    }
+  },
+  "objects": [
+    {
+      "name": "asphalt",
+      "type": "mesh",
+      "asset": "assets/cc0/outdoors/asphalt.gltf",
+      "material": "asphalt"
+    },
+    {
+      "name": "stripe0",
+      "type": "box",
+      "center": [
+        0,
+        0,
+        -6
+      ],
+      "size": [
+        0.13,
+        0.012,
+        2.7
+      ],
+      "material": "stripe"
+    },
+    {
+      "name": "stripe1",
+      "type": "box",
+      "center": [
+        0,
+        0,
+        -1
+      ],
+      "size": [
+        0.13,
+        0.012,
+        2.7
+      ],
+      "material": "stripe"
+    },
+    {
+      "name": "stripe2",
+      "type": "box",
+      "center": [
+        0,
+        0,
+        4
+      ],
+      "size": [
+        0.13,
+        0.012,
+        2.7
+      ],
+      "material": "stripe"
+    },
+    {
+      "name": "stripe3",
+      "type": "box",
+      "center": [
+        0,
+        0,
+        9
+      ],
+      "size": [
+        0.13,
+        0.012,
+        2.7
+      ],
+      "material": "stripe"
+    },
+    {
+      "name": "stripe4",
+      "type": "box",
+      "center": [
+        0,
+        0,
+        14
+      ],
+      "size": [
+        0.13,
+        0.012,
+        2.7
+      ],
+      "material": "stripe"
+    },
+    {
+      "name": "stripe5",
+      "type": "box",
+      "center": [
+        0,
+        0,
+        19
+      ],
+      "size": [
+        0.13,
+        0.012,
+        2.7
+      ],
+      "material": "stripe"
+    },
+    {
+      "name": "stripe6",
+      "type": "box",
+      "center": [
+        0,
+        0,
+        24
+      ],
+      "size": [
+        0.13,
+        0.012,
+        2.7
+      ],
+      "material": "stripe"
+    },
+    {
+      "name": "paint0",
+      "type": "mesh",
+      "asset": "assets/cc0/outdoors/cc0_city_0.gltf",
+      "material": "paint0"
+    },
+    {
+      "name": "paint1",
+      "type": "mesh",
+      "asset": "assets/cc0/outdoors/cc0_city_1.gltf",
+      "material": "paint1"
+    },
+    {
+      "name": "paint2",
+      "type": "mesh",
+      "asset": "assets/cc0/outdoors/cc0_city_2.gltf",
+      "material": "paint2"
+    },
+    {
+      "name": "paint3",
+      "type": "mesh",
+      "asset": "assets/cc0/outdoors/cc0_city_3.gltf",
+      "material": "paint3"
+    },
+    {
+      "name": "paint4",
+      "type": "mesh",
+      "asset": "assets/cc0/outdoors/cc0_city_4.gltf",
+      "material": "paint4"
+    },
+    {
+      "name": "paint5",
+      "type": "mesh",
+      "asset": "assets/cc0/outdoors/cc0_city_5.gltf",
+      "material": "paint5"
+    },
+    {
+      "name": "paint6",
+      "type": "mesh",
+      "asset": "assets/cc0/outdoors/cc0_city_6.gltf",
+      "material": "paint6"
+    },
+    {
+      "name": "paint7",
+      "type": "mesh",
+      "asset": "assets/cc0/outdoors/cc0_city_7.gltf",
+      "material": "paint7"
+    },
+    {
+      "name": "paint8",
+      "type": "mesh",
+      "asset": "assets/cc0/outdoors/cc0_city_8.gltf",
+      "material": "paint8"
+    },
+    {
+      "name": "paint9",
+      "type": "mesh",
+      "asset": "assets/cc0/outdoors/cc0_city_9.gltf",
+      "material": "paint9"
+    },
+    {
+      "name": "paint10",
+      "type": "mesh",
+      "asset": "assets/cc0/outdoors/cc0_city_10.gltf",
+      "material": "paint10"
+    },
+    {
+      "name": "paint11",
+      "type": "mesh",
+      "asset": "assets/cc0/outdoors/cc0_city_11.gltf",
+      "material": "paint11"
+    },
+    {
+      "name": "paint12",
+      "type": "mesh",
+      "asset": "assets/cc0/outdoors/cc0_city_12.gltf",
+      "material": "paint12"
+    }
+  ],
+  "lights": [
+    {
+      "type": "ambient",
+      "color": [
+        0.02,
+        0.02,
+        0.02
+      ],
+      "intensity": 1
+    },
+    {
+      "type": "sun",
+      "direction": [
+        -0.45,
+        0.68,
+        -0.64
+      ],
+      "intensity": 18,
+      "angularRadius": 0.035,
+      "color": [
+        1,
+        0.9,
+        0.75
+      ]
+    }
+  ],
+  "volume": {
+    "type": "height_fog",
+    "density": 0,
+    "extinctionScale": 1.35,
+    "heightScale": 2.4,
+    "anisotropy": 0.58,
+    "color": [
+      1.0,
+      1.0,
+      1.0
+    ]
+  },
+  "animation": {
+    "fps": 24,
+    "duration": 1,
+    "time": 0.0
+  },
+  "gltfAtlas": {
+    "file": "assets/cc0/outdoors/asphalt.rgba",
+    "width": 1024,
+    "height": 1280,
+    "textures": [
+      [
+        0,
+        10,
+        0,
+        0
+      ],
+      [
+        10,
+        10,
+        0,
+        0
+      ],
+      [
+        20,
+        10,
+        0,
+        0
+      ]
+    ],
+    "rects": [
+      [
+        0,
+        0,
+        512,
+        512
+      ],
+      [
+        512,
+        512,
+        256,
+        256
+      ],
+      [
+        256,
+        1024,
+        128,
+        128
+      ],
+      [
+        640,
+        1024,
+        64,
+        64
+      ],
+      [
+        832,
+        1024,
+        32,
+        32
+      ],
+      [
+        928,
+        1024,
+        16,
+        16
+      ],
+      [
+        976,
+        1024,
+        8,
+        8
+      ],
+      [
+        1000,
+        1024,
+        4,
+        4
+      ],
+      [
+        1012,
+        1024,
+        2,
+        2
+      ],
+      [
+        1018,
+        1024,
+        1,
+        1
+      ],
+      [
+        512,
+        0,
+        512,
+        512
+      ],
+      [
+        768,
+        512,
+        256,
+        256
+      ],
+      [
+        384,
+        1024,
+        128,
+        128
+      ],
+      [
+        704,
+        1024,
+        64,
+        64
+      ],
+      [
+        864,
+        1024,
+        32,
+        32
+      ],
+      [
+        944,
+        1024,
+        16,
+        16
+      ],
+      [
+        984,
+        1024,
+        8,
+        8
+      ],
+      [
+        1004,
+        1024,
+        4,
+        4
+      ],
+      [
+        1014,
+        1024,
+        2,
+        2
+      ],
+      [
+        1019,
+        1024,
+        1,
+        1
+      ],
+      [
+        0,
+        512,
+        512,
+        512
+      ],
+      [
+        0,
+        1024,
+        256,
+        256
+      ],
+      [
+        512,
+        1024,
+        128,
+        128
+      ],
+      [
+        768,
+        1024,
+        64,
+        64
+      ],
+      [
+        896,
+        1024,
+        32,
+        32
+      ],
+      [
+        960,
+        1024,
+        16,
+        16
+      ],
+      [
+        992,
+        1024,
+        8,
+        8
+      ],
+      [
+        1008,
+        1024,
+        4,
+        4
+      ],
+      [
+        1016,
+        1024,
+        2,
+        2
+      ],
+      [
+        1020,
+        1024,
+        1,
+        1
+      ]
+    ]
+  },
+  "maxAnisotropy": 8
+}

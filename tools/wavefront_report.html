@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="ja"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShaderLab  ·  Wavefront 描画比較</title>
+<style>
+:root{color-scheme:dark;--bg:#0c1117;--panel:#131c25;--text:#e5edf5;--dim:#9eb1c3;--accent:#6ee4c7;--line:#2a3846;--orange:#ffb277}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.65 system-ui,"Yu Gothic",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1210px;padding:34px 4vw 60px;margin:auto}
+.brand{font:600 12px ui-monospace,monospace;letter-spacing:2px;color:var(--accent)}
+header,.tools,.two,.legend{display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+h1{margin:6px 0 3px;font-size:clamp(23px,3.5vw,34px);letter-spacing:.02em}h2{font-size:17px;margin:0}
+p,small,.sub{color:var(--dim)}p{margin:6px 0 14px}small{font-size:12px}
+button,select{font:inherit;background:#1b2632;border:1px solid #374b5f;border-radius:7px;padding:7px 13px;cursor:pointer;color:var(--text)}
+select{max-width:100%}button[aria-pressed=true],button:hover{background:#1d393b;color:var(--accent);border-color:#3d857b}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:18px 0}
+.card,.panel{border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:16px 20px}
+.card strong{display:block;font-size:clamp(20px,2.5vw,29px);font-weight:580;letter-spacing:-.02em}
+.panel{margin-top:18px}.scroll{overflow:auto}
+table{border-collapse:collapse;min-width:900px;width:100%;font-size:13px}
+th,td{border-bottom:1px solid var(--line);padding:11px 10px;white-space:nowrap;text-align:right}
+th:first-child,td:first-child{text-align:left}th{font-size:12px;font-weight:500;color:var(--dim)}
+td:first-child button{background:none;padding:0;color:inherit;border:0;border-radius:2px}
+tbody tr:hover{background:#1b2934}tbody tr{cursor:pointer}tr.active{color:var(--accent);background:#183331}
+td.gpu{width:25%}.meter{display:flex;align-items:center;gap:8px}.track{display:flex;width:100%;background:#253340;border-radius:3px;height:10px;overflow:hidden}.meter span{min-width:53px}
+.setup{background:var(--orange)}.camera{background:#69a9ec}.trace{background:var(--accent)}.resolve{background:#c7a1ff}
+.legend{justify-content:flex-start;margin:13px 0 0;gap:18px;font-size:12px;color:var(--dim)}.legend i{display:inline-block;width:9px;height:9px;margin-right:5px;border-radius:2px}
+.pics{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:12px}
+figure{margin:0;min-width:0}img{display:block;width:100%;background:#0c1117;border:1px solid var(--line);border-radius:6px}
+figcaption{font-size:13px;color:var(--dim);margin-bottom:5px}.controls{display:flex;gap:5px}
+details{padding:15px 0 0;color:var(--dim)}summary{cursor:pointer;color:var(--text)}
+@media(max-width:720px){main{padding:20px 12px}.cards{grid-template-columns:1fr;gap:6px}.card,.panel{padding:12px}.card strong{display:inline-block;margin:0 12px}.pics{grid-template-columns:1fr}header{gap:8px}}
+</style></head>
+<body><main>
+<header><div><div class="brand">SHADERLAB &nbsp; / &nbsp; DX12</div><h1>Wavefront 描画比較</h1></div>
+<select id="scene" aria-label="シーンと試行"></select></header>
+<p id="settings"></p>
+<section class="cards">
+<div class="card"><small>GPU 合計時間の中央値</small><strong id="gpu"></strong><small id="cost"></small></div>
+<div class="card"><small>基準からの時間短縮率</small><strong id="gain"></strong><small id="gainInfo"></small></div>
+<div class="card"><small>4 × 4 画素平均の時間変動</small><strong id="noise"></strong><small id="noiseInfo"></small></div>
+</section>
+<section class="panel">
+<div class="two"><h2>方式別の時間と誤差</h2><small>行を選ぶと下の比較が切り替わります</small></div>
+<div class="legend"><span><i class="setup"></i>前処理</span><span><i class="camera"></i>メイン描画</span><span><i class="trace"></i>キュー追跡</span><span><i class="resolve"></i>合成</span></div>
+<div class="scroll"><table><thead id="head"></thead><tbody id="body"></tbody></table></div>
+<small>合計と p95 はミリ秒。棒は区間別中央値に基づく概算。メモリは追加キューのみ。所要秒は各方式の選択・準備・撮影・保存・再描画を含む合計です。</small>
+</section>
+<section class="panel" id="tuning" hidden>
+<h2>自動選択の内訳</h2><p id="decision"></p>
+<details><summary>候補別の試走時間</summary>
+<div class="scroll"><table><thead><tr><th>方式</th><th>帯の高さ</th><th>追加 MiB</th><th>中央値 ms</th><th>p90 ms</th><th>判定</th></tr></thead><tbody id="probes"></tbody></table></div>
+<p>試走の最初の 2 枚を除外し、前後 2 回の基準のうち速い方と比較。保存したプロファイルを使う場合は作成時の値です。</p>
+</details></section>
+<section class="panel">
+<div class="tools"><h2>同一条件での比較</h2><div class="controls"><button id="still">先頭フレーム</button><button id="heat">時間変動</button></div></div>
+<div class="pics"><figure><figcaption id="left"></figcaption><img id="before" alt="基準の描画"></figure>
+<figure><figcaption id="right"></figcaption><img id="after" alt="選択した方式の描画"></figure></div>
+<p id="scale"></p><p id="diff"></p></section>
+<details open><summary>指標の読み方</summary>
+<p>画像はデノイズ前。先頭フレームは同じカメラ露出と表示変換で比較します。時間変動と相関は log(1 + RGB) で計算し、画素ごとの時間方向 RMS と参照誤差は線形 RGB で評価します。カメラや物体が動くと時間変動にはその動きも含まれます。</p>
+<p>参照誤差は別シードで描画した高サンプル画像との差です。参照にもノイズが含まれます。</p>
+<p>隣接相関は縦横の隣接画素の時間共分散を全画素の平均時間分散で割った値です。ブロック平均の変動が大きいほど、広い範囲で同時に明滅するノイズが残ります。共有時は乱数が変わるため、基準との差だけで物理誤差は判断できません。</p>
+<p>GPU 時間は前処理開始から最終描画の完了まで。CPU 転送、保存、ウォームアップは含みません。連続再描画では同じフレーム列を画像転送なしで再実行し、画像を保存したときの GPU 時間の中央値も「撮影時」に併記します。複数ラウンドでは乱数シードを変え、試行順を交互に反転しています。</p>
+</details>
+</main>
+<script>
+const data=__TRIAL_DATA__;
+const get=id=>document.getElementById(id);
+const names={'auto':'自動選択','auto-share':'自動選択 ＋ 共有','fifo-share':'分類なし ＋ 共有','fifo':'経路キュー（分類なし）','inline':'タイル基準','share':'候補共有','shadows':'影キュー','paths':'経路キュー','paths-share':'経路キュー ＋ 共有'};
+const num=(n,d=3)=>Number(n).toFixed(d);
+const params=new URLSearchParams(location.hash.slice(1));
+let trial=data[params.get("trial")]?Number(params.get("trial")):0,selected=1,mode='still';
+function td(row,value){const el=document.createElement('td');el.textContent=value;row.append(el);return el}
+function tuning(r){
+  get('tuning').hidden=!r.probes;
+  if(!r.probes)return;
+  const label=p=>names[p.fifo?'fifo':p.mode];
+  const reasons={'measured gain':'GPU 時間を短縮','unstable baseline':'基準の変動が大きい','baseline drift':'試走前後の基準が不一致','no reliable improvement':'安定した短縮なし','memory budget':'容量の上限','cache miss':'保存済み設定なし','missing baseline':'基準の測定に失敗'};
+  const chosen=label({mode:r.mode,fifo:r.fifo==='True'});
+  let note=chosen+(+r.batch_rows?' ／ '+r.batch_rows+' 行ずつ':'')+'　'+(reasons[r.selection_reason]||r.selection_reason);
+  note+='。追加メモリ上限 '+num(r.budget_bytes/1048576,1)+' MiB。'+(r.program_hit==='True'?'設定とコンパイル結果を再利用':r.cache_hit==='True'?'設定を再利用':'新規判定')+' '+num(r.selection_ms,1)+' ms。';
+  if(r.share_mae)note+='候補共有のみの画像との平均絶対差 '+Number(r.share_mae).toExponential(2)+'。';
+  get('decision').textContent=note;
+  get('probes').replaceChildren();
+  r.probes.forEach((t,i)=>{
+    const p=t.plan,tr=get('probes').insertRow();
+    td(tr,label(p));td(tr,p.rows||'—');td(tr,num(p.scratch/1048576,1));
+    td(tr,t.failed?'—':num(t.median));td(tr,t.failed?'—':num(t.p90));
+    const pick=chosen===label(p)&&p.rows===+r.batch_rows;
+    td(tr,t.failed?'失敗':p.mode==='inline'?(i?'終了時':'開始時'):pick?'採用':t.reject==='slow tail'?'p90 が高い':t.reject?'短縮不足':'見送り');
+  });
+}
+function select(i){
+ selected=i;
+ const {rows,info}=data[trial],r=rows[i],base=rows[0];
+ tuning(r);
+ Array.from(get('body').rows).forEach((tr,j)=>{tr.classList.toggle('active',i===j);tr.querySelector('button').setAttribute('aria-pressed',i===j)});
+ get('gpu').textContent=num(r.gpu_ms)+' ms';get('cost').textContent=names[r.folder]+'  ·  p95 '+num(r.p95_ms)+' ms';
+ const gain=Number(r.time_saved_pct);
+ get('gain').textContent=num(gain,1)+' %';get('gain').style.color=gain>=0?'var(--accent)':'var(--orange)';
+ get('gainInfo').textContent=num(base.gpu_ms)+' → '+num(r.gpu_ms)+' ms';
+ get('noise').textContent=num(r.block4_log_rms,5);
+ const n=Number(base.block4_log_rms);
+ get('noiseInfo').textContent=n>0?'基準比 '+num(100*r.block4_log_rms/n,1)+' %':'基準の変動なし';
+ const diff=get('diff');
+ diff.textContent='';
+ if(i && r.paired_above_001!==undefined){
+   const total=info.width*info.height*info.frames;
+   diff.textContent='基準との差（線形 RGB）　MAE '+Number(r.paired_mae).toExponential(3)+'　最大 '+Number(r.paired_max).toExponential(3)+
+     '　|差| > 0.01 の画素数 '+Number(r.paired_above_001).toLocaleString()+' / '+total.toLocaleString()+
+     (+r.paired_max>0?'　最大差は先頭から '+(+r.peak_frame_offset+1)+' 枚目の ('+r.peak_x+', '+r.peak_y+')':'')+
+     (r.shared==='True'?'。候補共有で乱数列が変わるため、画質は参照誤差や時間変動で比較してください。':'');
+ }
+ get('left').textContent=names[base.folder];get('right').textContent=names[r.folder];
+ get('before').src=base[mode];get('after').src=r[mode];
+ ['still','heat'].forEach(x=>get(x).setAttribute('aria-pressed',mode===x));
+ get('scale').textContent=mode==='still'?'同じ乱数シードで描画した先頭フレーム。':'黒から黄の順に変動が大きくなります。両画像とも基準の99パーセンタイル '+num(info.range,4)+' で表示を飽和させています。';
+}
+function render(){
+ const {rows,info}=data[trial],ref=!!rows[0].reference_rmse;
+ get('settings').textContent=[info.width+' × '+info.height,info.samples+' spp',info.frames+' フレーム','シード '+info.seed,info.productTile+' × '+info.productTile+' タイル','候補上限 '+info.candidates,'予熱 '+info.gpuWarmupMs+' ms',info.replay?'連続再描画':'画像保存あり',info.dxr?'DXR':'ソフトウェア交差判定',...(info.reference?['参照 '+info.reference+' spp']:[])].join('   /   ');
+ get('head').innerHTML='<tr><th>方式</th><th>GPU 合計</th><th>p95</th>'+(info.replay?'<th>撮影時</th>':'')+'<th>時間 RMS</th><th>4 × 4 変動</th><th>隣接相関</th>'+(ref?'<th>参照 RMSE</th>':'')+'<th>追加 MiB</th>'+(rows[0].wall_ms?'<th>所要秒</th>':'')+'</tr>';
+ get('body').replaceChildren();
+ const max=Math.max(...rows.map(x=>+x.gpu_ms));
+ rows.forEach((r,i)=>{
+  const tr=get('body').insertRow();tr.onclick=()=>select(i);
+  const b=document.createElement('button');b.textContent=names[r.folder];td(tr,'').append(b);
+  const cell=td(tr,'');cell.className='gpu';cell.innerHTML='<div class="meter"><div class="track"></div><span></span></div>';
+  cell.querySelector('span').textContent=num(r.gpu_ms);
+  const trace=+r.trace_ms||0,resolve=+r.resolve_ms||0;
+  for(const [cls,v] of [['setup',+r.setup_ms],['camera',Math.max(0,+r.main_ms-trace-resolve)],['trace',trace],['resolve',resolve]]){
+    const bar=document.createElement('div');bar.className=cls;bar.style.width=(100*v/max)+'%';bar.title=num(v,4)+' ms';cell.querySelector('.track').append(bar);
+  }
+  td(tr,num(r.p95_ms));if(info.replay)td(tr,num(r.capture_ms));td(tr,num(r.temporal_rms,5));td(tr,num(r.block4_log_rms,5));td(tr,num(r.neighbor_cov_normalized,4));
+  if(ref)td(tr,num(r.reference_rmse,5));td(tr,num(+r.scratch_bytes/1048576,1));if(rows[0].wall_ms)td(tr,num(r.wall_ms/1000,2));
+ });
+ const requested=rows.findIndex(r=>r.folder===params.get('variant'));
+ const auto=requested>=0?requested:rows.findIndex(r=>r.probes);
+ select(auto>=0?auto:rows.reduce((best,r,i)=>+r.gpu_ms<+rows[best].gpu_ms?i:best,0));
+}
+data.forEach(({info},i)=>get('scene').add(new Option(info.scene+'  /  '+info.width+' × '+info.height+'  /  '+info.gpuWarmupMs+' ms  /  シード '+info.seed,i)));
+get('scene').value=String(trial);
+get('scene').onchange=e=>{trial=+e.target.value;render()};
+['still','heat'].forEach(k=>get(k).onclick=()=>{mode=k;select(selected)});
+render();
+</script></body></html>

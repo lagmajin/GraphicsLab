@@ -35,6 +35,12 @@ if ($Atlas.Count -gt 0) {
   $raw = Join-Path $PSScriptRoot 'captures\atlas.rgba'
   & (Join-Path $PSScriptRoot 'tools\pack_texture.ps1') -In $Atlas -Out $raw | Out-Null
   $meta = Get-Content ([IO.Path]::ChangeExtension($raw, '.json')) -Raw | ConvertFrom-Json
+  if ($Atlas.Count -eq 3 -and (Split-Path $Shader -Leaf) -eq '31_generic_path.hlsl') {
+    $generated = Join-Path (Split-Path $Shader) 'scene_generated.hlsl'
+    if ((Test-Path $generated) -and (Select-String -LiteralPath $generated -SimpleMatch '#define SPECULAR_NORMAL_AA' -Quiet)) {
+      $argsList += '--normal-mips'
+    }
+  }
   $argsList += "--atlas=$raw"
   $argsList += "--atlasw=$($meta.width)"
   $argsList += "--atlash=$($meta.height)"

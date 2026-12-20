@@ -229,7 +229,7 @@ function Add-MeshPrimitive($prim, $matrix) {
     }
     $u0 = @(0.0, 0.0); $u1 = @(0.0, 0.0); $u2 = @(0.0, 0.0)
     if ($null -ne $uvs) { $u0 = @($uvs[$i0]); $u1 = @($uvs[$i1]); $u2 = @($uvs[$i2]) }
-    $script:Out.Add([pscustomobject]@{ p0 = $p0; p1 = $p1; p2 = $p2; n0 = $n0; n1 = $n1; n2 = $n2; u0 = $u0; u1 = $u1; u2 = $u2 })
+    $script:Out.Add([pscustomobject]@{ p0 = $p0; p1 = $p1; p2 = $p2; n0 = $n0; n1 = $n1; n2 = $n2; hasUV = ($null -ne $uvs); u0 = $u0; u1 = $u1; u2 = $u2 })
   }
 }
 

@@ -58,6 +58,11 @@ float3 slCameraRay(const SlCamera c, float2 pixel, float2 resolution) {
   float2 ndc = (pixel / max(resolution, float2(1, 1))) * 2.0 - 1.0;
   ndc.y = -ndc.y;
   float aspect = resolution.x / max(resolution.y, 1.0);
+#ifdef LENS_ABERRATIONS
+  // Radius normalized to the sensor diagonal; inverse mapping below.
+  float2 field=ndc*float2(aspect,1);
+  ndc*=1+OPT_distortion*dot(field,field)/(aspect*aspect+1);
+#endif
   float halfH = 0.5 * c.sensorHeightMm;
   float halfW = halfH * aspect;
   float3 local = normalize(float3(ndc.x * halfW, ndc.y * halfH, max(c.focalLengthMm, 0.001)));
@@ -78,6 +83,17 @@ bool slWorldToPixel(const SlCamera c, float3 p, float2 resolution, out float2 pi
   float focal = max(c.focalLengthMm, 0.001);
   float ndcX = dot(v, right) / z * focal / halfW;
   float ndcY = dot(v, up) / z * focal / halfH;
+#ifdef LENS_ABERRATIONS
+  float r2=dot(float2(ndcX*aspect,ndcY),float2(ndcX*aspect,ndcY))/(1+aspect*aspect);
+  if(r2>(1+OPT_distortion)*(1+OPT_distortion)+1e-5) { pixel=-1; return false; }
+  float scale=1;
+  [unroll] for(int i=0;i<5;i++) {
+    float k=OPT_distortion*r2*scale*scale;
+    scale-=(scale*(1+k)-1)/(1+3*k);
+  }
+  ndcX*=scale;
+  ndcY*=scale;
+#endif
   pixel = float2((ndcX + 1.0) * 0.5 * resolution.x, (1.0 - ndcY) * 0.5 * resolution.y);
   return true;
 }

@@ -183,7 +183,7 @@ bool VulkanRenderer::init(HWND hwnd, uint32_t w, uint32_t h) {
   // Caustic photon grid (u7 shared by the photon and main passes).
   {
     VkBufferCreateInfo pb{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    pb.size = (VkDeviceSize)kPhotonCells * 16;
+    pb.size = (VkDeviceSize)(kPhotonCells + linearPixels + historyCells) * 16;
     pb.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     pb.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     VK_CHECK(vkCreateBuffer(dev_, &pb, nullptr, &photonBuf_));
@@ -501,7 +501,15 @@ void VulkanRenderer::draw(const Uniforms& u) {
   rpbi.renderArea = {{0, 0}, {w_, h_}}; rpbi.clearValueCount = 1; rpbi.pClearValues = &clear;
   if (photonPipeline_) {
     // Clear the caustic photon grid, then make it writable by the photon pass.
-    vkCmdFillBuffer(cb, photonBuf_, 0, VK_WHOLE_SIZE, 0);
+    if (historyCells) {
+      VkMemoryBarrier history{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+      history.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+      history.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+      vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                           VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
+                           1, &history, 0, nullptr, 0, nullptr);
+    }
+    vkCmdFillBuffer(cb, photonBuf_, 0, VkDeviceSize(kPhotonCells + linearPixels) * 16, 0);
     VkBufferMemoryBarrier fb{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
     fb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     fb.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
@@ -511,6 +519,18 @@ void VulkanRenderer::draw(const Uniforms& u) {
                          VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                          0, 0, nullptr, 1, &fb, 0, nullptr);
   }
+  // A pilot reads the photon grid; the final draw reads other pixels' pilots.
+  // Cross-pixel storage dependencies require a barrier outside the render pass.
+  auto finishStoragePass = [&]() {
+    vkCmdEndRenderPass(cb);
+    VkMemoryBarrier done{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    done.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    done.dstAccessMask = done.srcAccessMask | VK_ACCESS_SHADER_READ_BIT;
+    const VkPipelineStageFlags stages = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                                        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    vkCmdPipelineBarrier(cb, stages, stages, 0, 1, &done, 0, nullptr, 0, nullptr);
+    vkCmdBeginRenderPass(cb, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
+  };
   vkCmdBeginRenderPass(cb, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
   VkViewport vp2{0, (float)h_, (float)w_, -(float)h_, 0, 1};
   VkRect2D sc{{0, 0}, {w_, h_}};
@@ -520,18 +540,20 @@ void VulkanRenderer::draw(const Uniforms& u) {
     vkCmdSetViewport(cb, 0, 1, &vp2);
     vkCmdSetScissor(cb, 0, 1, &sc);
     vkCmdDraw(cb, 3, 1, 0, 0);
-    VkBufferMemoryBarrier rb{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
-    rb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-    rb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-    rb.srcQueueFamilyIndex = rb.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    rb.buffer = photonBuf_; rb.offset = 0; rb.size = VK_WHOLE_SIZE;
-    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                         0, 0, nullptr, 1, &rb, 0, nullptr);
+    finishStoragePass();
   }
   vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
   vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout_, 0, 1, &descSets_[slot], 0, nullptr);
   vkCmdSetViewport(cb, 0, 1, &vp2);
   vkCmdSetScissor(cb, 0, 1, &sc);
+  if (adaptivePixels) {
+    auto pilotViewport = vp2;
+    pilotViewport.minDepth = 0.5f;
+    vkCmdSetViewport(cb, 0, 1, &pilotViewport);
+    vkCmdDraw(cb, 3, 1, 0, 0);
+    vkCmdSetViewport(cb, 0, 1, &vp2);
+    finishStoragePass();
+  }
   vkCmdDraw(cb, 3, 1, 0, 0);
   vkCmdEndRenderPass(cb);
   // Second pass: instanced grain splats (also performs the PRESENT layout transition).
@@ -570,10 +592,11 @@ void VulkanRenderer::draw(const Uniforms& u) {
   vkQueuePresentKHR(queue_, &pi);
 }
 
-bool VulkanRenderer::dumpPhotonGrid(const std::string& path) {
+bool VulkanRenderer::dumpPhotonGrid(const std::string& path, bool linear) {
   if (!dev_ || !photonBuf_ || !cmd_[0]) return false;
   if (fences_[0] != VK_NULL_HANDLE) vkWaitForFences(dev_, 1, &fences_[0], VK_TRUE, UINT64_MAX);
-  const VkDeviceSize bytes = (VkDeviceSize)kPhotonCells * 16;
+  bool saved = false;
+  const VkDeviceSize bytes = (VkDeviceSize)(linear ? linearPixels : kPhotonCells) * 16;
   VkBuffer staging = VK_NULL_HANDLE;
   VkDeviceMemory mem = VK_NULL_HANDLE;
   VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -589,7 +612,12 @@ bool VulkanRenderer::dumpPhotonGrid(const std::string& path) {
   vkResetCommandBuffer(cb, 0);
   VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   vkBeginCommandBuffer(cb, &bi);
-  VkBufferCopy region{0, 0, bytes};
+  VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+  ready.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+  ready.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                       0, 1, &ready, 0, nullptr, 0, nullptr);
+  VkBufferCopy region{linear ? VkDeviceSize(kPhotonCells) * 16 : 0, 0, bytes};
   vkCmdCopyBuffer(cb, photonBuf_, staging, 1, &region);
   vkEndCommandBuffer(cb);
   VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -605,11 +633,13 @@ bool VulkanRenderer::dumpPhotonGrid(const std::string& path) {
   {
     std::ofstream out(path, std::ios::binary);
     out.write((const char*)mapped, (std::streamsize)bytes);
+    out.close();
+    saved = out.good();
   }
   vkUnmapMemory(dev_, mem);
   vkDestroyBuffer(dev_, staging, nullptr);
   vkFreeMemory(dev_, mem, nullptr);
-  return true;
+  return saved;
 }
 
 bool VulkanRenderer::capturePNG(const std::string& path) {

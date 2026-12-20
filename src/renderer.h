@@ -38,6 +38,11 @@ inline unsigned splatVertices(const Uniforms& u) {
 }
 
 struct IRenderer {
+  // Optional disjoint float4 image after the photon cells in the storage buffer.
+  bool inlineRays = false;
+  bool adaptivePixels = false; // draw pilot and additional camera paths separately
+  uint32_t historyCells = 0; // persistent GPU-only tail, excluded from clears and readback
+  uint32_t linearPixels = 0; // set before init for offline sequences only
   virtual ~IRenderer() = default;
   virtual bool init(HWND hwnd, uint32_t w, uint32_t h) = 0;
   // vs/ps blobs: DXIL (.dxil) for DX12, SPIR-V (.spv) for Vulkan. Returns false on failure.
@@ -58,7 +63,7 @@ struct IRenderer {
   // accumulates them into the photon grid. Default: no-op.
   virtual bool setPhotonShaders(const std::vector<uint8_t>& /*vs*/, const std::vector<uint8_t>& /*ps*/) { return false; }
   // Optional debug readback of the photon grid (uint4 per cell) to a file.
-  virtual bool dumpPhotonGrid(const std::string& /*path*/) { return false; }
+  virtual bool dumpPhotonGrid(const std::string& /*path*/, bool /*linear*/ = false) { return false; }
   // Optional scene geometry upload (triangles in BVH leaf order + BVH nodes). Default: no-op.
   virtual bool setSceneGeometry(const uint8_t* /*triangles*/, uint32_t /*triangleCount*/,
                                 const uint8_t* /*bvh*/, uint32_t /*bvhNodeCount*/) { return false; }
@@ -71,4 +76,5 @@ bool compileShader(const std::string& dxcPath, bool vulkan,
                    const std::string& hlslPath,
                    const std::string& vsOut, const std::string& psOut,
                    std::string& logOut,
-                   const std::string& photonPsOut = "");
+                   const std::string& photonPsOut = "", bool inlineRays = false,
+                   bool waveQueues = false);

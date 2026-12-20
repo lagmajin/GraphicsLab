@@ -1,0 +1,568 @@
+{
+  "version": 1,
+  "units": "meter",
+  "up": [
+    0,
+    1,
+    0
+  ],
+  "camera": {
+    "position": [
+      0,
+      0,
+      0
+    ],
+    "target": [
+      0,
+      0,
+      1
+    ],
+    "up": [
+      0,
+      1,
+      0
+    ],
+    "focalLengthMm": 65,
+    "sensorHeightMm": 24,
+    "fNumber": 1.6,
+    "focusDistance": 0.8,
+    "shutterAngle": 180,
+    "exposureEV100": 2,
+    "exposureComp": 0,
+    "move": {
+      "start": 0,
+      "duration": 0.46,
+      "focusDistance": 3.5
+    },
+    "lens": {
+      "blades": 6,
+      "rotationDeg": 12,
+      "barrelRadiusMm": 21.5,
+      "barrelDistanceMm": 46,
+      "referenceRadiusMm": 20,
+      "spherical": 2.0,
+      "coma": 2,
+      "astigmatism": 1.6,
+      "fieldCurvature": 1.1,
+      "distortion": 0.045,
+      "axialColor": 1.3,
+      "lateralColor": 0.85,
+      "breathing": 1
+    }
+  },
+  "environment": {
+    "type": "atmosphere",
+    "rayleighScattering": [
+      5.8e-06,
+      1.35e-05,
+      3.31e-05
+    ],
+    "mieScattering": 3.2e-06,
+    "mieExtinction": 3.6e-06,
+    "mieAnisotropy": 0.76,
+    "sunDirection": [
+      -0.16,
+      0.1,
+      1.0
+    ],
+    "sunIntensity": 0,
+    "steps": 24
+  },
+  "materials": {
+    "amber": {
+      "albedo": [
+        0,
+        0,
+        0
+      ],
+      "metal": 0,
+      "rough": 1,
+      "emission": [
+        1,
+        0.38,
+        0.09
+      ],
+      "emissionStrength": 100
+    },
+    "ice": {
+      "albedo": [
+        0,
+        0,
+        0
+      ],
+      "metal": 0,
+      "rough": 1,
+      "emission": [
+        0.14,
+        0.57,
+        1
+      ],
+      "emissionStrength": 100
+    },
+    "white": {
+      "albedo": [
+        0,
+        0,
+        0
+      ],
+      "metal": 0,
+      "rough": 1,
+      "emission": [
+        1,
+        1,
+        1
+      ],
+      "emissionStrength": 100
+    },
+    "dark": {
+      "albedo": [
+        0,
+        0,
+        0
+      ],
+      "metal": 0,
+      "rough": 1,
+      "emission": [
+        0.006,
+        0.009,
+        0.016
+      ],
+      "emissionStrength": 1
+    },
+    "tick": {
+      "albedo": [
+        0,
+        0,
+        0
+      ],
+      "metal": 0,
+      "rough": 1,
+      "emission": [
+        0.58,
+        0.7,
+        0.85
+      ],
+      "emissionStrength": 1
+    }
+  },
+  "objects": [
+    {
+      "name": "target_0",
+      "type": "sphere",
+      "center": [
+        -1.67,
+        -0.76,
+        6
+      ],
+      "material": "amber",
+      "radius": 0.022
+    },
+    {
+      "name": "target_1",
+      "type": "sphere",
+      "center": [
+        -0.84,
+        -0.76,
+        6
+      ],
+      "material": "amber",
+      "radius": 0.022
+    },
+    {
+      "name": "target_2",
+      "type": "sphere",
+      "center": [
+        0,
+        -0.76,
+        6
+      ],
+      "material": "white",
+      "radius": 0.022
+    },
+    {
+      "name": "target_3",
+      "type": "sphere",
+      "center": [
+        0.84,
+        -0.76,
+        6
+      ],
+      "material": "amber",
+      "radius": 0.022
+    },
+    {
+      "name": "target_4",
+      "type": "sphere",
+      "center": [
+        1.67,
+        -0.76,
+        6
+      ],
+      "material": "amber",
+      "radius": 0.022
+    },
+    {
+      "name": "target_5",
+      "type": "sphere",
+      "center": [
+        -1.67,
+        0,
+        6
+      ],
+      "material": "white",
+      "radius": 0.022
+    },
+    {
+      "name": "target_6",
+      "type": "sphere",
+      "center": [
+        -0.84,
+        0,
+        6
+      ],
+      "material": "white",
+      "radius": 0.022
+    },
+    {
+      "name": "target_7",
+      "type": "sphere",
+      "center": [
+        0,
+        0,
+        6
+      ],
+      "material": "white",
+      "radius": 0.022
+    },
+    {
+      "name": "target_8",
+      "type": "sphere",
+      "center": [
+        0.84,
+        0,
+        6
+      ],
+      "material": "white",
+      "radius": 0.022
+    },
+    {
+      "name": "target_9",
+      "type": "sphere",
+      "center": [
+        1.67,
+        0,
+        6
+      ],
+      "material": "white",
+      "radius": 0.022
+    },
+    {
+      "name": "target_10",
+      "type": "sphere",
+      "center": [
+        -1.67,
+        0.76,
+        6
+      ],
+      "material": "ice",
+      "radius": 0.022
+    },
+    {
+      "name": "target_11",
+      "type": "sphere",
+      "center": [
+        -0.84,
+        0.76,
+        6
+      ],
+      "material": "ice",
+      "radius": 0.022
+    },
+    {
+      "name": "target_12",
+      "type": "sphere",
+      "center": [
+        0,
+        0.76,
+        6
+      ],
+      "material": "white",
+      "radius": 0.022
+    },
+    {
+      "name": "target_13",
+      "type": "sphere",
+      "center": [
+        0.84,
+        0.76,
+        6
+      ],
+      "material": "ice",
+      "radius": 0.022
+    },
+    {
+      "name": "target_14",
+      "type": "sphere",
+      "center": [
+        1.67,
+        0.76,
+        6
+      ],
+      "material": "ice",
+      "radius": 0.022
+    },
+    {
+      "name": "target_15",
+      "type": "box",
+      "center": [
+        -0.046,
+        0,
+        0.8
+      ],
+      "material": "tick",
+      "size": [
+        0.001,
+        0.025,
+        0.001
+      ]
+    },
+    {
+      "name": "target_16",
+      "type": "box",
+      "center": [
+        -0.052,
+        0,
+        0.8
+      ],
+      "material": "tick",
+      "size": [
+        0.001,
+        0.013,
+        0.001
+      ]
+    },
+    {
+      "name": "target_17",
+      "type": "box",
+      "center": [
+        -0.057999999999999996,
+        0,
+        0.8
+      ],
+      "material": "tick",
+      "size": [
+        0.001,
+        0.013,
+        0.001
+      ]
+    },
+    {
+      "name": "target_18",
+      "type": "box",
+      "center": [
+        -0.064,
+        0,
+        0.8
+      ],
+      "material": "tick",
+      "size": [
+        0.001,
+        0.025,
+        0.001
+      ]
+    },
+    {
+      "name": "target_19",
+      "type": "box",
+      "center": [
+        -0.07,
+        0,
+        0.8
+      ],
+      "material": "tick",
+      "size": [
+        0.001,
+        0.013,
+        0.001
+      ]
+    },
+    {
+      "name": "target_20",
+      "type": "box",
+      "center": [
+        -0.076,
+        0,
+        0.8
+      ],
+      "material": "tick",
+      "size": [
+        0.001,
+        0.013,
+        0.001
+      ]
+    },
+    {
+      "name": "target_21",
+      "type": "box",
+      "center": [
+        -0.082,
+        0,
+        0.8
+      ],
+      "material": "tick",
+      "size": [
+        0.001,
+        0.025,
+        0.001
+      ]
+    },
+    {
+      "name": "target_22",
+      "type": "box",
+      "center": [
+        0.046,
+        0,
+        0.8
+      ],
+      "material": "tick",
+      "size": [
+        0.001,
+        0.025,
+        0.001
+      ]
+    },
+    {
+      "name": "target_23",
+      "type": "box",
+      "center": [
+        0.052,
+        0,
+        0.8
+      ],
+      "material": "tick",
+      "size": [
+        0.001,
+        0.013,
+        0.001
+      ]
+    },
+    {
+      "name": "target_24",
+      "type": "box",
+      "center": [
+        0.057999999999999996,
+        0,
+        0.8
+      ],
+      "material": "tick",
+      "size": [
+        0.001,
+        0.013,
+        0.001
+      ]
+    },
+    {
+      "name": "target_25",
+      "type": "box",
+      "center": [
+        0.064,
+        0,
+        0.8
+      ],
+      "material": "tick",
+      "size": [
+        0.001,
+        0.025,
+        0.001
+      ]
+    },
+    {
+      "name": "target_26",
+      "type": "box",
+      "center": [
+        0.07,
+        0,
+        0.8
+      ],
+      "material": "tick",
+      "size": [
+        0.001,
+        0.013,
+        0.001
+      ]
+    },
+    {
+      "name": "target_27",
+      "type": "box",
+      "center": [
+        0.076,
+        0,
+        0.8
+      ],
+      "material": "tick",
+      "size": [
+        0.001,
+        0.013,
+        0.001
+      ]
+    },
+    {
+      "name": "target_28",
+      "type": "box",
+      "center": [
+        0.082,
+        0,
+        0.8
+      ],
+      "material": "tick",
+      "size": [
+        0.001,
+        0.025,
+        0.001
+      ]
+    },
+    {
+      "name": "target_29",
+      "type": "box",
+      "center": [
+        0,
+        0,
+        7
+      ],
+      "material": "dark",
+      "size": [
+        9,
+        6,
+        0.01
+      ]
+    }
+  ],
+  "lights": [
+    {
+      "type": "ambient",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "intensity": 0
+    }
+  ],
+  "volume": {
+    "type": "height_fog",
+    "density": 0,
+    "extinctionScale": 1.35,
+    "heightScale": 2.4,
+    "anisotropy": 0.58,
+    "color": [
+      1.0,
+      1.0,
+      1.0
+    ]
+  },
+  "animation": {
+    "fps": 24,
+    "duration": 1,
+    "time": 0.0
+  }
+}

@@ -17,5 +17,6 @@ tools/denoise.exe
 __pycache__/
 
 tools/oidn/
+tools/exr_runtime/
 
 tools/mitsuba-venv/

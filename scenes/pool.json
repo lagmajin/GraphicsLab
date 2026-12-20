@@ -1,6 +1,14 @@
 ﻿{
     "version":  1,
     "units":  "meter",
+    "whitecaps": false,
+    "photonMap": {
+        "center": [0, 0.55, 0],
+        "halfExtent": [3.2, 0.75, 3.2],
+        "emissionWidth": 8.0,
+        "gain": 0.023,
+        "maxSunFraction": 3.0
+    },
     "up":  [
                0,
                1,
@@ -78,9 +86,9 @@
                                 },
                       "floor":  {
                                     "albedo":  [
-                                                   0.5,
-                                                   0.48,
-                                                   0.42
+                                                   0.25,
+                                                   0.57,
+                                                   0.66
                                                ],
                                     "metal":  0.0,
                                     "rough":  0.45,
@@ -90,9 +98,11 @@
                                                      0
                                                  ],
                                     "emissionStrength":  0.0,
-                                    "pattern":  "stone"
+                                    "pattern":  "tile"
                                 },
+                      "deck": {"albedo": [0.52,0.46,0.38], "metal": 0, "rough": 0.62, "emission": [0,0,0], "emissionStrength": 0, "pattern": "stone"},
                       "wall":  {
+                                   "pattern": "tile",
                                    "albedo":  [
                                                   0.30,
                                                   0.42,
@@ -109,6 +119,9 @@
                                }
                   },
     "objects":  [
+                    {"name":"back_edge","type":"box","center":[0,1.24,3.54],"size":[10,0.08,2],"material":"deck"},
+                    {"name":"left_edge","type":"box","center":[-3.54,1.24,-0.23],"size":[2,0.08,5.54],"material":"deck"},
+                    {"name":"right_edge","type":"box","center":[3.54,1.24,-0.23],"size":[2,0.08,5.54],"material":"deck"},
                     {
                         "name":  "surface",
                         "type":  "ocean",
@@ -119,7 +132,9 @@
                                    ],
                         "material":  "water",
                         "waveScale":  0.15,
-                        "choppiness":  0.5
+                        "choppiness":  0.23,
+                        "waveWarp": 0.32,
+                        "rimLight": false
                     },
                     {
                         "name":  "floor",
