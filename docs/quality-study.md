@@ -1,5 +1,7 @@
 # 低サンプル映像の画質実験
 
+次の研究テーマは[ボリュームレンダリング研究計画](volume-rendering-plan.md)を参照。
+
 初期設定は変更していない。DX12 の `tools/render_sequence.ps1` で使う研究用オプション。比較ページは外部通信不要。2 手法と高サンプル参照を並べ、1・2・4・8・16 spp を切り替え、コマ送り、連続表示、全枚平均を比較できる。
 
 - [環境照明のサンプル配置・PT 再利用・ニューラルキャッシュ](../captures/quality-study/lighting/index.html)
