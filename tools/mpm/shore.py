@@ -1,4 +1,4 @@
-"""Drive a dry sand column with ShaderLabLiquid shore-v1 samples."""
+"""Drive a dry sand column with FluidLab shore-v1 samples."""
 import argparse
 import numpy as np
 from bake import simulate

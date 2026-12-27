@@ -76,11 +76,11 @@ width98 と depth98 は最終コマの第99百分位と第1百分位の差、hei
 
 ## 波による砂柱の湿潤
 
-隣の ShaderLabLiquid で liquid/README.md の shore_profile を実行してから、
+隣の FluidLab で liquid/README.md の shore_profile を実行してから、
 ShaderLab 直下で次を実行する。
 
 ```sh
-python tools/mpm/shore.py ../ShaderLabLiquid/build/shore.csv build/shore.npz
+python tools/mpm/shore.py ../FluidLab/build/shore.csv build/shore.npz
 ```
 
 NPZ の particles は 720 コマ × 8192 粒子 × (x, y, 湿潤度)、depth は入力水深 (m)。
@@ -111,7 +111,7 @@ python tools/mpm/test_scenes.py --gpu
 ```
 
 波の初期化、断面の補間、地形フィードバック、キャッシュ生成は
-[ShaderLabLiquid の連携手順](https://github.com/lagmajin/ShaderLabLiquid/blob/work/README.md#砂のmpmと波を双方向に連携する) を参照。
+[FluidLab の連携手順](https://github.com/lagmajin/FluidLab/blob/work/README.md#砂のmpmと波を双方向に連携する) を参照。
 
 ### 断面間の表層砂
 
